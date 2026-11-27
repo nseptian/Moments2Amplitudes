@@ -190,6 +190,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/uproot-5.7.7-pyhc364b38_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/wurlitzer-3.1.1-pyhd8ed1ab_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/zipp-3.23.0-pyhd8ed1ab_0.conda
+      - pypi: .
       - pypi: https://files.pythonhosted.org/packages/33/83/b5be6755c33d1fa6df51dda11beb15bb4c873b66d9dc7b99aa011d4090c9/uhi-1.0.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/56/2e/65c5d36ca640f0f5c8f6909f26e642d58c59d01459e3abe294700c73e169/mplhep-0.4.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/b0/6d/aed31732afe53a3c37d1172aef9e1a282106b47e5b0d06bd69b43b59380b/mplhep_data-0.0.5-py3-none-any.whl
@@ -7746,6 +7747,21 @@ packages:
   run_exports: {}
   size: 22963
   timestamp: 1749421737203
+- pypi: .
+  name: moments2amplitudes
+  requires_dist:
+  - pyyaml>=6.0
+  - numpy>=1.26
+  - scipy>=1.13
+  - matplotlib>=3.9
+  - uproot>=5.0
+  - pandas>=2.2
+  - bidict>=0.23
+  - wurlitzer>=3.1
+  - threadpoolctl>=3.5
+  - mplhep>=0.3.50
+  - pytest>=7.0 ; extra == 'dev'
+  requires_python: '>=3.9'
 - pypi: https://files.pythonhosted.org/packages/33/83/b5be6755c33d1fa6df51dda11beb15bb4c873b66d9dc7b99aa011d4090c9/uhi-1.0.0-py3-none-any.whl
   name: uhi
   version: 1.0.0

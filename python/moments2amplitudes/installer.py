@@ -6,7 +6,7 @@ Supports:
   - Softlinking existing local ROOT 6.36, BruFit, and Moments installations into `.deps/`
   - Guided source build of the latest ROOT 6.36 LTS release matching BruFit requirements
   - Guided CMake build of BruFit against the resolved ROOT 6.36 installation
-  - Optional setup of `py39` Pixi environment + Moments (`main` branch) for linear algebra
+  - Guided setup of required `py39` Pixi environment + Moments (`main` branch) for linear algebra
   - Automatic `.env` generation, ACLiC library compilation, and environment verification
 """
 
@@ -28,6 +28,7 @@ from .environment import (
     filter_pixi_paths,
     get_clean_system_build_env,
     get_deps_dir,
+    get_py39_env,
     get_repo_root,
     get_root_subprocess_env,
     is_pixi_or_conda_path,
@@ -38,6 +39,7 @@ from .environment import (
 )
 
 ROOT_GIT_URL = "https://github.com/root-project/root.git"
+ROOT_DEFAULT_636_REF = "v6-36-14"
 BRUFIT_GIT_URL = "https://github.com/dglazier/brufit.git"
 BRUFIT_DEFAULT_BRANCH = "master"
 MOMENTS_GIT_URL = "https://github.com/bgrube/Moments.git"
@@ -70,7 +72,6 @@ class SetupOptions:
     moments_branch: str = MOMENTS_DEFAULT_BRANCH
     simd: str = "avx2"  # "avx2", "native", "none"
     cuda: Optional[bool] = None  # None = auto-detect & prompt
-    skip_moments: Optional[bool] = None
     build_missing: bool = False
     skip_compile: bool = False
     skip_doctor: bool = False
@@ -102,7 +103,7 @@ def select_latest_v636_tag(tags: Sequence[str]) -> Optional[str]:
 def resolve_latest_v636_ref(git_url: str = ROOT_GIT_URL) -> str:
     """
     Query upstream ROOT tags and return the latest stable `v6-36-XX` release tag,
-    falling back to the `v6-36-00-patches` LTS branch if remote tags are unreachable.
+    falling back to `ROOT_DEFAULT_636_REF` (`v6-36-14`) if remote tags are unreachable.
     """
     try:
         res = subprocess.run(
@@ -123,7 +124,7 @@ def resolve_latest_v636_ref(git_url: str = ROOT_GIT_URL) -> str:
                 return latest
     except Exception:
         pass
-    return "v6-36-00-patches"
+    return ROOT_DEFAULT_636_REF
 
 
 def _resolve_system_compilers() -> Tuple[str, str]:
@@ -182,7 +183,6 @@ def build_root_cmake_command(
         "-DCMAKE_BUILD_TYPE=Release",
         "-DCMAKE_CXX_STANDARD=17",
         "-Dmathmore=ON",
-        "-Dminuit2=ON",
         "-Droofit=ON",
         "-Dpyroot=ON",
         f"-DPython3_EXECUTABLE={python_exe}",
@@ -312,9 +312,16 @@ def validate_root_installation(path_str: str | Path) -> ValidationResult:
             )
             features = set(feat_res.stdout.split())
             if features:
-                for req in ("mathmore", "minuit2", "roofit", "pyroot"):
+                for req in ("mathmore", "roofit", "pyroot"):
                     if req not in features:
-                        errors.append(f"ROOT build lacks required feature '{req}' (features: ...)")
+                        errors.append(f"ROOT build lacks required feature '{req}'")
+                has_minuit2 = ("minuit2" in features) or any(
+                    list((p / lib_dir).glob("libMinuit2.*"))
+                    for lib_dir in ("lib", "lib64")
+                    if (p / lib_dir).is_dir()
+                )
+                if not has_minuit2:
+                    errors.append("ROOT build lacks Minuit2 (`libMinuit2` not found and 'minuit2' missing in features)")
                 details["cuda"] = "yes" if "cuda" in features else "no"
                 details["simd"] = "yes" if ("vc" in features or "veccore" in features) else "no"
         except Exception:
@@ -782,7 +789,7 @@ def run_setup(
     Execute guided `mom2amp setup` workflow:
       1. Resolve/symlink or build ROOT 6.36 LTS -> `.deps/root`
       2. Resolve/symlink or build BruFit -> `.deps/brufit`
-      3. Optional: setup `py39` + resolve/symlink or clone Moments -> `.deps/moments`
+      3. Setup `py39` + resolve/symlink or clone Moments -> `.deps/moments`
       4. Write `.env`, compile ACLiC libraries, and run `mom2amp doctor`
     """
     options = opts or SetupOptions()
@@ -874,53 +881,43 @@ def run_setup(
                 print("    source .deps/root/bin/thisroot.sh && cmake -S .deps/build/brufit -B .deps/build/brufit/build -DCMAKE_INSTALL_PREFIX=.deps/build/brufit/install")
                 print("    cmake --build .deps/build/brufit/build -j && cmake --install .deps/build/brufit/build")
 
-    # 3. Moments (optional, for Stage 1 linear algebra in `momentfit`)
-    want_moments = True
-    if options.skip_moments is True:
-        want_moments = False
-    elif options.moments_dir is not None:
-        want_moments = True
-    elif not options.yes:
-        ans = input_fn("\n  Configure optional `Moments` linear algebra (`pixi py39` + `Moments`) for Stage 1 `momentfit`? [Y/n]: ").strip().lower()
-        want_moments = ans in ("", "y", "yes")
-
-    if want_moments:
-        mode, vres = _prompt_existing_or_install(
-            "Moments (Linear Algebra)",
-            _detect_dep_candidates("MOMENTS_MAIN", "moments", root),
-            validate_moments_installation,
-            options,
-            input_fn,
-            explicit_dir=options.moments_dir,
+    # 3. Moments (Linear Algebra + Pixi `py39`)
+    mode, vres = _prompt_existing_or_install(
+        "Moments (Linear Algebra)",
+        _detect_dep_candidates("MOMENTS_MAIN", "moments", root),
+        validate_moments_installation,
+        options,
+        input_fn,
+        explicit_dir=options.moments_dir,
+    )
+    if mode == "local" and vres is not None:
+        if vres.ok:
+            link = create_dep_symlink("moments", vres.path, repo_root=root)
+            resolved_moments = vres.path
+            print(f"  [OK] Linked {link.relative_to(root)} -> {vres.path}")
+        else:
+            for e in vres.errors:
+                print(f"  [ERROR] {e}")
+            return 1
+        pixi_bin = shutil.which("pixi") or os.path.expanduser("~/.pixi/bin/pixi")
+        if not (root / ".pixi" / "envs" / "py39" / "bin" / "python").is_file() and pixi_bin and os.path.isfile(pixi_bin):
+            if options.build_missing or (not options.yes and input_fn("  Install Pixi `py39` env for Moments now? [Y/n]: ").strip().lower() in ("", "y", "yes")):
+                _run_step([pixi_bin, "install", "--manifest-path", str(root / "pixi.toml"), "-e", "py39"])
+    elif mode == "install":
+        do_mom = options.build_missing or (
+            not options.yes
+            and input_fn(f"  Install Pixi `py39` and clone `{options.moments_repo}` ({options.moments_branch}) now? [Y/n]: ").strip().lower() in ("", "y", "yes")
         )
-        if mode == "local" and vres is not None:
-            if vres.ok:
-                link = create_dep_symlink("moments", vres.path, repo_root=root)
-                resolved_moments = vres.path
-                print(f"  [OK] Linked {link.relative_to(root)} -> {vres.path}")
-            else:
-                for e in vres.errors:
-                    print(f"  [ERROR] {e}")
+        if do_mom:
+            cloned = _install_moments_source(root, options)
+            if not cloned:
+                print("  [ERROR] Cloning Moments failed.")
                 return 1
-            pixi_bin = shutil.which("pixi") or os.path.expanduser("~/.pixi/bin/pixi")
-            if not (root / ".pixi" / "envs" / "py39" / "bin" / "python").is_file() and pixi_bin and os.path.isfile(pixi_bin):
-                if options.build_missing or (not options.yes and input_fn("  Install Pixi `py39` env for Moments now? [Y/n]: ").strip().lower() in ("", "y", "yes")):
-                    _run_step([pixi_bin, "install", "--manifest-path", str(root / "pixi.toml"), "-e", "py39"])
-        elif mode == "install":
-            do_mom = options.build_missing or (
-                not options.yes
-                and input_fn(f"  Install Pixi `py39` and clone `{options.moments_repo}` ({options.moments_branch}) now? [Y/n]: ").strip().lower() in ("", "y", "yes")
-            )
-            if do_mom:
-                cloned = _install_moments_source(root, options)
-                if not cloned:
-                    print("  [ERROR] Cloning Moments failed.")
-                    return 1
-                link = create_dep_symlink("moments", cloned, repo_root=root)
-                resolved_moments = str(Path(cloned).resolve())
-                print(f"  [OK] Cloned and linked {link.relative_to(root)} -> {resolved_moments}")
-            else:
-                print(f"  [GUIDE] pixi install -e py39 && git clone -b {options.moments_branch} {options.moments_repo} .deps/build/Moments")
+            link = create_dep_symlink("moments", cloned, repo_root=root)
+            resolved_moments = str(Path(cloned).resolve())
+            print(f"  [OK] Cloned and linked {link.relative_to(root)} -> {resolved_moments}")
+        else:
+            print(f"  [GUIDE] pixi install -e py39 && git clone -b {options.moments_branch} {options.moments_repo} .deps/build/Moments")
 
     # 4. Write `.env`
     if resolved_root or resolved_brufit or resolved_moments:
@@ -938,16 +935,16 @@ def run_setup(
 
     # 6. Run `doctor`
     if not options.skip_doctor:
-        return run_doctor(require_moments=bool(resolved_moments), repo_root=root)
+        return run_doctor(repo_root=root)
 
     return 0
 
 
-def run_doctor(require_moments: bool = False, repo_root: Optional[Path] = None) -> int:
+def run_doctor(repo_root: Optional[Path] = None) -> int:
     """
     Verify runtime readiness across Python dependencies, `.env`/`.deps/` symlinks,
-    external ROOT 6.36 + Minuit2/RooFit/MathMore/PyROOT, BruFit, ACLiC libs, and `py39`/Moments.
-    Returns `0` when required core checks pass, `1` otherwise.
+    external ROOT 6.36 + Minuit2/RooFit/MathMore/PyROOT, BruFit, ACLiC libs,
+    Pixi `py39` runtime, and `Moments`. Returns `0` when all checks pass, `1` otherwise.
     """
     root = repo_root or get_repo_root()
     print("\n" + "=" * 70)
@@ -1046,20 +1043,37 @@ def run_doctor(require_moments: bool = False, repo_root: Optional[Path] = None) 
             failures.append(f"PyROOT import failed with {py_exe}")
             print(f"  [FAIL] PyROOT import failed with {py_exe}")
 
-    # 6. Optional Moments + py39
-    moments_dir = resolve_moments_main()
+    # 6. Pixi `py39` runtime and `Moments` checkout (Stage 1 linear algebra)
     py39_bin = root / ".pixi" / "envs" / "py39" / "bin" / "python"
-    mval = validate_moments_installation(moments_dir)
-    if mval.ok and py39_bin.is_file():
-        print(f"  [OK]   {mval.summary} + Pixi `py39` runtime")
-    elif require_moments:
-        if not py39_bin.is_file():
-            failures.append("Missing Pixi `py39` environment (run `pixi install -e py39`)")
-        if not mval.ok:
-            failures.extend(mval.errors)
-        print(f"  [FAIL] Moments/py39 not ready for Stage 1 `momentfit`")
+    if py39_bin.is_file():
+        py39_env = get_py39_env(str(root))
+        py39_res = subprocess.run(
+            [str(py39_bin), "-c", "import ROOT, iminuit, spherical, py3nj; ROOT.gROOT.SetBatch(True); print(ROOT.gROOT.GetVersion())"],
+            env=py39_env,
+            capture_output=True,
+            text=True,
+            timeout=25,
+            check=False,
+        )
+        if py39_res.returncode == 0:
+            ver_out = (py39_res.stdout.strip().splitlines() or ["6.28"])[-1]
+            print(f"  [OK]   Pixi `py39` runtime (ROOT {ver_out}, iminuit, spherical, py3nj)")
+        else:
+            msg = "Pixi `py39` runtime failed to import ROOT/iminuit/spherical/py3nj"
+            failures.append(msg)
+            print(f"  [FAIL] {msg}")
     else:
-        print(f"  [WARN] Optional `Moments` / `py39` not fully configured (needed only for `momentfit` Stage 1)")
+        msg = "Pixi `py39` environment not installed (run `pixi install -e py39`)"
+        failures.append(msg)
+        print(f"  [FAIL] {msg}")
+
+    moments_dir = resolve_moments_main()
+    mval = validate_moments_installation(moments_dir)
+    if mval.ok:
+        print(f"  [OK]   {mval.summary}")
+    else:
+        failures.extend(mval.errors)
+        print(f"  [FAIL] Moments: {'; '.join(mval.errors)}")
 
     print("-" * 70)
     if failures:

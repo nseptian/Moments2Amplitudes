@@ -49,11 +49,11 @@ Because moment estimation and amplitude extraction sit cleanly in two coupled st
 - **[Pixi](https://pixi.sh/)** — manages both the primary Python 3.12 runtime (`default`) and the isolated Python 3.9 + ROOT 6.28 environment (`py39`) used by Stage 1 linear algebra.
 - **[CERN ROOT](https://root.cern/)** (v6.36+ LTS recommended) — built with C++17, `Minuit2`, `RooFit`, `MathMore`, `PyROOT` (matching Python 3.12), and ACLiC enabled.
 - **[BruFit](https://github.com/dglazier/brufit)** — compiled against the ROOT 6.36 installation above.
-- **[Moments](https://github.com/bgrube/Moments)** *(required for Stage 1 `momentfit` linear algebra)* — used inside the Pixi `py39` environment.
+- **[Moments](https://github.com/bgrube/Moments)** — linear-algebra moment computation used inside the Pixi `py39` environment for `momentfit`.
 
 ### Environment Setup
 
-Run the official guided installer (installs Pixi if missing, sets up Python 3.12 with editable `mom2amp`, validates/softlinks local `ROOT 6.36`, `BruFit`, and optional `Moments` into `.deps/`, or guides building missing components from source, writes `.env`, compiles ACLiC, and runs `doctor`):
+Run the official guided installer (installs Pixi if missing, sets up both Python 3.12 with editable `mom2amp` and `py39`, validates/softlinks local `ROOT 6.36`, `BruFit`, and `Moments` into `.deps/`, or guides building missing components from source, writes `.env`, compiles ACLiC, and runs `doctor`):
 
 ```bash
 git clone https://github.com/nseptian/Moments2Amplitudes.git
@@ -64,8 +64,9 @@ cd Moments2Amplitudes
 Or run step-by-step via Pixi (once installed, `mom2amp` can be run via `pixi run mom2amp ...` or directly inside `pixi shell`):
 
 ```bash
-# 1. Install the primary Python 3.12 environment (includes editable `mom2amp` CLI)
+# 1. Install both Python 3.12 (`default`, with editable `mom2amp`) and Python 3.9 (`py39`, for Moments)
 pixi install
+pixi install -e py39
 
 # 2. Launch guided setup (creates `.deps/{root,brufit,moments}` softlinks + `.env`)
 pixi run setup
@@ -76,7 +77,7 @@ pixi run setup
 #   Build missing ROOT 6.36 (latest v6-36-* LTS), BruFit (master), and Moments (main) from source:
 #     pixi run setup --build-missing --simd avx2 --yes   # add --cuda if nvcc is available
 
-# 3. Verify ROOT 6.36, PyROOT, BruFit, ACLiC, and optional `py39`/Moments readiness
+# 3. Verify ROOT 6.36, PyROOT, BruFit, ACLiC, Pixi `py39`, and `Moments` readiness
 pixi run doctor
 ```
 

@@ -653,7 +653,6 @@ def cmd_setup(args: argparse.Namespace) -> int:
     elif getattr(args, "no_cuda", False):
         cuda_opt = False
 
-    skip_moments: Optional[bool] = True if getattr(args, "skip_moments", False) else None
     opts = SetupOptions(
         root_dir=getattr(args, "root_dir", None),
         brufit_dir=getattr(args, "brufit_dir", None),
@@ -665,7 +664,6 @@ def cmd_setup(args: argparse.Namespace) -> int:
         moments_branch=getattr(args, "moments_branch", None) or "main",
         simd=getattr(args, "simd", "avx2"),
         cuda=cuda_opt,
-        skip_moments=skip_moments,
         build_missing=getattr(args, "build_missing", False),
         skip_compile=getattr(args, "skip_compile", False),
         skip_doctor=getattr(args, "skip_doctor", False),
@@ -676,10 +674,10 @@ def cmd_setup(args: argparse.Namespace) -> int:
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
-    """Validate local ROOT 6.36, BruFit, ACLiC, and optional Moments (`py39`) readiness."""
+    """Validate local ROOT 6.36, BruFit, ACLiC, Pixi `py39`, and `Moments` readiness."""
     from .installer import run_doctor
 
-    return run_doctor(require_moments=getattr(args, "require_moments", False))
+    return run_doctor()
 
 
 def cmd_momentfit(args: argparse.Namespace) -> int:
@@ -904,7 +902,6 @@ def main():
     p_setup.add_argument("--simd", choices=["avx2", "native", "none"], default="avx2", help="SIMD compiler flag for ROOT 6.36 & BruFit builds (default: avx2)")
     p_setup.add_argument("--cuda", action="store_true", help="Enable -Dcuda=ON when building ROOT 6.36 from source")
     p_setup.add_argument("--no-cuda", action="store_true", help="Disable CUDA when building ROOT 6.36 from source")
-    p_setup.add_argument("--skip-moments", action="store_true", help="Skip optional Stage 1 `Moments` (`py39`) configuration")
     p_setup.add_argument("--build-missing", action="store_true", help="Automatically build/clone missing components without prompting")
     p_setup.add_argument("--skip-compile", action="store_true", help="Skip ACLiC C++ compilation at the end of setup")
     p_setup.add_argument("--skip-doctor", action="store_true", help="Skip final `mom2amp doctor` check")
@@ -912,8 +909,7 @@ def main():
     p_setup.add_argument("--yes", "-y", action="store_true", help="Non-interactive mode using auto-detected paths or defaults")
 
     # Doctor
-    p_doc = subparsers.add_parser("doctor", help="Check Python, ROOT 6.36, BruFit, ACLiC, and Moments environment readiness")
-    p_doc.add_argument("--require-moments", action="store_true", help="Fail if optional `Moments` + Pixi `py39` environment is not configured")
+    subparsers.add_parser("doctor", help="Check Python, ROOT 6.36, BruFit, ACLiC, Pixi py39, and Moments readiness")
 
     # MomentFit Pipeline
     p_mfit = subparsers.add_parser(

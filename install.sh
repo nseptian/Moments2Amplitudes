@@ -43,8 +43,9 @@ if ! PIXI_BIN="$(find_pixi)"; then
 fi
 
 echo "[*] Using Pixi: ${PIXI_BIN}"
-echo "[*] Installing default Python 3.12 environment (`pixi install`)..."
+echo "[*] Installing Python 3.12 (`default`) and Python 3.9 (`py39`) Pixi environments..."
 "${PIXI_BIN}" install --manifest-path "${REPO_ROOT}/pixi.toml"
+"${PIXI_BIN}" install --manifest-path "${REPO_ROOT}/pixi.toml" -e py39
 
 echo "[*] Launching guided environment setup (`mom2amp setup`)..."
 exec "${PIXI_BIN}" run --manifest-path "${REPO_ROOT}/pixi.toml" mom2amp setup "$@"

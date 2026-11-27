@@ -9,7 +9,7 @@ The **`mom2amp`** framework provides a declarative, YAML-driven system for mass-
 ## 1. Quick Start with Pixi
 
 ### Installation
-Clone the repository and run the official guided installer (sets up Pixi, validates/softlinks local `ROOT 6.36`, `BruFit`, and optional `Moments` into `.deps/`, or guides building missing components from source):
+Clone the repository and run the official guided installer (sets up Pixi `default` + `py39`, validates/softlinks local `ROOT 6.36`, `BruFit`, and `Moments` into `.deps/`, or guides building missing components from source):
 ```bash
 git clone https://github.com/nseptian/Moments2Amplitudes.git
 cd Moments2Amplitudes
@@ -19,8 +19,9 @@ cd Moments2Amplitudes
 Or run step-by-step via Pixi:
 ```bash
 pixi install
+pixi install -e py39
 pixi run setup     # Interactive softlinking / source build + `.env` + ACLiC compile
-pixi run doctor    # Pre-flight verification of Python, ROOT 6.36, BruFit, and ACLiC
+pixi run doctor    # Pre-flight verification of Python, ROOT 6.36, BruFit, ACLiC, py39, and Moments
 ```
 
 ### Configuring BruFit, ROOT, and Moments

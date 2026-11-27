@@ -8,10 +8,12 @@ from pathlib import Path
 
 from moments2amplitudes import environment
 from moments2amplitudes.installer import (
+    ROOT_DEFAULT_636_REF,
     SetupOptions,
     build_brufit_cmake_command,
     build_root_cmake_command,
     create_dep_symlink,
+    resolve_latest_v636_ref,
     run_doctor,
     run_setup,
     select_latest_v636_tag,
@@ -22,7 +24,13 @@ from moments2amplitudes.installer import (
 )
 
 
-def _make_fake_root(prefix: Path, version: str = "6.36.08", features: str = "mathmore minuit2 roofit pyroot", avx2: bool = True) -> Path:
+def _make_fake_root(
+    prefix: Path,
+    version: str = "6.36.08",
+    features: str = "mathmore roofit pyroot",
+    avx2: bool = True,
+    minuit2_lib: bool = True,
+) -> Path:
     (prefix / "bin").mkdir(parents=True, exist_ok=True)
     (prefix / "lib").mkdir(parents=True, exist_ok=True)
     (prefix / "include").mkdir(parents=True, exist_ok=True)
@@ -38,6 +46,8 @@ def _make_fake_root(prefix: Path, version: str = "6.36.08", features: str = "mat
         encoding="utf-8",
     )
     os.chmod(root_cfg, 0o755)
+    if minuit2_lib:
+        (prefix / "lib" / "libMinuit2.so").write_bytes(b"ELF")
     if avx2:
         (prefix / "lib" / "libRooBatchCompute_AVX2.so").write_bytes(b"ELF")
     return prefix
@@ -68,12 +78,15 @@ class TestInstaller(unittest.TestCase):
             "refs/tags/v6-36-00",
             "refs/tags/v6-36-02",
             "refs/tags/v6-36-12",
-            "refs/tags/v6-36-14-rc1",
+            "refs/tags/v6-36-14",
+            "refs/tags/v6-36-16-rc1",
             "refs/tags/v6-36-08",
             "refs/tags/v6-38-00",
         ]
-        self.assertEqual(select_latest_v636_tag(tags), "v6-36-12")
+        self.assertEqual(select_latest_v636_tag(tags), "v6-36-14")
         self.assertIsNone(select_latest_v636_tag(["v6-34-00", "v6-36-00-rc1"]))
+        self.assertEqual(resolve_latest_v636_ref("/nonexistent/repo"), ROOT_DEFAULT_636_REF)
+        self.assertEqual(ROOT_DEFAULT_636_REF, "v6-36-14")
 
     def test_build_root_and_brufit_cmake_commands(self):
         src = Path("/tmp/root_src")
@@ -92,7 +105,6 @@ class TestInstaller(unittest.TestCase):
         self.assertIn("-DCMAKE_BUILD_TYPE=Release", cmd)
         self.assertIn("-DCMAKE_CXX_STANDARD=17", cmd)
         self.assertIn("-Dmathmore=ON", cmd)
-        self.assertIn("-Dminuit2=ON", cmd)
         self.assertIn("-Droofit=ON", cmd)
         self.assertIn("-Dpyroot=ON", cmd)
         self.assertIn("-DPython3_EXECUTABLE=/tmp/pixi/bin/python", cmd)
@@ -128,6 +140,11 @@ class TestInstaller(unittest.TestCase):
             res_bad = validate_root_installation(bad_root)
             self.assertFalse(res_bad.ok)
             self.assertTrue(any("mathmore" in e for e in res_bad.errors))
+
+            no_minuit2 = _make_fake_root(tmp / "root_no_minuit2", features="mathmore roofit pyroot", minuit2_lib=False)
+            res_no_m2 = validate_root_installation(no_minuit2)
+            self.assertFalse(res_no_m2.ok)
+            self.assertTrue(any("Minuit2" in e for e in res_no_m2.errors))
 
             good_bf = _make_fake_brufit(tmp / "brufit_good", compiled=True)
             self.assertTrue(validate_brufit_installation(good_bf).ok)
@@ -237,7 +254,6 @@ class TestInstaller(unittest.TestCase):
             answers = iter([
                 str(root_dir),  # ROOT path prompt
                 str(bf_dir),    # BruFit path prompt
-                "y",            # Configure optional Moments?
                 str(mom_dir),   # Moments path prompt
                 "n",            # Don't run `pixi install -e py39` inside test
             ])
