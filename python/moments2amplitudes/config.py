@@ -554,9 +554,10 @@ def load_config(file_path: Union[str, Path]) -> FitConfig:
         tag=str(proj_dict.get("tag", data.get("tag", ""))),
     )
 
-    # Environment (optional, defaults to environment variables or system paths)
+    # Environment (optional, defaults to .env / .deps / environment variables)
+    from .environment import resolve_brufit
     env_dict = data.get("environment") or {}
-    brufit_dir = env_dict.get("brufit_dir") or os.environ.get("BRUFIT", "/d/grid17/septian/brufit_dev/brufit")
+    brufit_dir = env_dict.get("brufit_dir") or resolve_brufit()
     root_dir = env_dict.get("root_dir") or os.environ.get("ROOTSYS")
     environment = EnvironmentConfig(
         brufit_dir=brufit_dir,

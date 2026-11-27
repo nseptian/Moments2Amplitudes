@@ -666,12 +666,8 @@ if [ -z "$BRUFIT" ]; then
     CURRENT_DIR="$(pwd)"
     if [ -f "$SCRIPT_DIR/../set_env.sh" ]; then
         source "$SCRIPT_DIR/../set_env.sh"
-    elif [ -f "$SCRIPT_DIR/../set_ana_env.sh" ]; then
-        source "$SCRIPT_DIR/../set_ana_env.sh"
-    elif [ -f "/d/home/septian/EtaPi0Analysis/set_ana_env.sh" ]; then
-        source "/d/home/septian/EtaPi0Analysis/set_ana_env.sh"
-    elif [ -f "/d/grid17/septian/EtaPi0Analysis/set_ana_env.sh" ]; then
-        source "/d/grid17/septian/EtaPi0Analysis/set_ana_env.sh"
+    elif [ -d "$SCRIPT_DIR/../.deps/brufit" ]; then
+        export BRUFIT="$(cd "$SCRIPT_DIR/../.deps/brufit" && pwd)"
     fi
     cd "$CURRENT_DIR" 2>/dev/null || true
 fi
@@ -679,11 +675,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # 2. Ensure ROOT is available
 if ! command -v root &>/dev/null; then
-    if [ -d "/d/grid17/septian/root_v6-36-08_cuda_install/bin" ]; then
-        export PATH="/d/grid17/septian/root_v6-36-08_cuda_install/bin:$PATH"
-    fi
-    if [ -f "/d/grid17/septian/root_v6-36-08_cuda_install/bin/thisroot.sh" ]; then
-        source "/d/grid17/septian/root_v6-36-08_cuda_install/bin/thisroot.sh"
+    if [ -f "$SCRIPT_DIR/../.deps/root/bin/thisroot.sh" ]; then
+        source "$SCRIPT_DIR/../.deps/root/bin/thisroot.sh"
     fi
 fi
 
@@ -692,10 +685,6 @@ if [ -f "$SCRIPT_DIR/../.pixi/envs/default/bin/python" ] && [ "$("$SCRIPT_DIR/..
     PYTHON_BIN="$SCRIPT_DIR/../.pixi/envs/default/bin/python"
 elif [ -f "$SCRIPT_DIR/../.pixi/envs/py312/bin/python" ]; then
     PYTHON_BIN="$SCRIPT_DIR/../.pixi/envs/py312/bin/python"
-elif [ -f "/d/home/septian/EtaPi0Analysis/.pixi/envs/default/bin/python" ]; then
-    PYTHON_BIN="/d/home/septian/EtaPi0Analysis/.pixi/envs/default/bin/python"
-elif [ -f "/d/grid17/septian/EtaPi0Analysis/.pixi/envs/default/bin/python" ]; then
-    PYTHON_BIN="/d/grid17/septian/EtaPi0Analysis/.pixi/envs/default/bin/python"
 elif command -v python3.12 &>/dev/null; then
     PYTHON_BIN="$(command -v python3.12)"
 elif [ -f "$SCRIPT_DIR/../.pixi/envs/default/bin/python" ]; then

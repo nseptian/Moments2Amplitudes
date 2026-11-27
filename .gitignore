@@ -17,9 +17,12 @@ brufit*
 # Analysis output directories
 Moments.out/
 
-# Python cache
+# Python cache & packaging artifacts
 __pycache__/
 *.pyc
+*.egg-info/
+dist/
+build/
 
 # ROOT ACLiC compilation artifacts
 *.so
@@ -46,6 +49,7 @@ logs_*/
 *.bak
 *.ps
 .env
+.deps/
 .cache/
 scratch/
 

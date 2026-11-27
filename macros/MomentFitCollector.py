@@ -425,16 +425,10 @@ def _resolve_pattern_for_tbin(pattern: str, tbin_name: str, data_dir: str) -> st
 repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 local_python = os.path.join(repo_root, "python")
 
-search_paths = [
-    local_python,
-    "/d/home/septian/EtaPi0Analysis/python",
-    "/d/grid17/septian/EtaPi0Analysis/python"
-]
-for p in reversed(search_paths):
-    if os.path.isdir(p):
-        while p in sys.path:
-            sys.path.remove(p)
-        sys.path.insert(0, p)
+if os.path.isdir(local_python):
+    while local_python in sys.path:
+        sys.path.remove(local_python)
+    sys.path.insert(0, local_python)
 
 try:
     import uproot
@@ -463,9 +457,8 @@ def _get_root():
         if "ROOTSYS" in os.environ:
             root_lib_candidates.append(os.path.join(os.environ["ROOTSYS"], "lib"))
         root_lib_candidates.extend([
-            "/d/grid17/septian/root_v6-36-08_cuda_install/lib",
-            "/d/home/septian/root/lib",
-            "/usr/local/root/lib"
+            os.path.join(repo_root, ".deps", "root", "lib"),
+            "/usr/local/root/lib",
         ])
         for rlib in root_lib_candidates:
             if os.path.isdir(rlib) and rlib not in sys.path:
@@ -2520,38 +2513,26 @@ def generate_retry_script(
         '        source "$SCRIPT_DIR/../../set_env.sh"',
         '    elif [ -f "$SCRIPT_DIR/../set_env.sh" ]; then',
         '        source "$SCRIPT_DIR/../set_env.sh"',
-        '    elif [ -f "$SCRIPT_DIR/../../set_ana_env.sh" ]; then',
-        '        source "$SCRIPT_DIR/../../set_ana_env.sh"',
-        '    elif [ -f "$SCRIPT_DIR/../set_ana_env.sh" ]; then',
-        '        source "$SCRIPT_DIR/../set_ana_env.sh"',
-        '    elif [ -f "/d/home/septian/EtaPi0Analysis/set_ana_env.sh" ]; then',
-        '        source "/d/home/septian/EtaPi0Analysis/set_ana_env.sh"',
-        '    elif [ -f "/d/grid17/septian/EtaPi0Analysis/set_ana_env.sh" ]; then',
-        '        source "/d/grid17/septian/EtaPi0Analysis/set_ana_env.sh"',
+        f'    elif [ -f "{os.path.join(repo_root, "set_env.sh")}" ]; then',
+        f'        source "{os.path.join(repo_root, "set_env.sh")}"',
         '    fi',
         '    cd "$CURRENT_DIR" 2>/dev/null || true',
         'fi',
         "",
         'if ! command -v root &>/dev/null; then',
-        '    if [ -f "/d/grid17/septian/root_v6-36-08_cuda_install/bin/thisroot.sh" ]; then',
-        '        export PATH="/d/grid17/septian/root_v6-36-08_cuda_install/bin:$PATH"',
-        '        export LD_LIBRARY_PATH="/d/grid17/septian/root_v6-36-08_cuda_install/lib:$LD_LIBRARY_PATH"',
-        '        source "/d/grid17/septian/root_v6-36-08_cuda_install/bin/thisroot.sh"',
+        f'    if [ -f "{os.path.join(repo_root, ".deps/root/bin/thisroot.sh")}" ]; then',
+        f'        source "{os.path.join(repo_root, ".deps/root/bin/thisroot.sh")}"',
         '    fi',
         'fi',
         "",
         f'PYTHON_BIN="{os.path.join(repo_root, ".pixi/envs/default/bin/python")}"',
-        '[ ! -f "$PYTHON_BIN" ] && PYTHON_BIN="/d/grid17/septian/EtaPi0Analysis/.pixi/envs/default/bin/python"',
-        '[ ! -f "$PYTHON_BIN" ] && PYTHON_BIN="/d/home/septian/.pixi/envs/default/bin/python"',
-        '[ ! -f "$PYTHON_BIN" ] && PYTHON_BIN="python3"',
+        '[ ! -f "$PYTHON_BIN" ] && PYTHON_BIN="$(command -v python3 || echo python3)"',
         "",
         f'RUN_DIR="{run_dir}"',
         f'LOGS_DIR="{logs_dir}"',
         f'MACRO_PATH="{macro_path}"',
         f'MONITOR_SCRIPT="{os.path.join(repo_root, "macros/MonitorMomentFit.py")}"',
-        '[ ! -f "$MONITOR_SCRIPT" ] && MONITOR_SCRIPT="/d/home/septian/EtaPi0Analysis/macros/MonitorMomentFit.py"',
         f'COLLECTOR_SCRIPT="{os.path.join(repo_root, "macros/MomentFitCollector.py")}"',
-        '[ ! -f "$COLLECTOR_SCRIPT" ] && COLLECTOR_SCRIPT="/d/home/septian/EtaPi0Analysis/macros/MomentFitCollector.py"',
         "",
         'mkdir -p "$LOGS_DIR"',
         "",
@@ -2989,9 +2970,7 @@ def main():
     # Resolve run directory
     run_dir = args.run_dir
     if run_dir is None:
-        candidates = glob.glob(os.path.join(repo_root, "run/MomentFit_*")) + \
-                     glob.glob("/d/grid17/septian/EtaPi0Analysis/run/MomentFit_*") + \
-                     glob.glob("/d/home/septian/EtaPi0Analysis/run/MomentFit_*")
+        candidates = glob.glob(os.path.join(repo_root, "run/MomentFit_*"))
         candidates = [c for c in candidates if os.path.isdir(c)]
         if candidates:
             candidates.sort(key=lambda p: os.path.getmtime(p), reverse=True)
@@ -3015,19 +2994,9 @@ def main():
     # Resolve macro path
     macro_path = args.macro_path
     if macro_path is None:
-        for cand in [
-            os.path.join(repo_root, "macros/MomentFit.C"),
-            "/d/home/septian/Moments2Amplitudes/macros/MomentFit.C",
-            "/d/home/septian/EtaPi0Analysis/macros/MomentFit.C",
-            "/d/grid17/septian/EtaPi0Analysis/macros/MomentFit.C",
-            "/d/home/septian/EtaPi0Analysis/macros/MomentFit_General.C",
-            "/d/grid17/septian/EtaPi0Analysis/macros/MomentFit_General.C"
-        ]:
-            if os.path.isfile(cand):
-                macro_path = cand
-                break
-    if not macro_path:
-        macro_path = "/d/home/septian/EtaPi0Analysis/macros/MomentFit.C"
+        macro_path = os.path.join(repo_root, "macros/MomentFit.C")
+    if not macro_path or not os.path.isfile(macro_path):
+        macro_path = os.path.join(repo_root, "macros/MomentFit.C")
 
     if args.min_ess_threshold is None:
         min_ess_threshold = min(10.0, args.ess_threshold) if args.ess_metric == "mean" else None

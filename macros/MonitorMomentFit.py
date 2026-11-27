@@ -44,16 +44,10 @@ import io
 repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 local_python = os.path.join(repo_root, "python")
 
-search_paths = [
-    local_python,
-    "/d/home/septian/EtaPi0Analysis/python",
-    "/d/grid17/septian/EtaPi0Analysis/python"
-]
-for p in reversed(search_paths):
-    if os.path.isdir(p):
-        while p in sys.path:
-            sys.path.remove(p)
-        sys.path.insert(0, p)
+if os.path.isdir(local_python):
+    while local_python in sys.path:
+        sys.path.remove(local_python)
+    sys.path.insert(0, local_python)
 
 HAS_ROOT = False
 try:
@@ -66,9 +60,8 @@ except Exception:
     if "ROOTSYS" in os.environ:
         root_lib_candidates.append(os.path.join(os.environ["ROOTSYS"], "lib"))
     root_lib_candidates.extend([
-        "/d/grid17/septian/root_v6-36-08_cuda_install/lib",
-        "/d/home/septian/root/lib",
-        "/usr/local/root/lib"
+        os.path.join(repo_root, ".deps", "root", "lib"),
+        "/usr/local/root/lib",
     ])
     for rlib in root_lib_candidates:
         if os.path.isdir(rlib) and rlib not in sys.path:
@@ -364,9 +357,7 @@ def run_calculate_acceptance(
     brufit_load = None
     for cand in [
         os.environ.get("BRUFIT", "") + "/macros/LoadBru.C",
-        "/d/grid17/septian/brufit_dev/brufit_negative/macros/LoadBru.C",
-        "/d/home/septian/brufit/macros/LoadBru.C",
-        "/d/grid17/septian/brufit/macros/LoadBru.C"
+        os.path.join(repo_root, ".deps", "brufit", "macros", "LoadBru.C"),
     ]:
         if cand and os.path.isfile(cand):
             brufit_load = cand
@@ -383,10 +374,7 @@ def run_calculate_acceptance(
     env_macro = os.environ.get("MOM2AMP_CALCULATE_ACCEPTANCE", "").strip()
     if env_macro:
         macro_candidates.append(env_macro)
-    macro_candidates.extend([
-        os.path.join(repo_root, "macros/CalculateAcceptance.C"),
-        "/d/home/septian/Moments2Amplitudes/macros/CalculateAcceptance.C",
-    ])
+    macro_candidates.append(os.path.join(repo_root, "macros/CalculateAcceptance.C"))
     for cand in macro_candidates:
         if cand and os.path.isfile(cand):
             macro_path = cand
@@ -402,15 +390,12 @@ def run_calculate_acceptance(
     # Command string with BruFit and ROOT environment sourcing (skip if already set up)
     env_source = ""
     if not os.environ.get("BRUFIT"):
-        for cand in [
-            os.path.join(repo_root, "set_env.sh"),
-            os.path.join(repo_root, "set_ana_env.sh"),
-        ]:
-            if os.path.isfile(cand):
-                env_source += f"source {cand} && "
-                break
-    if shutil.which("root") is None and os.path.isfile("/d/grid17/septian/root_v6-36-08_cuda_install/bin/thisroot.sh"):
-        env_source += "source /d/grid17/septian/root_v6-36-08_cuda_install/bin/thisroot.sh && "
+        set_env = os.path.join(repo_root, "set_env.sh")
+        if os.path.isfile(set_env):
+            env_source += f"source {set_env} && "
+    deps_thisroot = os.path.join(repo_root, ".deps", "root", "bin", "thisroot.sh")
+    if shutil.which("root") is None and os.path.isfile(deps_thisroot):
+        env_source += f"source {deps_thisroot} && "
 
     force_rebin_str = "true" if force_rebin else "false"
     root_cmd = (

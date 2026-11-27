@@ -1,26 +1,29 @@
 #!/bin/bash
 set -e
 
-# Setup ROOT 6.36 environment
-if [ -f "/d/grid17/septian/root_v6-36-08_cuda_install/bin/thisroot.sh" ]; then
-    source /d/grid17/septian/root_v6-36-08_cuda_install/bin/thisroot.sh
-elif [ -f "/d/grid17/septian/root_v6-36-08_cuda_build/bin/thisroot.sh" ]; then
-    source /d/grid17/septian/root_v6-36-08_cuda_build/bin/thisroot.sh
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+if [ -f "${REPO_ROOT}/set_env.sh" ]; then
+    # shellcheck disable=SC1091
+    source "${REPO_ROOT}/set_env.sh"
 fi
 
-if [ -z "$BRUFIT" ]; then
-    if [ -d "/d/grid17/septian/brufit_dev/brufit_negative" ]; then
-        export BRUFIT="/d/grid17/septian/brufit_dev/brufit_negative"
-    elif [ -d "/d/grid17/septian/brufit_dev/brufit_cov" ]; then
-        export BRUFIT="/d/grid17/septian/brufit_dev/brufit_cov"
+if ! command -v root &>/dev/null; then
+    if [ -f "${REPO_ROOT}/.deps/root/bin/thisroot.sh" ]; then
+        # shellcheck disable=SC1091
+        source "${REPO_ROOT}/.deps/root/bin/thisroot.sh"
     fi
+fi
+
+if [ -z "${BRUFIT:-}" ] && [ -d "${REPO_ROOT}/.deps/brufit" ]; then
+    export BRUFIT="${REPO_ROOT}/.deps/brufit"
 fi
 
 dir="$1"
 savePath="$2"
 outName="$3"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 macroPath="${SCRIPT_DIR}/ExportCovarianceC.C"
 if [ ! -f "$macroPath" ]; then
     if [ -f "${SCRIPT_DIR}/legacy/ExportCovarianceC.C" ]; then

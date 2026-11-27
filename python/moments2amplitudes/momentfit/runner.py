@@ -27,15 +27,12 @@ from .config import (
 
 
 def find_script(script_path: Optional[str], default_rel_path: str, repo_root: Path) -> Optional[str]:
-    """Find executable script path by config, relative repo path, or fallback."""
+    """Find executable script path by config or relative repository path."""
     if script_path and os.path.isfile(script_path):
         return script_path
     local_path = repo_root / default_rel_path
     if local_path.is_file():
         return str(local_path)
-    alt_path = Path("/d/home/septian/EtaPi0Analysis") / default_rel_path
-    if alt_path.is_file():
-        return str(alt_path)
     return None
 
 

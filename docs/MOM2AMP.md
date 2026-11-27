@@ -9,37 +9,30 @@ The **`mom2amp`** framework provides a declarative, YAML-driven system for mass-
 ## 1. Quick Start with Pixi
 
 ### Installation
-Clone the repository and enter the directory:
+Clone the repository and run the official guided installer (sets up Pixi, validates/softlinks local `ROOT 6.36`, `BruFit`, and optional `Moments` into `.deps/`, or guides building missing components from source):
 ```bash
 git clone https://github.com/nseptian/Moments2Amplitudes.git
 cd Moments2Amplitudes
-pixi install
+./install.sh
 ```
 
-### Configuring BruFit and ROOT
-The framework requires [BruFit](https://github.com/dglazier/brufit) (for spherical harmonic models and moment extraction) and CERN ROOT (v6.36+ LTS).
+Or run step-by-step via Pixi:
+```bash
+pixi install
+pixi run setup     # Interactive softlinking / source build + `.env` + ACLiC compile
+pixi run doctor    # Pre-flight verification of Python, ROOT 6.36, BruFit, and ACLiC
+```
 
-Configure `BRUFIT` and `ROOTSYS` through any of these mechanisms:
+### Configuring BruFit, ROOT, and Moments
+Path resolution follows this precedence:
 
-1. **Via `.env` file (Recommended for local setups)**:
-   ```bash
-   cp .env.example .env
-   ```
-   Edit `.env`:
-   ```bash
-   BRUFIT=/path/to/your/brufit
-   ROOTSYS=/path/to/your/root
-   ```
-
-2. **Via Shell Environment or [`set_env.sh`](../set_env.sh)**:
-   ```bash
-   export BRUFIT=/path/to/your/brufit
-   export ROOTSYS=/path/to/your/root
-   source set_env.sh
-   ```
+1. **YAML `environment:` override** (optional)
+2. **`.env` file** (`ROOTSYS`, `BRUFIT`, `MOMENTS_MAIN` — generated automatically by `pixi run setup`, or copy [`.env.example`](../.env.example))
+3. **Canonical `.deps/` softlinks** (`.deps/root`, `.deps/brufit`, `.deps/moments` created by `pixi run setup`)
+4. **Shell environment or [`set_env.sh`](../set_env.sh)** (`source set_env.sh`)
 
 > [!NOTE]
-> The `environment:` block in YAML config files is completely optional. `BRUFIT` and `ROOTSYS` are resolved automatically from `.env`, active shell/Pixi environment variables, or optional YAML overrides.
+> An explicit `environment:` block in YAML config files is optional. Paths resolve automatically from `.env`, `.deps/`, or active shell environment variables.
 
 ---
 

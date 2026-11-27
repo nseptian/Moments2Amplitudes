@@ -5,16 +5,37 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "moments2amplitudes"
 version = "0.2.0"
-description = "Mass-dependent partial wave analysis framework using angular moments"
+description = "Moment analysis and mass-dependent partial-wave amplitude modelling framework"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
     "pyyaml>=6.0",
     "numpy>=1.26",
     "scipy>=1.13",
-    "matplotlib>=3.9"
+    "matplotlib>=3.9",
+    "uproot>=5.0",
+    "pandas>=2.2",
+    "bidict>=0.23",
+    "wurlitzer>=3.1",
+    "threadpoolctl>=3.5",
+    "mplhep>=0.3.50",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
 ]
 
 [project.scripts]
 mom2amp = "moments2amplitudes.cli:main"
 
+[tool.setuptools]
+package-dir = {"" = "python"}
+py-modules = ["BruFitResults"]
+
+[tool.setuptools.packages.find]
+where = ["python"]
+include = ["moments2amplitudes*"]
+
+[tool.setuptools.package-data]
+moments2amplitudes = ["data/*", "data/theory_pred/*"]

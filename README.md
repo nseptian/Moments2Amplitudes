@@ -53,31 +53,34 @@ Because moment estimation and amplitude extraction sit cleanly in two coupled st
 
 ### Environment Setup
 
-1. **Clone and install Pixi environments:**
-   ```bash
-   git clone https://github.com/nseptian/Moments2Amplitudes.git
-   cd Moments2Amplitudes
+Run the official guided installer (installs Pixi if missing, sets up Python 3.12 with editable `mom2amp`, validates/softlinks local `ROOT 6.36`, `BruFit`, and optional `Moments` into `.deps/`, or guides building missing components from source, writes `.env`, compiles ACLiC, and runs `doctor`):
 
-   # Primary environment (Python 3.12 for mom2amp & BruFit MCMC)
-   pixi install
+```bash
+git clone https://github.com/nseptian/Moments2Amplitudes.git
+cd Moments2Amplitudes
+./install.sh
+```
 
-   # Optional: Python 3.9 + ROOT 6.28 environment for Stage 1 linear algebra (Moments)
-   pixi install -e py39
-   ```
+Or run step-by-step via Pixi (once installed, `mom2amp` can be run via `pixi run mom2amp ...` or directly inside `pixi shell`):
 
-2. **Configure local ROOT and BruFit paths via `.env`:**
-   ```bash
-   cp .env.example .env
-   ```
-   Edit `.env` to point `BRUFIT` and `ROOTSYS` (if using a system/custom ROOT 6.36 build) to your local installations. Alternatively, export them in your shell or source [`set_env.sh`](set_env.sh):
-   ```bash
-   source set_env.sh
-   ```
+```bash
+# 1. Install the primary Python 3.12 environment (includes editable `mom2amp` CLI)
+pixi install
 
-3. **Precompile the C++ fitting libraries (optional; auto-compiled on demand):**
-   ```bash
-   pixi run mom2amp compile --force
-   ```
+# 2. Launch guided setup (creates `.deps/{root,brufit,moments}` softlinks + `.env`)
+pixi run setup
+
+# Non-interactive examples:
+#   Softlink existing local installs:
+#     pixi run setup --root-dir /path/to/root --brufit-dir /path/to/brufit --moments-dir /path/to/Moments --yes
+#   Build missing ROOT 6.36 (latest v6-36-* LTS), BruFit (master), and Moments (main) from source:
+#     pixi run setup --build-missing --simd avx2 --yes   # add --cuda if nvcc is available
+
+# 3. Verify ROOT 6.36, PyROOT, BruFit, ACLiC, and optional `py39`/Moments readiness
+pixi run doctor
+```
+
+Paths resolve in order from YAML `environment:` overrides → [`.env`](.env.example) → `.deps/{root,brufit,moments}` softlinks → shell environment (or [`set_env.sh`](set_env.sh)).
 
 ---
 
@@ -90,7 +93,7 @@ The `momentfit` pipeline is configured through a declarative YAML file (e.g., [`
 pixi run momentfit configs/momentfit_nominal.yaml --validate
 pixi run momentfit configs/momentfit_nominal.yaml --dry-run --tbin t010020 --max-l 4
 
-# Run the full pipeline (1: linear algebra -> 2: SPD covariance -> 3: BruFit MCMC -> 4: plot)
+# Run the full pipeline (1: linear algebra -> 2: covariance export -> 3: BruFit MCMC -> 4: plot)
 pixi run momentfit configs/momentfit_nominal.yaml
 
 # Run individual stages
@@ -113,13 +116,13 @@ pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type overlay
 
 You can also invoke the standalone launcher `./run_momentfit.py --config configs/momentfit_nominal.yaml` or run Stage 3 directly via `bash macros/RunMomentFit.sh --config configs/momentfit_nominal.yaml`.
 
-See **[`docs/MOMENTFIT.md`](docs/MOMENTFIT.md)** for full stage details, SPD regularization parameters, ESS convergence criteria, binner recovery, and CLI options.
+See **[`docs/MOMENTFIT.md`](docs/MOMENTFIT.md)** for full stage details, covariance regularization parameters, ESS convergence criteria, binner recovery, and CLI options.
 
 ---
 
 ## Workflow Part 2: Amplitude Extraction (`mom2amp`)
 
-Once `ResultsBruMcmcFixedCovariance.root` (or `ResultsBruMcmcCovariance.root`) files are available, configure waves, resonances, priors, and $t$-bins in YAML (see [`configs/`](configs/)) and run via `pixi run mom2amp`:
+Once `ResultsBruMcmcFixedCovariance.root` (or `ResultsBruMcmcCovariance.root`) files are available, configure waves, resonances, priors, and $t$-bins in YAML (see [`configs/`](configs/)) and run via `pixi run mom2amp` (or `mom2amp` directly inside `pixi shell`):
 
 ```bash
 # 1. Validate a fit configuration
@@ -147,7 +150,7 @@ pixi run mom2amp run configs/s_piecewise_d_bw.yaml --propagate
 ```
 
 ### Documentation Guides
-- **[`docs/MOMENTFIT.md`](docs/MOMENTFIT.md)** — Linear algebra (`Moments`), SPD covariance export, BruFit MCMC runner, monitor, collector, and retry workflow.
+- **[`docs/MOMENTFIT.md`](docs/MOMENTFIT.md)** — Linear algebra (`Moments`), positive-definite covariance export, BruFit MCMC runner, monitor, collector, and retry workflow.
 - **[`docs/MOM2AMP.md`](docs/MOM2AMP.md)** — Complete `mom2amp` guide: YAML schema, two-stage amplitude fits, model formulas, MCMC error propagation, plotting, cross sections, and C++ architecture.
 - **[`docs/moments2amplitudes_technical_manual.pdf`](docs/moments2amplitudes_technical_manual.pdf)** — Mathematical derivations and technical reference ([LaTeX source](docs/moments2amplitudes_technical_manual.tex)).
 
@@ -156,17 +159,17 @@ pixi run mom2amp run configs/s_piecewise_d_bw.yaml --propagate
 ## Python API & Running Tests
 
 ### Programmatic Analysis (`moments2amplitudes` & `BruFitResults`)
-For notebooks or custom scripts inspecting MCMC moment chains or running YAML-configured amplitude fits:
+With the editable Pixi environment active (`pixi shell` or `pixi run python ...`), both `BruFitResults` and `moments2amplitudes` are directly importable for notebooks and custom analysis scripts:
 
 ```python
-# 1. Inspect MomentFit BruFit MCMC results & ESS diagnostics (`uproot`-backed)
+# 1. Inspect MomentFit BruFit MCMC chains, ESS diagnostics, and moments vs. mass
 from BruFitResults import MomentsMCMC
 
 mcmc = MomentsMCMC(fit_result_dir="run/MomentFit_.../t010020", burn_in=2000)
 status = mcmc.summary()  # prints fit convergence, acceptance, tau_int, and ESS table
-h000_mean, h000_err = mcmc.get_unnormalized_moments_stats(fit_bin_index=0, var_name="H_0_0_0")
+masses, h000, h000_err = mcmc.get_unnormalized_moments_vs_mass("H_0_0_0")
 
-# 2. Load YAML configs, inspect amplitude fits, plot, and compute cross sections
+# 2. Run YAML-configured momentfit / mom2amp workflows, summaries, plots & cross sections
 from moments2amplitudes import load_config, get_run_directory
 from moments2amplitudes.summary import FitSummary
 from moments2amplitudes.plotter import run_all_diagnostics_and_plots
@@ -186,9 +189,11 @@ cs = calculate_resonance_cross_section(cfg, rundir)
 ```
 
 ### Tests
-Run the test suite using Pixi:
+Run the unit and integration test suite via Pixi:
 ```bash
-PYTHONPATH=python .pixi/envs/default/bin/pytest -q tests/
+pixi run test
+# Equivalent without activating Pixi tasks:
+# PYTHONPATH=python .pixi/envs/default/bin/pytest -q tests/
 ```
 
 ---

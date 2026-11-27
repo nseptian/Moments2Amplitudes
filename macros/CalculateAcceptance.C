@@ -1,11 +1,10 @@
 
 #if defined(__CLING__)
-R__ADD_INCLUDE_PATH(/d/home/septian/Moments2Amplitudes/macros)
-R__ADD_INCLUDE_PATH(/d/home/septian/EtaPi0Analysis/macros)
-R__ADD_INCLUDE_PATH(/d/grid17/septian/EtaPi0Analysis/macros)
+R__ADD_INCLUDE_PATH(.)
 #endif
 #include "CrossSectionUtils.C"
 #include <TSystem.h>
+#include <cstdlib>
 
 void CalculateAcceptance(
     int tbin_index = 0,
@@ -39,11 +38,14 @@ void CalculateAcceptance(
 
     CrossSectionConfig config;
 
+    const char* env_repo = gSystem->Getenv("MOMS2AMPS");
+    TString repo_root = (env_repo && strlen(env_repo) > 0) ? env_repo : ".";
+
     // Resolve fit result directory
     TString fit_dir = custom_run_dir;
     if (fit_dir.IsNull()) {
-        fit_dir = Form("/d/home/septian/Moments2Amplitudes/run/MomentFit_m%03d%03d_FixedCov_Lmax%d_InitValueScale1.0_step1.0/%s/",
-                       (int)TMath::Nint(m_min * 100), (int)TMath::Nint(m_max * 100), maxL, tbin_name.Data());
+        fit_dir = Form("%s/run/MomentFit_m%03d%03d_FixedCov_Lmax%d_InitValueScale1.0_step1.0/%s/",
+                       repo_root.Data(), (int)TMath::Nint(m_min * 100), (int)TMath::Nint(m_max * 100), maxL, tbin_name.Data());
     } else {
         if (!fit_dir.EndsWith("/")) fit_dir += "/";
         if (!fit_dir.Contains(tbin_name)) {
@@ -78,8 +80,8 @@ void CalculateAcceptance(
         input_dir = EnsureTrailingSlash(custom_data_dir);
     } else {
         std::vector<TString> candidate_dirs = {
-            "/d/home/septian/Moments2Amplitudes/data/data/nominal_tbins/",
-            "/d/grid17/septian/EtaPi0Analysis/data/nominal_tbins/"
+            Form("%s/data/data/nominal_tbins/", repo_root.Data()),
+            Form("%s/data/nominal_tbins/", repo_root.Data()),
         };
         for (const auto& cand : candidate_dirs) {
             if (!gSystem->AccessPathName(cand + weights_fname)) {
@@ -102,7 +104,7 @@ void CalculateAcceptance(
     config.n_bins = {n_bins};
     config.bin_min = {m_min};
     config.bin_max = {m_max};
-    config.luminosity_file = "/d/home/septian/Moments2Amplitudes/data/flux_GlueXI_GlueX2020.root";
+    config.luminosity_file = Form("%s/data/flux_GlueXI_GlueX2020.root", repo_root.Data());
 
     cout << "==========================================================" << endl;
     cout << " Calculating Acceptance for " << tbin_name << " (maxL=" << maxL << ")" << endl;

@@ -1099,7 +1099,6 @@ def plot_cross_section_vs_t(
         candidates = [
             Path(__file__).resolve().parent / "data" / "theory_pred" / "Bands_TMD_A2_cs.txt",
             Path(__file__).resolve().parent.parent.parent / "data" / "theory_pred" / "Bands_TMD_A2_cs.txt",
-            Path("/d/home/septian/EtaPi0Analysis/run_legacy/theory_pred/Bands_TMD_A2_cs.txt"),
         ]
         for cand in candidates:
             if cand.is_file():

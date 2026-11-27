@@ -632,7 +632,7 @@ def cmd_compile(args: argparse.Namespace) -> int:
     up_to_date, reason = is_aclic_updated()
     if up_to_date and not force:
         print(f"[ACLiC] Status: UP-TO-DATE ({reason})")
-        print("[ACLiC] All shared libraries in src/ are already built. Use 'pixi run compile --force' (or -f) to recompile.")
+        print("[ACLiC] All shared libraries in src/ are already built. Use 'pixi run mom2amp compile --force' (or -f) to recompile.")
         return 0
 
     try:
@@ -641,6 +641,45 @@ def cmd_compile(args: argparse.Namespace) -> int:
     except Exception as e:
         print(f"[ERROR] Compilation failed: {e}")
         return 1
+
+
+def cmd_setup(args: argparse.Namespace) -> int:
+    """Guided setup for ROOT 6.36, BruFit, Moments (`py39`), `.deps/` symlinks, and `.env`."""
+    from .installer import SetupOptions, run_setup
+
+    cuda_opt: Optional[bool] = None
+    if getattr(args, "cuda", False):
+        cuda_opt = True
+    elif getattr(args, "no_cuda", False):
+        cuda_opt = False
+
+    skip_moments: Optional[bool] = True if getattr(args, "skip_moments", False) else None
+    opts = SetupOptions(
+        root_dir=getattr(args, "root_dir", None),
+        brufit_dir=getattr(args, "brufit_dir", None),
+        moments_dir=getattr(args, "moments_dir", None),
+        root_tag=getattr(args, "root_tag", None),
+        brufit_repo=getattr(args, "brufit_repo", None) or "https://github.com/dglazier/brufit.git",
+        brufit_branch=getattr(args, "brufit_branch", None) or "master",
+        moments_repo=getattr(args, "moments_repo", None) or "https://github.com/bgrube/Moments.git",
+        moments_branch=getattr(args, "moments_branch", None) or "main",
+        simd=getattr(args, "simd", "avx2"),
+        cuda=cuda_opt,
+        skip_moments=skip_moments,
+        build_missing=getattr(args, "build_missing", False),
+        skip_compile=getattr(args, "skip_compile", False),
+        skip_doctor=getattr(args, "skip_doctor", False),
+        jobs=getattr(args, "jobs", None),
+        yes=getattr(args, "yes", False),
+    )
+    return run_setup(opts)
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    """Validate local ROOT 6.36, BruFit, ACLiC, and optional Moments (`py39`) readiness."""
+    from .installer import run_doctor
+
+    return run_doctor(require_moments=getattr(args, "require_moments", False))
 
 
 def cmd_momentfit(args: argparse.Namespace) -> int:
@@ -852,6 +891,30 @@ def main():
     p_comp.add_argument("--force", "-f", action="store_true", help="Force unconditional recompilation")
     p_comp.add_argument("--check", action="store_true", help="Only check if libraries are up-to-date without compiling")
 
+    # Setup
+    p_setup = subparsers.add_parser("setup", help="Guided installer for ROOT 6.36, BruFit, Moments (`py39`), `.deps/` softlinks, and `.env`")
+    p_setup.add_argument("--root-dir", type=str, default=None, help="Existing ROOT 6.36+ installation directory to softlink")
+    p_setup.add_argument("--brufit-dir", type=str, default=None, help="Existing BruFit directory to softlink")
+    p_setup.add_argument("--moments-dir", type=str, default=None, help="Existing Moments directory to softlink")
+    p_setup.add_argument("--root-tag", type=str, default=None, help="Explicit ROOT 6.36 git tag/branch (default: latest stable v6-36-XX)")
+    p_setup.add_argument("--brufit-repo", type=str, default="https://github.com/dglazier/brufit.git", help="BruFit git repository URL")
+    p_setup.add_argument("--brufit-branch", type=str, default="master", help="BruFit git branch (default: master)")
+    p_setup.add_argument("--moments-repo", type=str, default="https://github.com/bgrube/Moments.git", help="Moments git repository URL")
+    p_setup.add_argument("--moments-branch", type=str, default="main", help="Moments git branch (default: main)")
+    p_setup.add_argument("--simd", choices=["avx2", "native", "none"], default="avx2", help="SIMD compiler flag for ROOT 6.36 & BruFit builds (default: avx2)")
+    p_setup.add_argument("--cuda", action="store_true", help="Enable -Dcuda=ON when building ROOT 6.36 from source")
+    p_setup.add_argument("--no-cuda", action="store_true", help="Disable CUDA when building ROOT 6.36 from source")
+    p_setup.add_argument("--skip-moments", action="store_true", help="Skip optional Stage 1 `Moments` (`py39`) configuration")
+    p_setup.add_argument("--build-missing", action="store_true", help="Automatically build/clone missing components without prompting")
+    p_setup.add_argument("--skip-compile", action="store_true", help="Skip ACLiC C++ compilation at the end of setup")
+    p_setup.add_argument("--skip-doctor", action="store_true", help="Skip final `mom2amp doctor` check")
+    p_setup.add_argument("--jobs", "-j", type=int, default=None, help="Parallel build jobs for ROOT/BruFit compilation")
+    p_setup.add_argument("--yes", "-y", action="store_true", help="Non-interactive mode using auto-detected paths or defaults")
+
+    # Doctor
+    p_doc = subparsers.add_parser("doctor", help="Check Python, ROOT 6.36, BruFit, ACLiC, and Moments environment readiness")
+    p_doc.add_argument("--require-moments", action="store_true", help="Fail if optional `Moments` + Pixi `py39` environment is not configured")
+
     # MomentFit Pipeline
     p_mfit = subparsers.add_parser(
         "momentfit",
@@ -932,6 +995,10 @@ def main():
 
     if args.command == "compile":
         sys.exit(cmd_compile(args))
+    elif args.command == "setup":
+        sys.exit(cmd_setup(args))
+    elif args.command == "doctor":
+        sys.exit(cmd_doctor(args))
     elif args.command in ("momentfit", "pipeline"):
         sys.exit(cmd_momentfit(args))
     elif args.command == "validate":
