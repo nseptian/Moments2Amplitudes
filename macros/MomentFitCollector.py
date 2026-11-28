@@ -2374,42 +2374,78 @@ def evaluate_single_job(
     is_success = b["is_successful"]
     diagnosis = b.get("diagnosis_reason", "")
 
+    def _format_ess_metrics(include_thresholds: bool = True) -> list[str]:
+        parts = []
+        has_min_floor = (
+            ess_metric == "mean"
+            and min_ess_threshold is not None
+            and min_ess_threshold > 0.0
+        )
+        if mean_ess is not None:
+            if include_thresholds and ess_metric == "mean":
+                op = ">=" if mean_ess >= ess_threshold else "<"
+                parts.append(f"Mean ESS = {mean_ess:.1f} {op} {ess_threshold:.1f}")
+            else:
+                parts.append(f"Mean ESS = {mean_ess:.1f}")
+        if min_ess is not None:
+            if include_thresholds and ess_metric != "mean":
+                op = ">=" if min_ess >= ess_threshold else "<"
+                parts.append(f"Min ESS = {min_ess:.1f} {op} {ess_threshold:.1f}")
+            elif include_thresholds and has_min_floor:
+                op = ">=" if min_ess >= min_ess_threshold else "<"
+                parts.append(f"Min ESS = {min_ess:.1f} {op} {min_ess_threshold:.1f}")
+            else:
+                parts.append(f"Min ESS = {min_ess:.1f}")
+        if mean_tau is not None:
+            parts.append(f"Tau = {mean_tau:.1f}")
+        if acc_val is not None:
+            parts.append(f"Acc = {acc_val:.1%}")
+        return parts
+
+    metric_lbl = "mean" if ess_metric == "mean" else "min"
+
     if is_success or fail_type == "NONE":
         print(f"  >>> [Outcome] ✅ SUCCESS with Good ESS")
-        ess_parts = []
-        if mean_ess is not None:
-            ess_parts.append(f"Mean ESS = {mean_ess:.1f} >= {ess_threshold:.1f}")
-        if min_ess is not None:
-            ess_parts.append(f"Min ESS = {min_ess:.1f}")
-        if mean_tau is not None:
-            ess_parts.append(f"Tau = {mean_tau:.1f}")
-        if acc_val is not None:
-            ess_parts.append(f"Acc = {acc_val:.1%}")
+        ess_parts = _format_ess_metrics(include_thresholds=True)
         if ess_parts:
             print(f"      Metrics: {', '.join(ess_parts)}")
-        print(f"      Status:  Chain converged and met publication threshold ({ess_metric} ESS >= {ess_threshold:.1f}).")
+        floor_note = (
+            f", min ESS >= {min_ess_threshold:.1f}"
+            if (ess_metric == "mean" and min_ess_threshold is not None and min_ess_threshold > 0.0)
+            else ""
+        )
+        print(f"      Status:  Chain converged and met publication threshold ({metric_lbl} ESS >= {ess_threshold:.1f}{floor_note}).")
         return 0
 
     elif fail_type == "LOW_ESS":
         print(f"  >>> [Outcome] ⚠️  SUCCESS with Low ESS")
-        ess_parts = []
-        if mean_ess is not None:
-            ess_parts.append(f"Mean ESS = {mean_ess:.1f} < {ess_threshold:.1f}")
-        if min_ess is not None:
-            ess_parts.append(f"Min ESS = {min_ess:.1f}")
-        if mean_tau is not None:
-            ess_parts.append(f"Tau = {mean_tau:.1f}")
-        if acc_val is not None:
-            ess_parts.append(f"Acc = {acc_val:.1%}")
+        ess_parts = _format_ess_metrics(include_thresholds=True)
         if ess_parts:
             print(f"      Metrics: {', '.join(ess_parts)}")
-        print(f"      Status:  Fit converged, but high autocorrelation / slow exploration.")
-        if b['rec_step'] > b['current_step']:
-            print(f"      Action:  High acceptance ({acc_val:.1%}) -> Recommend increasing step ({b['current_step']:.3f} -> {b['rec_step']:.3f}) and iters ({b['current_iters']} -> {b['rec_iters']}).")
-        elif b['rec_step'] < b['current_step']:
-            print(f"      Action:  Low acceptance ({acc_val:.1%}) -> Recommend decreasing step ({b['current_step']:.3f} -> {b['rec_step']:.3f}) and iters ({b['current_iters']} -> {b['rec_iters']}).")
+        if (
+            ess_metric == "mean"
+            and mean_ess is not None
+            and mean_ess >= ess_threshold
+            and min_ess is not None
+            and min_ess_threshold is not None
+            and min_ess_threshold > 0.0
+            and min_ess < min_ess_threshold
+        ):
+            worst_m = b.get("worst_moment")
+            worst_suffix = f" on {worst_m}" if worst_m else ""
+            print(
+                f"      Status:  Mean ESS passed ({mean_ess:.1f} >= {ess_threshold:.1f}), "
+                f"but Min ESS floor failed ({min_ess:.1f} < {min_ess_threshold:.1f}{worst_suffix})."
+            )
         else:
-            print(f"      Action:  Healthy acceptance ({acc_val:.1%}) -> Recommend scaling iterations ({b['current_iters']} -> {b['rec_iters']}) at step {b['rec_step']:.3f}.")
+            print(f"      Status:  Fit converged, but high autocorrelation / slow exploration.")
+        acc_desc = f"{acc_val:.1%}" if acc_val is not None else "N/A"
+        if b['rec_step'] > b['current_step']:
+            print(f"      Action:  High acceptance ({acc_desc}) -> Recommend increasing step ({b['current_step']:.3f} -> {b['rec_step']:.3f}) and iters ({b['current_iters']} -> {b['rec_iters']}).")
+        elif b['rec_step'] < b['current_step']:
+            print(f"      Action:  Low acceptance ({acc_desc}) -> Recommend decreasing step ({b['current_step']:.3f} -> {b['rec_step']:.3f}) and iters ({b['current_iters']} -> {b['rec_iters']}).")
+        else:
+            print(f"      Action:  Healthy acceptance ({acc_desc}) -> Recommend scaling iterations ({b['current_iters']} -> {b['rec_iters']}) at step {b['rec_step']:.3f}.")
         return 1
 
     elif fail_type == "ZERO_ACC_PH1":

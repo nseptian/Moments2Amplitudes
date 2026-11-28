@@ -1036,6 +1036,122 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
             self.assertEqual(mock_run_mf.call_args.kwargs["stages"], ["calculate_acceptance"])
             self.assertIs(mock_run_mf.call_args.kwargs["calculate_acceptance"], True)
 
+    def test_evaluate_single_job_ess_formatting(self):
+        import contextlib
+        import importlib.util
+        import io
+        import tempfile
+        from unittest.mock import patch
+
+        spec = importlib.util.spec_from_file_location("moment_fit_collector", "macros/MomentFitCollector.py")
+        mfc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mfc)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            run_dir = Path(tmpdir)
+            (run_dir / "t020032").mkdir(parents=True)
+
+            # 1. Mean ESS passed (>= 20.0), Min ESS floor failed (< 10.0)
+            mock_eval_floor_fail = [{
+                "bin_idx": 20,
+                "mass_center": 1.620,
+                "mean_ess": 24.4,
+                "min_ess": 4.9,
+                "mean_tau": 3127.3,
+                "acceptance": 0.021,
+                "failure_type": "LOW_ESS",
+                "is_successful": False,
+                "diagnosis_reason": "Mean ESS passed",
+                "worst_moment": "H_0_4_2",
+                "current_step": 0.300,
+                "rec_step": 0.180,
+                "current_iters": 12000,
+                "rec_iters": 15000,
+            }]
+            buf = io.StringIO()
+            with patch.object(mfc, "evaluate_tbin", return_value=mock_eval_floor_fail), \
+                 contextlib.redirect_stdout(buf):
+                code = mfc.evaluate_single_job(
+                    run_dir=str(run_dir),
+                    tbin_str="t020032",
+                    bin_idx=20,
+                    ess_threshold=20.0,
+                    ess_metric="mean",
+                    min_ess_threshold=10.0,
+                )
+            out1 = buf.getvalue()
+            self.assertEqual(code, 1)
+            self.assertIn("Mean ESS = 24.4 >= 20.0", out1)
+            self.assertNotIn("24.4 < 20.0", out1)
+            self.assertIn("Min ESS = 4.9 < 10.0", out1)
+            self.assertIn("Min ESS floor failed (4.9 < 10.0 on H_0_4_2)", out1)
+
+            # 2. Mean ESS failed (< 20.0) and acc is None safe formatting
+            mock_eval_mean_fail = [{
+                "bin_idx": 24,
+                "mass_center": 1.780,
+                "mean_ess": 9.8,
+                "min_ess": 3.4,
+                "mean_tau": 209757.4,
+                "acceptance": None,
+                "failure_type": "LOW_ESS",
+                "is_successful": False,
+                "diagnosis_reason": "Low mean ESS",
+                "worst_moment": "H_0_4_0",
+                "current_step": 0.900,
+                "rec_step": 0.540,
+                "current_iters": 188000,
+                "rec_iters": 200000,
+            }]
+            buf2 = io.StringIO()
+            with patch.object(mfc, "evaluate_tbin", return_value=mock_eval_mean_fail), \
+                 contextlib.redirect_stdout(buf2):
+                code2 = mfc.evaluate_single_job(
+                    run_dir=str(run_dir),
+                    tbin_str="t020032",
+                    bin_idx=24,
+                    ess_threshold=20.0,
+                    ess_metric="mean",
+                    min_ess_threshold=10.0,
+                )
+            out2 = buf2.getvalue()
+            self.assertEqual(code2, 1)
+            self.assertIn("Mean ESS = 9.8 < 20.0", out2)
+            self.assertIn("Min ESS = 3.4 < 10.0", out2)
+            self.assertIn("(N/A)", out2)
+
+            # 3. ess_metric='min' with Good ESS
+            mock_eval_min_ok = [{
+                "bin_idx": 5,
+                "mass_center": 1.020,
+                "mean_ess": 80.0,
+                "min_ess": 24.4,
+                "mean_tau": 200.0,
+                "acceptance": 0.10,
+                "failure_type": "NONE",
+                "is_successful": True,
+                "diagnosis_reason": "Good",
+                "current_step": 1.0,
+                "rec_step": 1.0,
+                "current_iters": 10000,
+                "rec_iters": 10000,
+            }]
+            buf3 = io.StringIO()
+            with patch.object(mfc, "evaluate_tbin", return_value=mock_eval_min_ok), \
+                 contextlib.redirect_stdout(buf3):
+                code3 = mfc.evaluate_single_job(
+                    run_dir=str(run_dir),
+                    tbin_str="t020032",
+                    bin_idx=5,
+                    ess_threshold=20.0,
+                    ess_metric="min",
+                    min_ess_threshold=None,
+                )
+            out3 = buf3.getvalue()
+            self.assertEqual(code3, 0)
+            self.assertIn("Min ESS = 24.4 >= 20.0", out3)
+            self.assertIn("Mean ESS = 80.0", out3)
+
 
 if __name__ == "__main__":
     unittest.main()
