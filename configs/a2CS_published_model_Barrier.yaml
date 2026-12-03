@@ -1,11 +1,21 @@
 # Moments2Amplitudes Configuration: Two Breit-Wigners with Blatt-Weisskopf Barrier Factors
-# Model: Coupled D-wave: a2(1320) + fixed a2(1700) with Blatt-Weisskopf barrier factors (L=2) and kinematic factor sqrt(rho_etapi)
+# Model: Coupled D-wave: a2(1320) + fixed a2(1700) with Blatt-Weisskopf barrier factors (L=2) and kinematic factor sqrt(rho_system)
 # Formalism:
 #   A_2BW(m) = sqrt(rho_etapi(m)) * [ BarrierBW(k1, M1, W1, L=2) * exp(i*phase1) + BarrierBW(k2, M2, W2, L=2) * exp(i*phase2) ]
 
 project:
   name: "a2CS_published_model_Barrier"
   description: "Fit two coherent D-wave states: a2(1320) + a2(1700) with Blatt-Weisskopf barrier factor (L=2) and kinematic factor"
+
+system:
+  name: "EtaPi0"
+  mass_variable: "Mpi0eta"
+  t_variable: "t"
+  daughters:
+    - name: "Eta"
+      mass: 0.547853
+    - name: "Pi0"
+      mass: 0.1349768
 
 dataset:
   moments_dir: "/d/grid17/septian/EtaPi0Analysis/run/MomentFit_m080200_FixedCov_Lmax4_InitValueScale1.0_step0.8"
@@ -54,7 +64,7 @@ waves:
     barrier: true
     barrier_l: 2
     barrier_radius: 5.0677
-    formula: "sqrt(rho_etapi) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
+    formula: "sqrt(rho_system) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
     parameters: ["k1", "Mass1", "Width1", "phase1", "k2", "Mass2", "Width2", "phase2"]
     poly_order: -1
     resonances:

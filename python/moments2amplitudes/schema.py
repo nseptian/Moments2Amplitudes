@@ -7,7 +7,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field, asdict
 from enum import Enum
 from pathlib import Path
-from typing import List, Dict, Optional, Union, Any
+from typing import List, Dict, Optional, Tuple, Union, Any
+import re
 import numpy as np
 from .environment import get_default_max_workers
 
@@ -44,13 +45,38 @@ class EnvironmentConfig:
 
 
 @dataclass
+class SystemParticleConfig:
+    name: str
+    mass: float
+
+
+@dataclass
+class SystemConfig:
+    name: str = "EtaPi0"
+    mass_variable: str = "Mpi0eta"
+    t_variable: str = "t"
+    daughters: List[SystemParticleConfig] = field(default_factory=lambda: [
+        SystemParticleConfig("Eta", 0.547853),
+        SystemParticleConfig("Pi0", 0.1349768),
+    ])
+
+    def phase_space_masses(self) -> Tuple[float, float]:
+        if len(self.daughters) != 2:
+            raise ValueError("system.daughters must contain exactly two particles.")
+        return (float(self.daughters[0].mass), float(self.daughters[1].mass))
+
+
+@dataclass
 class MassBinsConfig:
     min: Optional[float] = None
     max: Optional[float] = None
     step: Optional[float] = None
     bins: Optional[List[float]] = None
+    discover: bool = False
 
     def get_bin_centers(self) -> List[float]:
+        if self.discover:
+            raise ValueError("Mass bins are configured for discovery from the dataset.")
         if self.bins is not None and len(self.bins) > 0:
             return [round(b, 6) for b in self.bins]
         if self.min is not None and self.max is not None and self.step is not None:
@@ -66,9 +92,14 @@ class DatasetConfig:
     moments_dir: str
     t_bin: Optional[str] = None
     t_bins: List[str] = field(default_factory=list)
+    bin_layout: str = "nested"
     results_filename: str = "ResultsBruMcmcFixedCovariance.root"
     bin_prefix: str = "Mpi0eta"
     var_bin_prefix: str = "t010030"
+    mcmc_tree_name: str = "MCMCTree"
+    yield_branch: str = "Yld_Moments"
+    chain_weight_branch: str = "weight"
+    t_bin_bounds: Dict[str, Tuple[float, float]] = field(default_factory=dict)
     mass_bins: MassBinsConfig = field(default_factory=MassBinsConfig)
     use_covariance: bool = True
 
@@ -96,6 +127,8 @@ class DatasetConfig:
         t_clean = str(t_choice).strip()
         if not t_clean:
             return self.moments_dir
+        if self.bin_layout == "flat_mass_t":
+            return self.moments_dir
 
         t_path = Path(t_clean)
         if t_path.is_absolute():
@@ -107,6 +140,67 @@ class DatasetConfig:
             return str(base_path)
 
         return str(base_path / t_clean)
+
+    def resolve_var_bin_prefix(self, target_t_bin: Optional[str] = None) -> str:
+        """Resolve a t-bin placeholder in the mass-directory suffix."""
+        t_choice = target_t_bin if target_t_bin is not None else self.t_bin
+        return self.var_bin_prefix.format(t_bin=t_choice or "", tbin=t_choice or "")
+
+    def get_t_bin_bounds(self, target_t_bin: Optional[str] = None) -> Optional[Tuple[float, float]]:
+        """Return configured positive -t bounds for a t-bin label."""
+        t_choice = target_t_bin if target_t_bin is not None else self.t_bin
+        if not t_choice:
+            return None
+        bounds = self.t_bin_bounds.get(t_choice)
+        if bounds is None:
+            return None
+        return (float(bounds[0]), float(bounds[1]))
+
+    def get_mass_bins(self, target_t_bin: Optional[str] = None) -> List[float]:
+        """Resolve explicit mass bins or discover populated mass directories."""
+        if not self.mass_bins.discover:
+            return self.mass_bins.get_bin_centers()
+
+        base_dir = Path(self.get_moments_dir(target_t_bin))
+        if not base_dir.is_dir():
+            raise ValueError(f"Cannot discover mass bins: directory does not exist: {base_dir}")
+
+        suffix = self.resolve_var_bin_prefix(target_t_bin)
+        suffix_part = f"_{re.escape(suffix)}" if suffix else ""
+        mass_pattern = re.compile(
+            rf"^{re.escape(self.bin_prefix)}([+-]?(?:\d+(?:\.\d*)?|\.\d+)){suffix_part}_$"
+        )
+        centers = []
+        for bin_dir in base_dir.iterdir():
+            match = mass_pattern.fullmatch(bin_dir.name)
+            if not match or not bin_dir.is_dir():
+                continue
+            mass = float(match.group(1))
+            if self.mass_bins.min is not None and mass < self.mass_bins.min - 1e-9:
+                continue
+            if self.mass_bins.max is not None and mass > self.mass_bins.max + 1e-9:
+                continue
+            if not (bin_dir / self.results_filename).is_file():
+                raise ValueError(
+                    f"Mass-bin directory exists but is missing {self.results_filename}: {bin_dir}"
+                )
+            centers.append(mass)
+
+        centers.sort()
+        if not centers:
+            raise ValueError(
+                f"No {self.results_filename} mass bins found under {base_dir} "
+                f"for t-bin {target_t_bin or self.t_bin!r}."
+            )
+        if self.mass_bins.step is None or self.mass_bins.step <= 0:
+            raise ValueError("dataset.mass_bins.step must be positive when discovering mass bins.")
+        for lower, upper in zip(centers, centers[1:]):
+            if abs((upper - lower) - self.mass_bins.step) > 1e-6:
+                raise ValueError(
+                    f"Discovered mass bins under {base_dir} are incomplete or non-uniform: "
+                    f"expected step {self.mass_bins.step}, found {upper - lower}."
+                )
+        return centers
 
 
 @dataclass
@@ -420,6 +514,7 @@ class ProjectConfig:
 class FitConfig:
     project: ProjectConfig = field(default_factory=ProjectConfig)
     environment: EnvironmentConfig = field(default_factory=EnvironmentConfig)
+    system: SystemConfig = field(default_factory=SystemConfig)
     dataset: DatasetConfig = field(default_factory=lambda: DatasetConfig(moments_dir=""))
     chi2: Chi2Config = field(default_factory=Chi2Config)
     waves: List[WaveConfig] = field(default_factory=list)
@@ -433,8 +528,8 @@ class FitConfig:
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
-    def get_mass_bins(self) -> List[float]:
-        return self.dataset.mass_bins.get_bin_centers()
+    def get_mass_bins(self, target_t_bin: Optional[str] = None) -> List[float]:
+        return self.dataset.get_mass_bins(target_t_bin)
 
     def get_wave_for_l(self, l: int) -> Optional[WaveConfig]:
         for w in self.waves:

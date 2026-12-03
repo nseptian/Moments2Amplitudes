@@ -5,6 +5,16 @@ project:
   name: "EtaPi0_DBreitWigner_Stage1"
   description: "Fit D-wave a2(1320) resonance parameters using H4 moments"
 
+system:
+  name: "EtaPi0"
+  mass_variable: "Mpi0eta"
+  t_variable: "t"
+  daughters:
+    - name: "Eta"
+      mass: 0.547853
+    - name: "Pi0"
+      mass: 0.1349768
+
 dataset:
   moments_dir: "/d/grid17/septian/EtaPi0Analysis/run/MomentFit_m080200"
   t_bin: "t010020"

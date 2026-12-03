@@ -13,7 +13,14 @@ from .config import load_config, validate_config, parse_t_bins_input
 from .driver import run_multi_start, run_multi_start_tbins, run_mcmc_propagation, run_mcmc_propagation_tbins
 from .rundir import get_run_directory, RunDirectory
 from .summary import FitSummary
-from .plotter import run_all_diagnostics_and_plots, plot_tbins_parallel, plot_moments_across_tbins, plot_amplitudes_across_tbins, plot_multistart_landscape_all_tbins
+from .plotter import (
+    run_all_diagnostics_and_plots,
+    plot_tbins_parallel,
+    plot_moments_across_tbins,
+    plot_amplitudes_across_tbins,
+    plot_multistart_landscape_all_tbins,
+    generate_multistart_landscape_all_tbins_plot,
+)
 from .environment import get_default_max_workers
 from .schema import FitConfig, parse_seed_range
 
@@ -318,30 +325,19 @@ def cmd_plot(args: argparse.Namespace) -> int:
 
     if getattr(args, "chi2_landscape", False) or getattr(args, "multistart_landscape", False):
         run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
-        parent_out = Path(run_dir) if run_dir else Path(cfg.multi_start.output_dir if cfg.multi_start.output_dir else "runs")
-        plots_out = parent_out / "plots" if (parent_out / "plots").is_dir() else parent_out
-        results_by_tbin = {}
-        for t_name in tbins:
-            cfg_t = copy.deepcopy(cfg)
-            cfg_t.dataset.t_bin = t_name
-            rdir = get_run_directory(cfg_t, run_dir)
-            results_by_tbin[t_name] = rdir
-        show_grid = getattr(cfg.plotting, "show_grid", False) if getattr(cfg, "plotting", None) else False
-        chi2_bins = getattr(args, "chi2_bins", None) or (getattr(cfg.plotting, "chi2_landscape_bins", None) if getattr(cfg, "plotting", None) else None)
-        res_plots = plot_multistart_landscape_all_tbins(
-            results_by_tbin,
-            output_dir=plots_out,
-            project_name=cfg.project.name,
-            plateau_delta=cfg.multi_start.plateau_delta_chi2,
+        res_plots = generate_multistart_landscape_all_tbins_plot(
+            cfg,
+            tbins=tbins,
+            run_dir=run_dir,
             formats=formats,
             style=getattr(args, "style", None),
-            show_grid=show_grid,
-            bins=chi2_bins,
+            bins=getattr(args, "chi2_bins", None),
         )
         if res_plots:
             print(f"[SUCCESS] Generated multi-start Chi2 landscape plot across {len(tbins)} t-bins: {res_plots[0]}")
             return 0
         else:
+            parent_out = Path(run_dir) if run_dir else Path(cfg.multi_start.output_dir if cfg.multi_start.output_dir else "runs")
             print(f"[WARNING] No multi-start fit starts found to plot in {parent_out}")
             return 1
 
@@ -365,28 +361,16 @@ def cmd_plot(args: argparse.Namespace) -> int:
         # Automatically generate multi-start Chi2 landscape across all t-bins if starts exist and not filtered
         if not (only_prop or only_dist or only_amp):
             run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
-            parent_out = Path(run_dir) if run_dir else Path(cfg.multi_start.output_dir if cfg.multi_start.output_dir else "runs")
-            plots_out = parent_out / "plots" if (parent_out / "plots").is_dir() else parent_out
-            results_by_tbin = {}
-            for t_name in tbins:
-                cfg_t = copy.deepcopy(cfg)
-                cfg_t.dataset.t_bin = t_name
-                rdir = get_run_directory(cfg_t, run_dir)
-                results_by_tbin[t_name] = rdir
-            show_grid = getattr(cfg.plotting, "show_grid", False) if getattr(cfg, "plotting", None) else False
-            chi2_bins = getattr(args, "chi2_bins", None) or (getattr(cfg.plotting, "chi2_landscape_bins", None) if getattr(cfg, "plotting", None) else None)
-            res_plots = plot_multistart_landscape_all_tbins(
-                results_by_tbin,
-                output_dir=plots_out,
-                project_name=cfg.project.name,
-                plateau_delta=cfg.multi_start.plateau_delta_chi2,
+            res_plots = generate_multistart_landscape_all_tbins_plot(
+                cfg,
+                tbins=tbins,
+                run_dir=run_dir,
                 formats=formats,
                 style=getattr(args, "style", None),
-                show_grid=show_grid,
-                bins=chi2_bins,
+                bins=getattr(args, "chi2_bins", None),
             )
             if res_plots:
-                print(f"[OK] Saved multi-start Chi2 landscape across all {len(tbins)} t-bins to: {plots_out / 'multistart_chi2_landscape_all_tbins.png'}")
+                print(f"[OK] Saved multi-start Chi2 landscape across all {len(tbins)} t-bins to: {res_plots[0]}")
 
         return 0 if (res.get("success", False) or res.get("total_plots", 0) > 0) else 1
 
@@ -537,7 +521,8 @@ def cmd_cross_section(args: argparse.Namespace) -> int:
         for r_dir in target_runs:
             rundir = RunDirectory(r_dir)
             cfg_t = copy.deepcopy(cfg)
-            parsed_t = parse_t_bin_from_string(rundir.root.name)
+            configured_t = cfg.dataset.get_t_bin_bounds(rundir.root.name)
+            parsed_t = configured_t or parse_t_bin_from_string(rundir.root.name)
             if parsed_t:
                 cfg_t.dataset.t_bin = rundir.root.name
                 t_lo_val, t_hi_val = parsed_t
@@ -714,11 +699,17 @@ def cmd_momentfit(args: argparse.Namespace) -> int:
         elif "collect" not in stages:
             stages.append("collect")
 
-    if getattr(args, "plot", False) or getattr(args, "plot_traces", False) or getattr(args, "plot_posteriors", False):
+    if getattr(args, "plot", False):
         if stages is None:
             stages = ["plot"]
         elif "plot" not in stages and "4" not in stages:
             stages.append("plot")
+
+    if getattr(args, "plot_traces", False) or getattr(args, "plot_posteriors", False):
+        if stages is None:
+            stages = ["monitor"]
+        elif "monitor" not in stages:
+            stages.append("monitor")
 
     if getattr(args, "plot_cov", False) or getattr(args, "plot_covariance", False):
         if stages is None:

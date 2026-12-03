@@ -17,6 +17,8 @@ from .schema import (
     FitConfig,
     ProjectConfig,
     EnvironmentConfig,
+    SystemConfig,
+    SystemParticleConfig,
     DatasetConfig,
     MassBinsConfig,
     Chi2Config,
@@ -565,6 +567,23 @@ def load_config(file_path: Union[str, Path]) -> FitConfig:
         extra_root_includes=env_dict.get("extra_root_includes", []),
     )
 
+    # Analyzed two-pseudoscalar system
+    system_dict = data.get("system", {})
+    default_system = SystemConfig()
+    daughter_dicts = system_dict.get(
+        "daughters",
+        [{"name": particle.name, "mass": particle.mass} for particle in default_system.daughters],
+    )
+    system = SystemConfig(
+        name=str(system_dict.get("name", default_system.name)),
+        mass_variable=str(system_dict.get("mass_variable", default_system.mass_variable)),
+        t_variable=str(system_dict.get("t_variable", default_system.t_variable)),
+        daughters=[
+            SystemParticleConfig(name=str(particle["name"]), mass=float(particle["mass"]))
+            for particle in daughter_dicts
+        ],
+    )
+
     # Dataset
     ds_dict = data.get("dataset", {})
     mb_dict = ds_dict.get("mass_bins", {})
@@ -573,6 +592,7 @@ def load_config(file_path: Union[str, Path]) -> FitConfig:
         max=float(mb_dict["max"]) if "max" in mb_dict and mb_dict["max"] is not None else None,
         step=float(mb_dict["step"]) if "step" in mb_dict and mb_dict["step"] is not None else None,
         bins=[float(b) for b in mb_dict["bins"]] if "bins" in mb_dict and mb_dict["bins"] is not None else None,
+        discover=bool(mb_dict.get("discover", False)),
     )
 
     # Resolve t-bins (single or list, configurable via t_bins, tbins, t_bin, tbin, t_bin_dir, tbins_dir)
@@ -600,9 +620,17 @@ def load_config(file_path: Union[str, Path]) -> FitConfig:
         moments_dir=ds_dict.get("moments_dir", ""),
         t_bin=t_bin,
         t_bins=t_bins,
+        bin_layout=ds_dict.get("bin_layout", "nested"),
         results_filename=ds_dict.get("results_filename", "ResultsBruMcmcFixedCovariance.root"),
-        bin_prefix=ds_dict.get("bin_prefix", "Mpi0eta"),
+        bin_prefix=ds_dict.get("bin_prefix", system.mass_variable),
         var_bin_prefix=ds_dict.get("var_bin_prefix", "t010030"),
+        mcmc_tree_name=ds_dict.get("mcmc_tree_name", "MCMCTree"),
+        yield_branch=ds_dict.get("yield_branch", "Yld_Moments"),
+        chain_weight_branch=ds_dict.get("chain_weight_branch", "weight"),
+        t_bin_bounds={
+            str(name): (float(bounds[0]), float(bounds[1]))
+            for name, bounds in ds_dict.get("t_bin_bounds", {}).items()
+        },
         mass_bins=mass_bins,
         use_covariance=bool(ds_dict.get("use_covariance", True)),
     )
@@ -761,6 +789,7 @@ def load_config(file_path: Union[str, Path]) -> FitConfig:
     return FitConfig(
         project=project,
         environment=environment,
+        system=system,
         dataset=dataset,
         chi2=chi2,
         waves=waves,
@@ -794,16 +823,33 @@ def validate_config(config: FitConfig) -> List[str]:
     # Dataset validation
     if not config.dataset.moments_dir:
         errors.append("dataset.moments_dir must not be empty.")
+    if len(config.system.daughters) != 2:
+        errors.append("system.daughters must contain exactly two particles.")
+    elif any(particle.mass <= 0 for particle in config.system.daughters):
+        errors.append("system.daughters particle masses must be > 0.")
+    if not config.system.name or not config.system.mass_variable or not config.system.t_variable:
+        errors.append("system.name, system.mass_variable, and system.t_variable must not be empty.")
+    if config.dataset.bin_layout not in {"nested", "flat_mass_t"}:
+        errors.append("dataset.bin_layout must be 'nested' or 'flat_mass_t'.")
+    for t_bin, bounds in config.dataset.t_bin_bounds.items():
+        if len(bounds) != 2 or bounds[0] < 0 or bounds[1] <= bounds[0]:
+            errors.append(f"dataset.t_bin_bounds[{t_bin!r}] must contain increasing non-negative -t bounds.")
 
     if config.minimizer.limit_tolerance <= 0:
         errors.append("minimizer.limit_tolerance must be > 0.")
 
-    try:
-        bins = config.get_mass_bins()
-        if len(bins) == 0:
-            errors.append("dataset.mass_bins resolved to 0 mass bins.")
-    except Exception as e:
-        errors.append(f"Failed to generate mass bins: {e}")
+    if config.dataset.mass_bins.discover:
+        if not config.dataset.get_t_bins():
+            errors.append("dataset.t_bins must be specified when dataset.mass_bins.discover is true.")
+        if config.dataset.mass_bins.step is None or config.dataset.mass_bins.step <= 0:
+            errors.append("dataset.mass_bins.step must be positive when discovering mass bins.")
+    else:
+        try:
+            bins = config.get_mass_bins()
+            if len(bins) == 0:
+                errors.append("dataset.mass_bins resolved to 0 mass bins.")
+        except Exception as e:
+            errors.append(f"Failed to generate mass bins: {e}")
 
     # Waves validation
     if len(config.waves) == 0:

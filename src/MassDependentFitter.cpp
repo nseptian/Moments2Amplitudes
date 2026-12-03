@@ -259,10 +259,13 @@ namespace m2pw {
 
     void MassDependentFitter::SetWaveCustomFormula(int ell, const TString& waveName,
                                                   std::function<std::complex<double>(double, const std::vector<double>&)> formula,
-                                                  const TString& formulaStr) {
+                                                  const TString& formulaStr,
+                                                  double phaseSpaceMass1,
+                                                  double phaseSpaceMass2) {
         int funcIndex = GetFunctionIndexForWave(waveName);
         if (funcIndex >= 0 && funcIndex < static_cast<int>(massDepFuncs_.size())) {
-            massDepFuncs_[funcIndex].SetCustomFormula(formula, formulaStr.Data());
+            massDepFuncs_[funcIndex].SetCustomFormula(
+                formula, formulaStr.Data(), 0, phaseSpaceMass1, phaseSpaceMass2);
             LogFitInfo("FORMULA", Form("custom_formula_assigned ell=%d wave=%s formula=%s",
                 ell, waveName.Data(), formulaStr.Data()));
         } else {

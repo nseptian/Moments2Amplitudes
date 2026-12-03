@@ -24,7 +24,7 @@ import numpy as np
 # Ensure matplotlib has a writable config directory
 os.environ.setdefault("MPLCONFIGDIR", "/tmp")
 
-from .schema import FitConfig
+from .schema import FitConfig, WaveType, ModelType
 from .rundir import RunDirectory
 from .environment import (
     get_root_binary,
@@ -513,6 +513,73 @@ def plot_multistart_landscape_all_tbins(
         generated.append(p)
 
     plt.close(fig)
+    return generated
+
+
+def generate_multistart_landscape_all_tbins_plot(
+    config: FitConfig,
+    tbins: Optional[List[str]] = None,
+    run_dir: Optional[Path | str] = None,
+    output_dir: Optional[Path | str] = None,
+    results_by_tbin: Optional[Dict[str, Any]] = None,
+    formats: Tuple[str, ...] = ("png", "pdf"),
+    style: Optional[str] = "default",
+    bins: Optional[int] = None,
+) -> List[Path]:
+    """
+    Generate the combined multi-start Chi2 landscape into `<parent_out>/plots`
+    and remove any stale root-level copy in `<parent_out>` to avoid duplicates.
+    """
+    from .rundir import get_run_directory
+
+    base_out = output_dir or run_dir or (
+        config.multi_start.output_dir
+        if getattr(config, "multi_start", None) and config.multi_start.output_dir
+        else "runs"
+    )
+    parent_out = Path(base_out)
+    plots_out = parent_out if parent_out.name == "plots" else (parent_out / "plots")
+
+    tbins_list = list(tbins) if tbins is not None else config.dataset.get_t_bins()
+    if results_by_tbin is None:
+        run_dir_arg = str(run_dir) if run_dir is not None else (str(output_dir) if output_dir is not None else None)
+        results_map: Dict[str, Any] = {}
+        for t_name in tbins_list:
+            cfg_t = copy.deepcopy(config)
+            cfg_t.dataset.t_bin = t_name
+            results_map[t_name] = get_run_directory(cfg_t, run_dir_arg)
+    else:
+        results_map = results_by_tbin
+
+    show_grid = getattr(config.plotting, "show_grid", False) if getattr(config, "plotting", None) else False
+    eff_bins = bins if bins is not None else (
+        getattr(config.plotting, "chi2_landscape_bins", None) if getattr(config, "plotting", None) else None
+    )
+    eff_style = style if style is not None else (
+        getattr(config.plotting, "style", "default") if getattr(config, "plotting", None) else "default"
+    )
+    plateau_delta = getattr(config.multi_start, "plateau_delta_chi2", 10.0) if getattr(config, "multi_start", None) else 10.0
+
+    generated = plot_multistart_landscape_all_tbins(
+        results_map,
+        output_dir=plots_out,
+        project_name=config.project.name,
+        plateau_delta=plateau_delta,
+        formats=formats,
+        style=eff_style,
+        show_grid=show_grid,
+        bins=eff_bins,
+    )
+
+    if generated and plots_out != parent_out:
+        for ext in set((*formats, "png", "pdf")):
+            stale_copy = parent_out / f"multistart_chi2_landscape_all_tbins.{ext}"
+            if stale_copy.is_file():
+                try:
+                    stale_copy.unlink()
+                except OSError:
+                    pass
+
     return generated
 
 
@@ -1715,8 +1782,10 @@ def resolve_unnormalized_moments_file(
             return cand
     if getattr(config, "dataset", None) and getattr(config.dataset, "moments_dir", None):
         target_t = getattr(config.dataset, "t_bin", None)
-        if not target_t and rundir and rundir.root.name.startswith("t0"):
-            target_t = rundir.root.name
+        if not target_t and rundir:
+            t_variable = getattr(getattr(config, "system", None), "t_variable", "t")
+            if rundir.root.name.startswith(t_variable):
+                target_t = rundir.root.name
 
         mom_dir_str = config.dataset.get_moments_dir(target_t) if hasattr(config.dataset, "get_moments_dir") else config.dataset.moments_dir
         resolved_dir = Path(mom_dir_str)
@@ -1737,6 +1806,11 @@ def resolve_unnormalized_moments_file(
             f"UnnormalizedMoments_{t_name}.root",
         ]
         if target_t:
+            max_l = getattr(getattr(config, "chi2", None), "max_l", None)
+            if max_l is not None:
+                cand_names[0:0] = [
+                    f"UnnormalizedMoments_vs_Mass_{target_t}_maxL_{max_l}.root",
+                ]
             cand_names.extend([
                 f"UnnormalizedMoments_vs_Mass_{target_t}.root",
                 f"UnnormalizedMomentsvMass_{target_t}.root",
@@ -1912,7 +1986,7 @@ def load_or_export_amplitude_data(
                             else:
                                 nom_p[pk] = float(pv)
 
-                        if not nom_errs and nom_path and nom_path.is_file() and nom_path.stat().st_size > 100:
+                        if (not nom_p or not nom_errs) and nom_path and nom_path.is_file() and nom_path.stat().st_size > 100:
                             root_vals, root_errs = _read_nominal_params_from_root(nom_path)
                             for rk, rv in root_vals.items():
                                 nom_p.setdefault(rk, rv)
@@ -2130,6 +2204,489 @@ def load_or_export_amplitude_data(
         }
 
     return None
+
+
+def _trapz_compat(y: Any, x: Any) -> float:
+    """Integrate y(x) cleanly across both NumPy 1.x and NumPy 2.x."""
+    fn = getattr(np, "trapezoid", None) or getattr(np, "trapz")
+    return float(fn(y, x))
+
+
+def _breakup_momentum_vec(masses: np.ndarray, m1: float, m2: float) -> np.ndarray:
+    """Vectorized two-body breakup momentum q(m) matching MassDependentFunction::BreakupMomentum."""
+    s = masses * masses
+    th_sq = (m1 + m2) ** 2
+    diff_sq = (m1 - m2) ** 2
+    inside = np.maximum(0.0, (s - th_sq) * (s - diff_sq))
+    return np.where(s > th_sq, np.sqrt(inside) / (2.0 * np.maximum(masses, 1e-12)), 0.0)
+
+
+def _phase_space_factor_vec(masses: np.ndarray, m1: float, m2: float) -> np.ndarray:
+    """Vectorized two-body phase-space factor rho(m) = 2q/m."""
+    q = _breakup_momentum_vec(masses, m1, m2)
+    return np.where(masses > (m1 + m2), (2.0 * q) / np.maximum(masses, 1e-12), 0.0)
+
+
+def _blatt_weisskopf_sq_vec(l: int, q: np.ndarray, r: float = 5.0677) -> np.ndarray:
+    """Vectorized squared Blatt-Weisskopf barrier factor B_L^2(q, R)."""
+    z = (q * r) * (q * r)
+    if l == 0:
+        return np.ones_like(q, dtype=float)
+    if l == 1:
+        res = (2.0 * z) / np.maximum(1.0 + z, 1e-30)
+        return np.where(q > 0.0, res, 0.0)
+    if l == 2:
+        res = (13.0 * z * z) / np.maximum(z * z + 3.0 * z + 9.0, 1e-30)
+        return np.where(q > 0.0, res, 0.0)
+    if l == 3:
+        res = (277.0 * z * z * z) / np.maximum(z * z * z + 6.0 * z * z + 45.0 * z + 225.0, 1e-30)
+        return np.where(q > 0.0, res, 0.0)
+    if l == 4:
+        z2 = z * z
+        z3 = z2 * z
+        z4 = z2 * z2
+        res = (12746.0 * z4) / np.maximum(z4 + 10.0 * z3 + 135.0 * z2 + 1575.0 * z + 11025.0, 1e-30)
+        return np.where(q > 0.0, res, 0.0)
+    return np.ones_like(q, dtype=float)
+
+
+def _barrier_bw_vec(
+    masses: np.ndarray,
+    k: Any,
+    m0: Any,
+    width0: Any,
+    l: int,
+    m1: float = 0.547853,
+    m2: float = 0.13957,
+    r: float = 5.0677,
+    dynamic_width: bool = True,
+    peak_normalize: bool = False,
+) -> np.ndarray:
+    """Vectorized barrier Breit-Wigner matching MassDependentFunction::EvaluateBarrierBreitWigner."""
+    th = m1 + m2
+    q = _breakup_momentum_vec(masses, m1, m2)
+    q0 = _breakup_momentum_vec(np.asarray(m0, dtype=float), m1, m2)
+    b_sq = _blatt_weisskopf_sq_vec(l, q, r)
+    b0_sq = _blatt_weisskopf_sq_vec(l, q0, r)
+
+    valid = (masses > th) & (np.asarray(m0) > th) & (np.asarray(width0) > 0.0) & (q0 > 0.0) & (b0_sq > 0.0)
+    b_ratio = np.sqrt(np.where(b0_sq > 0.0, b_sq / np.maximum(b0_sq, 1e-30), 0.0))
+    if dynamic_width:
+        gamma = width0 * (m0 / np.maximum(masses, 1e-12)) * (q / np.maximum(q0, 1e-12)) * (b_sq / np.maximum(b0_sq, 1e-30))
+    else:
+        gamma = width0
+    numer_scale = (m0 * width0) if peak_normalize else 1.0
+    numer = k * numer_scale * b_ratio
+    denom = (m0 * m0 - masses * masses) - 1j * (m0 * gamma)
+    safe_denom = np.where(np.abs(denom) > 0.0, denom, 1.0 + 0.0j)
+    return np.where(valid, numer / safe_denom, 0.0 + 0.0j)
+
+
+def _lookup_wave_param(
+    candidate_keys: List[str],
+    primary_params: Dict[str, Any],
+    fallback_params: Optional[Dict[str, float]] = None,
+    default: Optional[float] = None,
+    n_draws: Optional[int] = None,
+) -> Optional[Any]:
+    """Resolve parameter scalar or (N_draws, 1) array from candidate names."""
+    for pk in candidate_keys:
+        if pk in primary_params:
+            val = primary_params[pk]
+            if n_draws is not None:
+                arr = np.asarray(val, dtype=float)
+                if arr.ndim == 0:
+                    return np.full((n_draws, 1), float(arr), dtype=float)
+                return arr[:n_draws, np.newaxis]
+            return float(val)
+    if fallback_params:
+        for pk in candidate_keys:
+            if pk in fallback_params:
+                fval = float(fallback_params[pk])
+                return np.full((n_draws, 1), fval, dtype=float) if n_draws is not None else fval
+    if default is not None:
+        return np.full((n_draws, 1), float(default), dtype=float) if n_draws is not None else float(default)
+    return None
+
+
+def _parse_barrier_variant_tokens(formula_str: str, default_l: int) -> List[Tuple[bool, bool, bool, int]]:
+    """Extract per-term (is_barrier, dynamic_width, peak_normalize, l) from barrier_bw tokens."""
+    matches = re.findall(
+        r"\b(peak_const_|const_peak_|const_|peak_)?barrier_bw(?:_etapi)?\s*\([^)]*\)",
+        formula_str,
+    )
+    if not matches:
+        return []
+    full_matches = list(
+        re.finditer(
+            r"\b(?P<var>peak_const_|const_peak_|const_|peak_)?barrier_bw(?:_etapi)?\s*\(\s*[^,)]+\s*,\s*[^,)]+\s*,\s*[^,)]+(?:\s*,\s*(?P<l>[0-9]+))?\s*\)",
+            formula_str,
+        )
+    )
+    out: List[Tuple[bool, bool, bool, int]] = []
+    for m in full_matches:
+        var = (m.group("var") or "").lower()
+        dyn_w = "const" not in var
+        peak_norm = "peak" in var
+        l_arg = int(m.group("l")) if m.group("l") else default_l
+        out.append((True, dyn_w, peak_norm, l_arg))
+    return out
+
+
+def evaluate_wave_components(
+    config: FitConfig,
+    amp_key: str,
+    masses_eval: Any,
+    params_dict: Dict[str, Any],
+    fallback_params: Optional[Dict[str, float]] = None,
+    use_arrays: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """
+    Evaluate coherent complex sub-amplitudes and intensity decomposition for a
+    mass-dependent partial wave amp_key (e.g. 'a_0_0', 'b_0_0', 'a_2_2').
+
+    Returns None when the wave is piecewise, unknown, custom-formula, or has
+    only a single coherent term (nothing to decompose).
+    Otherwise returns:
+      - 'masses': 1D np.ndarray
+      - 'components': list of (label, intensity_array) with shape (N_m,) or (N_s, N_m)
+      - 'interference': array total_intensity - sum(component_intensities)
+      - 'total': array |sum_c A_c|^2
+    """
+    parts = get_amplitude_symbol_parts(amp_key)
+    if not parts:
+        return None
+    l_sym, refl_sign, m_str, wave_kind = parts
+    if wave_kind != "amp":
+        return None
+    refl_char = "a" if refl_sign == "+" else "b"
+    l_val: Optional[int] = None
+    for lk, lv in L_SPECTROSCOPIC.items():
+        if lv == l_sym:
+            l_val = lk
+            break
+    if l_val is None and l_sym.startswith("L_{") and l_sym.endswith("}"):
+        try:
+            l_val = int(l_sym[3:-1])
+        except ValueError:
+            l_val = None
+    if l_val is None:
+        return None
+    try:
+        m_val = int(m_str)
+    except ValueError:
+        return None
+
+    wave_cfg = next(
+        (w for w in (getattr(config, "waves", []) or []) if w.type == WaveType.MASS_DEPENDENT and w.l == l_val),
+        None,
+    )
+    if wave_cfg is None or wave_cfg.model in (ModelType.CUSTOM, ModelType.POLYNOMIAL):
+        return None
+
+    poly_order = int(getattr(wave_cfg, "poly_order", -1))
+    has_poly = poly_order >= 0
+    if wave_cfg.model in (ModelType.FLATTE, ModelType.BREIT_WIGNER, ModelType.BARRIER_BREIT_WIGNER) and not has_poly:
+        return None
+    if wave_cfg.model in (ModelType.TWO_BREIT_WIGNER, ModelType.BARRIER_TWO_BREIT_WIGNER):
+        if len(getattr(wave_cfg, "resonances", []) or []) < 2 and not has_poly:
+            return None
+
+    n_draws: Optional[int] = None
+    if use_arrays:
+        lengths = [
+            len(v) for k_p, v in params_dict.items()
+            if k_p.startswith("MD_") and isinstance(v, (list, tuple, np.ndarray)) and len(v) > 0
+        ]
+        if not lengths:
+            return None
+        n_draws = min(lengths)
+        if n_draws <= 0:
+            return None
+
+    m_1d = np.asarray(masses_eval, dtype=float)
+    m_grid = m_1d[np.newaxis, :] if n_draws is not None else m_1d
+    s_grid = m_grid * m_grid
+
+    formula_str = (getattr(wave_cfg, "formula", None) or "").strip()
+    has_system_kinematic = bool(re.search(r"\bsqrt\s*\(\s*rho_system\s*\)\s*\*", formula_str))
+    has_etapi_kinematic = bool(re.search(r"\bsqrt\s*\(\s*rho_etapi\s*\)\s*\*", formula_str))
+    if has_system_kinematic:
+        phase_space_masses = config.system.phase_space_masses()
+    else:
+        phase_space_masses = (0.547853, 0.13957)
+    has_kinematic = has_system_kinematic or has_etapi_kinematic
+    kin_prefix = (
+        np.sqrt(_phase_space_factor_vec(m_grid, *phase_space_masses))
+        if has_kinematic
+        else 1.0
+    )
+    barrier_r = float(getattr(wave_cfg, "barrier_radius", 5.0677) or 5.0677)
+    barrier_l_default = int(getattr(wave_cfg, "barrier_l", None) or l_val)
+    term_specs = _parse_barrier_variant_tokens(formula_str, barrier_l_default)
+
+    resonances = getattr(wave_cfg, "resonances", []) or []
+    comp_amps: List[Tuple[str, np.ndarray]] = []
+    poly_wave_name: Optional[str] = None
+
+    def _p(cands: List[str], default: Optional[float] = None) -> Optional[Any]:
+        return _lookup_wave_param(
+            cands, params_dict, fallback_params=fallback_params, default=default, n_draws=n_draws
+        )
+
+    def _eval_flatte_term(res_name: str, k_suffix: str, mass_key: str, phase_cands: List[str]) -> Optional[np.ndarray]:
+        k_val = _p([f"MD_{refl_char}_{l_val}_{m_val}_{res_name}_{k_suffix}"])
+        m0_val = _p([f"MD_shared_{res_name}_{mass_key}", f"MD_shared_{res_name}_Mass"])
+        g_etapi = _p([f"MD_shared_{res_name}_g_etapi", f"MD_shared_{res_name}_g_s"])
+        g_kk = _p([f"MD_shared_{res_name}_g_KK"], default=-99.0)
+        g_etap = _p([f"MD_shared_{res_name}_g_etaprimepi"], default=-99.0)
+        phi_val = _p(phase_cands, default=0.0)
+        if k_val is None or m0_val is None or g_etapi is None:
+            return None
+        g1_sq = g_etapi * g_etapi
+        g2_sq = np.where(g_kk < 0.0, g1_sq * 1.05, g_kk * g_kk)
+        g3_sq = np.where(g_etap < 0.0, g1_sq * 0.772, g_etap * g_etap)
+        rho1 = _phase_space_factor_vec(m_grid, 0.547853, 0.13957)
+        rho2 = _phase_space_factor_vec(m_grid, 0.493677, 0.493677)
+        rho3 = _phase_space_factor_vec(m_grid, 0.95778, 0.13957)
+        gamma_tot = g1_sq * rho1 + g2_sq * rho2 + g3_sq * rho3
+        denom = (m0_val * m0_val - s_grid) - 1j * gamma_tot
+        safe_denom = np.where(np.abs(denom) > 0.0, denom, 1.0 + 0.0j)
+        return kin_prefix * (k_val / safe_denom) * np.exp(1j * phi_val)
+
+    def _eval_bw_term(
+        k_cands: List[str],
+        m_cands: List[str],
+        w_cands: List[str],
+        phi_cands: List[str],
+        term_idx: int,
+        force_barrier: bool,
+    ) -> Optional[np.ndarray]:
+        k_val = _p(k_cands)
+        m0_val = _p(m_cands)
+        w0_val = _p(w_cands)
+        phi_val = _p(phi_cands, default=0.0)
+        if k_val is None or m0_val is None or w0_val is None:
+            return None
+        if term_idx < len(term_specs):
+            use_barrier, dyn_w, peak_norm, b_l = term_specs[term_idx]
+        else:
+            use_barrier, dyn_w, peak_norm, b_l = force_barrier, True, False, barrier_l_default
+        if use_barrier:
+            base = _barrier_bw_vec(
+                m_grid, k_val, m0_val, w0_val, l=b_l, r=barrier_r, dynamic_width=dyn_w, peak_normalize=peak_norm
+            )
+        else:
+            denom = (m0_val * m0_val - s_grid) - 1j * (m0_val * w0_val)
+            safe_denom = np.where(np.abs(denom) > 0.0, denom, 1.0 + 0.0j)
+            base = k_val / safe_denom
+        return kin_prefix * base * np.exp(1j * phi_val)
+
+    if wave_cfg.model == ModelType.FLATTE:
+        res_name = resonances[0].name if resonances else f"wave_{l_val}"
+        poly_wave_name = res_name
+        amp_fl = _eval_flatte_term(
+            res_name,
+            "k",
+            "Mass",
+            [f"MD_shared{refl_char}_{res_name}_globalphase", f"MD_{res_name}_globalphase", f"MD_{res_name}_phase"],
+        )
+        if amp_fl is None:
+            return None
+        lbl_res = _format_resonance_display_name(res_name) if resonances else f"Wave L={l_val}"
+        comp_amps.append((f"{lbl_res} Flatté", amp_fl))
+
+    elif wave_cfg.model in (ModelType.BREIT_WIGNER, ModelType.BARRIER_BREIT_WIGNER):
+        res_name = resonances[0].name if resonances else f"wave_{l_val}"
+        poly_wave_name = res_name
+        amp_bw = _eval_bw_term(
+            [f"MD_{refl_char}_{l_val}_{m_val}_{res_name}_k"],
+            [f"MD_shared_{res_name}_Mass"],
+            [f"MD_shared_{res_name}_Width"],
+            [f"MD_shared{refl_char}_{res_name}_globalphase", f"MD_{res_name}_globalphase", f"MD_{res_name}_phase"],
+            term_idx=0,
+            force_barrier=(wave_cfg.model == ModelType.BARRIER_BREIT_WIGNER),
+        )
+        if amp_bw is None:
+            return None
+        lbl_res = _format_resonance_display_name(res_name) if resonances else f"Wave L={l_val}"
+        comp_amps.append((f"{lbl_res} BW", amp_bw))
+
+    elif wave_cfg.model in (ModelType.TWO_BREIT_WIGNER, ModelType.BARRIER_TWO_BREIT_WIGNER):
+        if len(resonances) < 2:
+            return None
+        wave_name = _derive_two_bw_wave_name(wave_cfg)
+        poly_wave_name = wave_name
+        is_barrier_model = wave_cfg.model == ModelType.BARRIER_TWO_BREIT_WIGNER
+        for r_idx, res_obj in enumerate(resonances[:2], start=1):
+            p_cands = [
+                f"MD_shared{refl_char}_{wave_name}_globalphase{r_idx}",
+                f"MD_shared{refl_char}_{res_obj.name}_globalphase{r_idx}",
+                f"MD_{wave_name}_globalphase{r_idx}",
+                f"MD_{res_obj.name}_phase",
+                f"MD_{res_obj.name}_globalphase{r_idx}",
+            ]
+            if r_idx == 2:
+                p_cands.extend([f"MD_shared{refl_char}_{wave_name}_globalphase", f"MD_{wave_name}_globalphase"])
+            amp_r = _eval_bw_term(
+                [f"MD_{refl_char}_{l_val}_{m_val}_{wave_name}_k{r_idx}"],
+                [f"MD_shared_{wave_name}_Mass{r_idx}"],
+                [f"MD_shared_{wave_name}_Width{r_idx}"],
+                p_cands,
+                term_idx=r_idx - 1,
+                force_barrier=is_barrier_model,
+            )
+            if amp_r is None:
+                return None
+            comp_amps.append((_format_resonance_display_name(res_obj.name), amp_r))
+
+    elif wave_cfg.model == ModelType.FLATTE_BREIT_WIGNER:
+        res_name = resonances[0].name if resonances else f"wave_{l_val}"
+        poly_wave_name = res_name
+        amp_fl = _eval_flatte_term(
+            res_name,
+            "k_fl",
+            "MassFlatte",
+            [f"MD_shared{refl_char}_{res_name}_globalphase_flatte", f"MD_{res_name}_globalphase_flatte"],
+        )
+        amp_bw = _eval_bw_term(
+            [f"MD_{refl_char}_{l_val}_{m_val}_{res_name}_k_bw"],
+            [f"MD_shared_{res_name}_MassBW"],
+            [f"MD_shared_{res_name}_WidthBW"],
+            [f"MD_shared{refl_char}_{res_name}_globalphase_bw", f"MD_{res_name}_globalphase_bw"],
+            term_idx=0,
+            force_barrier=False,
+        )
+        if amp_fl is None or amp_bw is None:
+            return None
+        lbl_fl = _format_resonance_display_name(res_name) if resonances else f"Flatté"
+        lbl_bw = _format_resonance_display_name(resonances[1].name) if len(resonances) >= 2 else "Breit-Wigner"
+        comp_amps.append((f"{lbl_fl} Flatté", amp_fl))
+        comp_amps.append((f"{lbl_bw} BW", amp_bw))
+
+    if has_poly and poly_wave_name:
+        m_th = _p([f"MD_{refl_char}_{l_val}_{m_val}_{poly_wave_name}_m_threshold"], default=0.683)
+        m_ex = _p([f"MD_{refl_char}_{l_val}_{m_val}_{poly_wave_name}_m_expansion"], default=1.2)
+        s_min = m_th * m_th
+        s_0 = m_ex * m_ex
+        sqrt_s = np.sqrt(np.maximum(0.0, s_grid - s_min))
+        sqrt_s0 = np.sqrt(np.maximum(0.0, s_0 - s_min))
+        denom_z = sqrt_s + sqrt_s0
+        z_arr = np.where(np.abs(denom_z) > 1e-12, (sqrt_s - sqrt_s0) / np.where(np.abs(denom_z) > 1e-12, denom_z, 1.0), 0.0)
+        poly_amp = np.zeros_like(z_arr, dtype=np.complex128)
+        z_pow = np.ones_like(z_arr, dtype=float)
+        found_poly = True
+        for deg in range(poly_order + 1):
+            re_v = _p([f"MD_{refl_char}_{l_val}_{m_val}_{poly_wave_name}_re_{deg}"])
+            im_v = _p([f"MD_{refl_char}_{l_val}_{m_val}_{poly_wave_name}_im_{deg}"])
+            if re_v is None or im_v is None:
+                found_poly = False
+                break
+            poly_amp = poly_amp + (re_v + 1j * im_v) * z_pow
+            z_pow = z_pow * z_arr
+        if found_poly:
+            comp_amps.append((f"Conformal Poly (Order {poly_order})", kin_prefix * poly_amp))
+
+    if len(comp_amps) < 2:
+        return None
+
+    total_amp = np.zeros_like(comp_amps[0][1], dtype=np.complex128)
+    for _, c_a in comp_amps:
+        total_amp = total_amp + c_a
+
+    total_int = np.abs(total_amp) ** 2
+    comp_ints: List[Tuple[str, np.ndarray]] = []
+    sum_comp_int = np.zeros_like(total_int, dtype=float)
+    for c_lbl, c_a in comp_amps:
+        c_i = np.abs(c_a) ** 2
+        comp_ints.append((c_lbl, c_i))
+        sum_comp_int = sum_comp_int + c_i
+    interference = total_int - sum_comp_int
+
+    return {
+        "masses": m_1d,
+        "components": comp_ints,
+        "interference": interference,
+        "total": total_int,
+    }
+
+
+def _nominal_decomposition_matches(
+    config: FitConfig,
+    amp_key: str,
+    masses: List[float],
+    nominal_mag: List[float],
+    nominal_params: Dict[str, float],
+    tol: float = 1e-2,
+) -> bool:
+    """Verify reconstructed component sum reproduces the exported C++ nominal magnitude."""
+    if masses is None or len(masses) == 0 or nominal_mag is None or len(nominal_mag) == 0 or not nominal_params:
+        return False
+    check = evaluate_wave_components(config, amp_key, masses, nominal_params, use_arrays=False)
+    if check is None:
+        return False
+    pred_mag = np.sqrt(np.maximum(0.0, check["total"]))
+    obs_mag = np.asarray(nominal_mag, dtype=float)
+    peak = float(np.max(np.abs(obs_mag))) if len(obs_mag) > 0 else 0.0
+    if peak <= 1e-9:
+        return float(np.max(np.abs(pred_mag))) <= 1e-6
+    max_rel = float(np.max(np.abs(pred_mag - obs_mag))) / peak
+    return max_rel <= tol
+
+
+def _draw_component_decomposition_panel(
+    ax: Any,
+    masses_grid: np.ndarray,
+    decomp: Dict[str, Any],
+    mcmc_decomp: Optional[Dict[str, Any]] = None,
+    total_label: str = r"Total $|V|^2$",
+    show_fractions_in_legend: bool = True,
+) -> None:
+    """Draw total intensity, coherent component intensities, interference, and optional 68% MCMC bands."""
+    tot_nom = decomp["total"]
+    tot_area = _trapz_compat(tot_nom, masses_grid)
+
+    ax.axhline(0.0, color="gray", linestyle=":", linewidth=0.9, alpha=0.7)
+
+    # Total wave intensity
+    ax.plot(masses_grid, tot_nom, "-", color="black", linewidth=2.2, label=total_label, zorder=5)
+    if mcmc_decomp is not None:
+        tot_samps = mcmc_decomp["total"]
+        lo_t = np.percentile(tot_samps, 16.0, axis=0)
+        hi_t = np.percentile(tot_samps, 84.0, axis=0)
+        ax.fill_between(masses_grid, lo_t, hi_t, color="black", alpha=0.14, zorder=2)
+
+    comp_colors = ["#0072B2", "#009E73", "#785EF0", "#E69F00"]
+    comp_styles = ["--", "-.", (0, (3, 1, 1, 1)), (0, (5, 2))]
+
+    for idx, (c_lbl, c_vals) in enumerate(decomp["components"]):
+        col = comp_colors[idx % len(comp_colors)]
+        ls = comp_styles[idx % len(comp_styles)]
+        if show_fractions_in_legend and abs(tot_area) > 1e-12:
+            frac = 100.0 * _trapz_compat(c_vals, masses_grid) / tot_area
+            lbl_str = f"{c_lbl} ({frac:.1f}%)"
+        else:
+            lbl_str = c_lbl
+        ax.plot(masses_grid, c_vals, linestyle=ls, color=col, linewidth=1.9, label=lbl_str, zorder=4)
+        if mcmc_decomp is not None and idx < len(mcmc_decomp["components"]):
+            c_samps = mcmc_decomp["components"][idx][1]
+            lo_c = np.percentile(c_samps, 16.0, axis=0)
+            hi_c = np.percentile(c_samps, 84.0, axis=0)
+            ax.fill_between(masses_grid, lo_c, hi_c, color=col, alpha=0.18, zorder=2)
+
+    # Interference term (total - sum(|A_c|^2))
+    interf_vals = decomp["interference"]
+    if show_fractions_in_legend and abs(tot_area) > 1e-12:
+        frac_i = 100.0 * _trapz_compat(interf_vals, masses_grid) / tot_area
+        interf_lbl = f"Interference ({frac_i:+.1f}%)"
+    else:
+        interf_lbl = "Interference"
+    ax.plot(masses_grid, interf_vals, linestyle=":", color="#D55E00", linewidth=2.0, label=interf_lbl, zorder=4)
+    if mcmc_decomp is not None:
+        i_samps = mcmc_decomp["interference"]
+        lo_i = np.percentile(i_samps, 16.0, axis=0)
+        hi_i = np.percentile(i_samps, 84.0, axis=0)
+        ax.fill_between(masses_grid, lo_i, hi_i, color="#D55E00", alpha=0.18, zorder=2)
 
 
 def plot_amplitudes_and_bands(
@@ -2806,6 +3363,43 @@ def plot_amplitudes_and_bands(
                     fig.savefig(p_indiv_combo, bbox_inches="tight")
                     generated.append(p_indiv_combo)
                 plt.close(fig)
+
+            # 3d. Individual Wave Component Decomposition (e.g. Flatte + Poly + Interference)
+            if _nominal_decomposition_matches(config, k, masses, y_nom, nominal_params):
+                masses_fine = np.linspace(masses[0], masses[-1], 200) if len(masses) >= 2 else np.asarray(masses, dtype=float)
+                decomp_nom = evaluate_wave_components(config, k, masses_fine, nominal_params, use_arrays=False)
+                if decomp_nom is not None:
+                    decomp_mcmc = (
+                        evaluate_wave_components(
+                            config, k, masses_fine, mcmc_params, fallback_params=nominal_params, use_arrays=True
+                        )
+                        if mcmc_params
+                        else None
+                    )
+                    fig, ax = plt.subplots(
+                        figsize=(7.2, 4.9), dpi=300,
+                        gridspec_kw={"top": 0.91, "bottom": 0.12, "left": 0.13, "right": 0.96},
+                    )
+                    _draw_component_decomposition_panel(
+                        ax,
+                        masses_fine,
+                        decomp_nom,
+                        mcmc_decomp=decomp_mcmc,
+                        total_label=f"Total {sqr_label}",
+                        show_fractions_in_legend=True,
+                    )
+                    ax.set_xlim(masses[0] - fit_step * 0.6, masses[-1] + fit_step * 0.6)
+                    ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=11)
+                    ax.set_ylabel(f"Intensity {sqr_label}", fontsize=11)
+                    ax.set_title(f"{config.project.name} - {label} Component Decomposition", fontsize=11.5, pad=8)
+                    ax.legend(frameon=True, fontsize=8.5, loc="best")
+                    if should_show_grid(config):
+                        ax.grid(True, linestyle=":", alpha=0.45)
+                    for fmt in formats:
+                        p_comp = indiv_dir / f"{k}_components.{fmt}"
+                        fig.savefig(p_comp, bbox_inches="tight")
+                        generated.append(p_comp)
+                    plt.close(fig)
 
         # --- 4. Individual Phase Plots ---
         for k in sorted(phases):
@@ -6281,6 +6875,162 @@ def plot_amplitudes_across_tbins(
     except Exception as e:
         print(f"[WARNING] Could not generate resonance parameter vs -t plots: {e}")
 
+    # --- 7. Partial-Wave Component Decomposition Plots vs -t ---
+    try:
+        comp_evals_by_t_k: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        comp_mcmc_by_t_k: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        decomposable_keys: List[str] = []
+
+        for k in magnitudes:
+            per_t_nom: Dict[str, Dict[str, Any]] = {}
+            per_t_mcmc: Dict[str, Dict[str, Any]] = {}
+            for t_name in sorted_tbins:
+                t_info = t_data[t_name]
+                masses_t = t_info["masses"]
+                nom_y = t_info["nominal"].get(k, [])
+                nom_p = t_info.get("nominal_params", {})
+                if not _nominal_decomposition_matches(config, k, masses_t, nom_y, nom_p):
+                    continue
+                m_fine = np.linspace(masses_t[0], masses_t[-1], 200) if len(masses_t) >= 2 else np.asarray(masses_t, dtype=float)
+                d_nom = evaluate_wave_components(config, k, m_fine, nom_p, use_arrays=False)
+                if d_nom is None:
+                    continue
+                per_t_nom[t_name] = d_nom
+                mc_p = t_info.get("mcmc_params", {})
+                if mc_p:
+                    d_mc = evaluate_wave_components(config, k, m_fine, mc_p, fallback_params=nom_p, use_arrays=True)
+                    if d_mc is not None:
+                        per_t_mcmc[t_name] = d_mc
+            if per_t_nom:
+                comp_evals_by_t_k[k] = per_t_nom
+                comp_mcmc_by_t_k[k] = per_t_mcmc
+                decomposable_keys.append(k)
+
+        # 7a. Individual wave component decomposition vs -t
+        for k in decomposable_keys:
+            sqr_label = format_amplitude_squared_label(k)
+            label = format_amplitude_label(k)
+            fig, axes = plt.subplots(1, n_cols, figsize=(fig_width, fig_height), sharey=sharey, dpi=300)
+            axes_list = np.atleast_1d(axes)
+            for idx, t_name in enumerate(sorted_tbins):
+                ax = axes_list[idx]
+                t_info = t_data[t_name]
+                t_lbl = t_info.get("label", t_info.get("name", t_name))
+                masses_t = t_info["masses"]
+                d_nom = comp_evals_by_t_k[k].get(t_name)
+                if d_nom is not None:
+                    d_mc = comp_mcmc_by_t_k[k].get(t_name)
+                    _draw_component_decomposition_panel(
+                        ax,
+                        d_nom["masses"],
+                        d_nom,
+                        mcmc_decomp=d_mc,
+                        total_label=f"Total {sqr_label}",
+                        show_fractions_in_legend=True,
+                    )
+                    ax.legend(frameon=True, fontsize=7.2, loc="best")
+                ax.set_xlim(masses_t[0] - fit_mass_step * 0.6, masses_t[-1] + fit_mass_step * 0.6)
+                ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=10.5)
+                ax.set_title(t_lbl, fontsize=11, pad=6)
+                if idx == 0:
+                    ax.set_ylabel(f"Intensity {sqr_label}", fontsize=11)
+                if should_show_grid(config):
+                    ax.grid(True, linestyle=":", alpha=0.45)
+
+            fig.suptitle(f"{config.project.name} - {label} Component Decomposition vs $-t$", fontsize=12, y=0.98)
+            fig.tight_layout(rect=[0, 0, 1, 0.95])
+            for fmt in formats:
+                p_comp_t = indiv_dir / f"{k}_components_vs_t.{fmt}"
+                fig.savefig(p_comp_t, bbox_inches="tight")
+                generated.append(p_comp_t)
+            plt.close(fig)
+
+        # 7b. Summed wave component decomposition per L (when >= 2 active subwaves exist)
+        by_l_decomposed: Dict[int, List[str]] = {}
+        for k in decomposable_keys:
+            l_val = extract_amplitude_l(k)
+            if l_val is not None:
+                by_l_decomposed.setdefault(l_val, []).append(k)
+
+        for l_val, subwaves in sorted(by_l_decomposed.items()):
+            if len(subwaves) < 2:
+                continue
+            l_sym = L_SPECTROSCOPIC.get(l_val, f"L{l_val}")
+            fig, axes = plt.subplots(1, n_cols, figsize=(fig_width, fig_height), sharey=sharey, dpi=300)
+            axes_list = np.atleast_1d(axes)
+            for idx, t_name in enumerate(sorted_tbins):
+                ax = axes_list[idx]
+                t_info = t_data[t_name]
+                t_lbl = t_info.get("label", t_info.get("name", t_name))
+                masses_t = t_info["masses"]
+                avail_sub = [sw for sw in subwaves if t_name in comp_evals_by_t_k[sw]]
+                if avail_sub:
+                    ref_d = comp_evals_by_t_k[avail_sub[0]][t_name]
+                    sum_total = np.sum([comp_evals_by_t_k[sw][t_name]["total"] for sw in avail_sub], axis=0)
+                    sum_interf = np.sum([comp_evals_by_t_k[sw][t_name]["interference"] for sw in avail_sub], axis=0)
+                    sum_comps = []
+                    for c_idx, (c_lbl, _) in enumerate(ref_d["components"]):
+                        c_sum = np.sum(
+                            [comp_evals_by_t_k[sw][t_name]["components"][c_idx][1] for sw in avail_sub],
+                            axis=0,
+                        )
+                        sum_comps.append((c_lbl, c_sum))
+                    agg_nom = {
+                        "masses": ref_d["masses"],
+                        "components": sum_comps,
+                        "interference": sum_interf,
+                        "total": sum_total,
+                    }
+
+                    agg_mc = None
+                    avail_mc = [sw for sw in avail_sub if t_name in comp_mcmc_by_t_k[sw]]
+                    if len(avail_mc) == len(avail_sub):
+                        n_s = min(comp_mcmc_by_t_k[sw][t_name]["total"].shape[0] for sw in avail_sub)
+                        if n_s > 0:
+                            mc_total = np.sum([comp_mcmc_by_t_k[sw][t_name]["total"][:n_s] for sw in avail_sub], axis=0)
+                            mc_interf = np.sum([comp_mcmc_by_t_k[sw][t_name]["interference"][:n_s] for sw in avail_sub], axis=0)
+                            mc_comps = []
+                            for c_idx, (c_lbl, _) in enumerate(ref_d["components"]):
+                                c_mc_sum = np.sum(
+                                    [comp_mcmc_by_t_k[sw][t_name]["components"][c_idx][1][:n_s] for sw in avail_sub],
+                                    axis=0,
+                                )
+                                mc_comps.append((c_lbl, c_mc_sum))
+                            agg_mc = {
+                                "masses": ref_d["masses"],
+                                "components": mc_comps,
+                                "interference": mc_interf,
+                                "total": mc_total,
+                            }
+
+                    _draw_component_decomposition_panel(
+                        ax,
+                        agg_nom["masses"],
+                        agg_nom,
+                        mcmc_decomp=agg_mc,
+                        total_label=rf"Total ${l_sym}$-Wave",
+                        show_fractions_in_legend=True,
+                    )
+                    ax.legend(frameon=True, fontsize=7.2, loc="best")
+                ax.set_xlim(masses_t[0] - fit_mass_step * 0.6, masses_t[-1] + fit_mass_step * 0.6)
+                ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=10.5)
+                ax.set_title(t_lbl, fontsize=11, pad=6)
+                if idx == 0:
+                    ax.set_ylabel(rf"Intensity ${l_sym}$-Wave $\sum |{l_sym}|^2$", fontsize=11)
+                if should_show_grid(config):
+                    ax.grid(True, linestyle=":", alpha=0.45)
+
+            fig.suptitle(f"{config.project.name} - ${l_sym}$-Wave Component Decomposition vs $-t$", fontsize=12, y=0.98)
+            fig.tight_layout(rect=[0, 0, 1, 0.95])
+            out_wave_name = f"{l_sym}_wave_components_vs_t" if l_val == 0 else f"{l_sym}_waves_components_vs_t"
+            for fmt in formats:
+                p_wave_comp = out_dir / f"{out_wave_name}.{fmt}"
+                fig.savefig(p_wave_comp, bbox_inches="tight")
+                generated.append(p_wave_comp)
+            plt.close(fig)
+    except Exception as e:
+        print(f"[WARNING] Could not generate component decomposition vs -t plots: {e}")
+
     print(f"[OK] Generated {len(generated)} multi-t-bin amplitude comparison plot files in {out_dir}")
     return generated
 
@@ -6435,7 +7185,7 @@ def _plot_single_tbin_worker(
         # Set a dedicated MPLCONFIGDIR for each worker to avoid font cache lock contention
         os.environ["MPLCONFIGDIR"] = f"/tmp/mpl_worker_{os.getpid()}"
 
-        from .schema import FitConfig
+        from .schema import FitConfig, WaveType, ModelType
         from .rundir import get_run_directory
 
         cfg_t = copy.deepcopy(cfg)

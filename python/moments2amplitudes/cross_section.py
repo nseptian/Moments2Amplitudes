@@ -123,6 +123,7 @@ class CrossSectionResult:
     has_barrier: bool = False
     barrier_l: int = 2
     barrier_radius: float = 5.0677
+    phase_space_factor: str = "rho_etapi"
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
@@ -453,6 +454,8 @@ def propagate_mcmc_cross_section(
     has_barrier: bool = False,
     barrier_l: int = 2,
     barrier_radius: float = 5.0677,
+    m_d1: float = 0.547853,
+    m_d2: float = 0.13957,
 ) -> CrossSectionResult:
     """
     Propagate MCMC sample couplings into reflectivity-separated yields and cross section.
@@ -508,12 +511,14 @@ def propagate_mcmc_cross_section(
     is_const_mw = np.allclose(val_masses, val_masses[0]) and np.allclose(val_widths, val_widths[0])
     if is_const_mw:
         i0 = compute_bw_integral(1.0, float(val_masses[0]), float(val_widths[0]), m_lims[0], m_lims[1], b_w,
-                                 has_kinematic=has_kinematic, has_barrier=has_barrier, barrier_l=barrier_l, barrier_radius=barrier_radius)
+                                 has_kinematic=has_kinematic, m_d1=m_d1, m_d2=m_d2,
+                                 has_barrier=has_barrier, barrier_l=barrier_l, barrier_radius=barrier_radius)
         i0_arr = np.full(n_valid, i0)
     else:
         i0_arr = np.array([
             compute_bw_integral(1.0, float(val_masses[i]), float(val_widths[i]), m_lims[0], m_lims[1], b_w,
-                                 has_kinematic=has_kinematic, has_barrier=has_barrier, barrier_l=barrier_l, barrier_radius=barrier_radius)
+                                 has_kinematic=has_kinematic, m_d1=m_d1, m_d2=m_d2,
+                                 has_barrier=has_barrier, barrier_l=barrier_l, barrier_radius=barrier_radius)
             for i in range(n_valid)
         ])
 
@@ -671,6 +676,11 @@ def calculate_resonance_cross_section(
     t_hi = t_max
 
     if t_lo is None or t_hi is None:
+        configured_bounds = config.dataset.get_t_bin_bounds()
+        if configured_bounds:
+            t_lo, t_hi = configured_bounds
+
+    if t_lo is None or t_hi is None:
         parsed = parse_t_bin_from_string(str(rundir.root.name))
         if not parsed and rundir.root.parent:
             parsed = parse_t_bin_from_string(str(rundir.root.parent.name))
@@ -730,8 +740,16 @@ def calculate_resonance_cross_section(
     if not couplings_dict:
         raise ValueError(f"No couplings found for resonance '{target_res}' in {root_target}")
 
-    # Detect whether kinematic factor sqrt(rho_etapi) is used in the model
+    system = getattr(config, "system", None)
+    if system is not None:
+        m_d1, m_d2 = system.phase_space_masses()
+        system_name = system.name
+    else:
+        m_d1, m_d2 = 0.547853, 0.1349768
+        system_name = "EtaPi0"
+
     has_kinematic = False
+    phase_space_factor = "rho_etapi"
     if getattr(cs_cfg, "has_kinematic", None) is not None:
         has_kinematic = bool(cs_cfg.has_kinematic)
     elif config and getattr(config, "waves", None):
@@ -744,8 +762,15 @@ def calculate_resonance_cross_section(
             elif target_res in getattr(w, "name", ""):
                 matches_res = True
 
-            if matches_res and getattr(w, "formula", None) and ("rho_etapi" in w.formula or "rho" in w.formula):
+            formula = getattr(w, "formula", None) or ""
+            if matches_res and re.search(r"\bsqrt\s*\(\s*rho_system\s*\)", formula):
                 has_kinematic = True
+                phase_space_factor = f"rho_{system_name}"
+                break
+            if matches_res and re.search(r"\bsqrt\s*\(\s*rho_etapi\s*\)", formula):
+                has_kinematic = True
+                phase_space_factor = "rho_etapi"
+                m_d1, m_d2 = 0.547853, 0.13957
                 break
 
     # Detect whether barrier factor is used in the model
@@ -791,6 +816,7 @@ def calculate_resonance_cross_section(
         # Y_w = Integral(BW) / bin_width
         y_val = compute_bw_integral(k, mass, width, m_lims[0], m_lims[1], bin_width,
                                     has_kinematic=has_kinematic, has_barrier=has_barrier,
+                                    m_d1=m_d1, m_d2=m_d2,
                                     barrier_l=barrier_l, barrier_radius=barrier_radius)
         # dY / dk = 2 * Y / k  ==>  sigma(Y) = 2 * (Y / |k|) * sigma(k)
         if abs(k) > 1e-9:
@@ -863,6 +889,7 @@ def calculate_resonance_cross_section(
         wave_yields=wave_yields,
         run_dir=str(rundir.root),
         has_kinematic=has_kinematic,
+        phase_space_factor=phase_space_factor,
         has_barrier=has_barrier,
         barrier_l=barrier_l,
         barrier_radius=barrier_radius,
@@ -882,6 +909,8 @@ def calculate_resonance_cross_section(
                     bin_width=bin_width,
                     mcmc_file_path=str(mcmc_target),
                     has_kinematic=has_kinematic,
+                    m_d1=m_d1,
+                    m_d2=m_d2,
                     has_barrier=has_barrier,
                     barrier_l=barrier_l,
                     barrier_radius=barrier_radius,
@@ -901,7 +930,7 @@ def format_cross_section_table(res: CrossSectionResult) -> str:
         "========================================================================================================================",
         f" Resonance Mass:       {res.mass:.4f} ± {res.mass_error:.4f} GeV",
         f" Resonance Width:      {res.width:.4f} ± {res.width_error:.4f} GeV",
-        f" Kinematic Factor:     {'sqrt(rho_etapi) enabled' if res.has_kinematic else 'None (Standard Breit-Wigner)'}",
+        f" Kinematic Factor:     {'sqrt(' + res.phase_space_factor + ') enabled' if res.has_kinematic else 'None (Standard Breit-Wigner)'}",
         f" Barrier Factor:       {'Blatt-Weisskopf (L=' + str(res.barrier_l) + ') enabled' if res.has_barrier else 'None'}",
         f" -t Binning:           {res.t_min:.3f} < -t < {res.t_max:.3f} GeV^2  (Delta t = {res.delta_t:.3f}, Center = {res.t_center:.4f})",
         f" Integrated Lumi:      {res.luminosity:.2f} pb^-1  (factor: {res.den_factor:.0e} to mub^-1)",

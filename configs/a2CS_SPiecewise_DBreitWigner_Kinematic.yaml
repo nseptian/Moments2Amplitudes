@@ -1,12 +1,22 @@
 # Moments2Amplitudes Configuration: Stage 2 S-Piecewise + D-BreitWigner Kinematic Fit
 # Fits Piecewise S-wave (random magnitude in [0, 200], zero phase)
-# with D-wave modeled by realistic Breit-Wigner with kinematic factor sqrt(rho_etapi)
+# with D-wave modeled by realistic Breit-Wigner with kinematic factor sqrt(rho_system)
 # initialized from prior D-wave fit (logs_a2CS_dbw_kinematic), and propagates MCMC uncertainty.
 # Reference: V. Mathieu et al. (JPAC Collaboration), Phys. Rev. D 100, 054017 (2019).
 
 project:
   name: "EtaPi0_SPiecewise_DBreitWigner_Kinematic_Stage2"
-  description: "Two-stage fit: Piecewise S-waves + D-wave Breit-Wigner with kinematic factor sqrt(rho_etapi) and full MCMC covariance propagation"
+  description: "Two-stage fit: Piecewise S-waves + D-wave Breit-Wigner with kinematic factor sqrt(rho_system) and full MCMC covariance propagation"
+
+system:
+  name: "EtaPi0"
+  mass_variable: "Mpi0eta"
+  t_variable: "t"
+  daughters:
+    - name: "Eta"
+      mass: 0.547853
+    - name: "Pi0"
+      mass: 0.1349768
 
 dataset:
   moments_dir: "/d/grid17/septian/EtaPi0Analysis/run/MomentFit_m080200_FixedCov_Lmax4_InitValueScale1.0_step0.8"
@@ -53,7 +63,7 @@ waves:
     name: "D-wave"
     type: "mass_dependent"
     model: "breit_wigner"
-    formula: "sqrt(rho_etapi) * k / (M^2 - s - i * M * width)"
+    formula: "sqrt(rho_system) * k / (M^2 - s - i * M * width)"
     parameters: ["k", "M", "width"]
     poly_order: -1
     resonances:

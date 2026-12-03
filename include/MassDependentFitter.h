@@ -213,7 +213,9 @@ namespace m2pw {
         void SetMassDependenceConfig(const MassDependenceConfig& config);
         void SetWaveCustomFormula(int ell, const TString& waveName,
                                  std::function<std::complex<double>(double, const std::vector<double>&)> formula,
-                                 const TString& formulaStr = "");
+                                 const TString& formulaStr = "",
+                                 double phaseSpaceMass1 = 0.547853,
+                                 double phaseSpaceMass2 = 0.1349768);
         void SetMomentsConfig(const MomentsConfig& config);
         void SetMinimizerPrintLevel(int level);
         void SetMaxFunctionCalls(int maxCalls);

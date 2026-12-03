@@ -225,8 +225,11 @@ def compile_aclic_libraries(
     so_paths = get_aclic_target_so_paths(root)
     for p in so_paths:
         if not p.is_file() or p.stat().st_size == 0:
+            tail = "\n".join((proc.stdout or "").splitlines()[-30:])
+            details = f"\nROOT output:\n{tail}" if tail else ""
             raise RuntimeError(
-                f"ACLiC compilation finished with exit 0 but expected output '{p.name}' is missing or empty."
+                f"ACLiC compilation finished with exit 0 but expected output '{p.name}' "
+                f"at '{p}' is missing or empty.{details}"
             )
 
     return True

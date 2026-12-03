@@ -357,6 +357,50 @@ mcmc_propagation:
 
 ---
 
+## Two-Pseudoscalar System Configuration
+
+The top-level `system` block names the analyzed channel and defines its mass and
+momentum-transfer variables plus the two daughter masses. Use
+`sqrt(rho_system)` in a resonance formula to multiply the amplitude by the
+channel's two-body phase-space factor; the same masses are used by cross-section
+integration and plotting.
+
+For example, [`configs/f2CS_D_BreitWigner.yaml`](../configs/f2CS_D_BreitWigner.yaml)
+configures the Pi0Pi0 system and discovers the available mass bins separately
+for each t-bin:
+
+```yaml
+system:
+  name: "Pi0Pi0"
+  mass_variable: "Pi0Pi0_M"
+  t_variable: "tDist"
+  daughters:
+    - {name: "Pi0", mass: 0.1349768}
+    - {name: "Pi0", mass: 0.1349768}
+
+dataset:
+  bin_layout: "flat_mass_t"
+  var_bin_prefix: "{t_bin}"
+  yield_branch: "Yld_PWA"
+  mass_bins:
+    min: 1.06
+    max: 1.58
+    discover: true
+```
+
+Wait for the data copy to finish before launching a fit: discovered bins are
+resolved from the result directories at runtime and may change while files are
+still arriving. Validate and preview the F2 workflow with:
+
+```bash
+pixi run mom2amp validate configs/f2CS_D_BreitWigner.yaml
+```
+
+`mom2amp fit` does not provide a `--dry-run` option; validation is the safe
+pre-fit check.
+
+---
+
 ## 6. Covariance Matrix Extraction, Inversion, & Robust Singular Fallback
 
 ### Moment Covariance Calculation from MCMC Trees

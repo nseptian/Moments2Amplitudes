@@ -39,6 +39,23 @@ class TestCrossSection(unittest.TestCase):
         integral_2x = compute_bw_integral(20.0, 1.318, 0.107, 0.8, 2.0, 0.04)
         self.assertAlmostEqual(integral_2x / integral, 4.0, places=4)
 
+    def test_compute_bw_integral_uses_configured_system_masses(self):
+        rho_etapi = compute_bw_integral(
+            10.0, 1.2754, 0.1858, 0.8, 2.0, 0.0344, has_kinematic=True
+        )
+        rho_pi0pi0 = compute_bw_integral(
+            10.0,
+            1.2754,
+            0.1858,
+            0.8,
+            2.0,
+            0.0344,
+            has_kinematic=True,
+            m_d1=0.1349768,
+            m_d2=0.1349768,
+        )
+        self.assertNotAlmostEqual(rho_etapi, rho_pi0pi0, places=3)
+
     def test_cross_section_result_math(self):
         res = CrossSectionResult(
             resonance="a2_1320",
@@ -290,6 +307,8 @@ class TestCrossSection(unittest.TestCase):
         table = format_cross_section_table(res)
         self.assertIn("Blatt-Weisskopf (L=2) enabled", table)
         self.assertIn("sqrt(rho_etapi) enabled", table)
+        res.phase_space_factor = "rho_Pi0Pi0"
+        self.assertIn("sqrt(rho_Pi0Pi0) enabled", format_cross_section_table(res))
 
 
 if __name__ == "__main__":

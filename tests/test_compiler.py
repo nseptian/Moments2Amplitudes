@@ -3,6 +3,7 @@ import tempfile
 import time
 import os
 from pathlib import Path
+from unittest.mock import patch
 
 from moments2amplitudes.compiler import (
     ProcessLock,
@@ -10,6 +11,7 @@ from moments2amplitudes.compiler import (
     get_aclic_source_paths,
     is_aclic_updated,
     clean_aclic_artifacts,
+    compile_aclic_libraries,
     ensure_aclic_updated,
     TARGET_LIBRARIES,
 )
@@ -121,6 +123,24 @@ class TestCompiler(unittest.TestCase):
             self.assertFalse((src_dir / "ParameterHelper_cpp.d").exists())
             self.assertFalse((src_dir / "ParameterHelper_cpp_ACLiC_dict.cxx").exists())
             self.assertTrue((src_dir / "ParameterHelper.cpp").exists())
+
+    @patch("moments2amplitudes.compiler.get_root_binary", return_value="root")
+    @patch("moments2amplitudes.compiler.get_root_subprocess_env", return_value={})
+    @patch("moments2amplitudes.compiler.subprocess.run")
+    def test_missing_aclic_output_includes_root_output(self, mock_run, _mock_env, _mock_root):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "macros").mkdir()
+            (root / "macros" / "Compile.C").touch()
+            (root / "src").mkdir()
+            mock_run.return_value.returncode = 0
+            mock_run.return_value.stdout = "Compiler diagnostic: compilation failed"
+
+            with self.assertRaises(RuntimeError) as error:
+                compile_aclic_libraries(repo_root=root)
+
+            self.assertIn("ParameterHelper_cpp.so", str(error.exception))
+            self.assertIn("Compiler diagnostic: compilation failed", str(error.exception))
 
     def test_ensure_aclic_updated_fast_path(self):
         with tempfile.TemporaryDirectory() as tmp_dir:

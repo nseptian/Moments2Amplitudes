@@ -1,10 +1,12 @@
 # Moments2Amplitudes Configuration: Stage 2 S-Flatte (Order-3 Conformal Poly) + D-TwoBreitWigner Initialized from L=4 Fit
 # Physics:
-#   - Kinematic phase-space factor sqrt(rho_etapi) and L=2 Blatt-Weisskopf barrier factors.
+#   - Kinematic phase-space factor sqrt(rho_system) and L=2 Blatt-Weisskopf barrier factors.
 #   - L = 0 (S-wave): Coupled-channel a0(980) Flatte + order-3 conformal polynomial:
-#     * a0(980) Flatte mass and g_etapi float with CBAR/Bugg (PRD 78, 074023) Gaussian constraints:
-#         m0 = 0.987 +- 0.004 GeV, g_etapi = 0.405 +- 0.014 GeV (from g_etapi^2 = 0.164 +- 0.011 GeV^2)
-#     * g_KK and g_etaprimepi use fixed CBAR ratios (-99.0 -> g_KK^2/g_etapi^2 = 1.05, g_etaprimepi^2/g_etapi^2 = 0.772)
+#     * a0(980) Flatte mass, g_etapi, g_KK, and g_etaprimepi float with Gaussian constraints:
+#       (m0 = 0.987 +- 0.020 GeV loosened; CBAR/Bugg PRD 78, 074023 couplings:
+#        g_etapi = 0.405 +- 0.014 GeV from 0.164 +- 0.011 GeV^2;
+#        g_KK = 0.415 +- 0.022 GeV from ratio 1.05 +- 0.09;
+#        g_etaprimepi = 0.356 +- 0.020 GeV from ratio 0.772 +- 0.068)
 #     * Order-3 conformal polynomial captures non-resonant S-wave continuum across 0.86 - 1.94 GeV.
 #   - L = 1 (P-wave): Fixed to zero.
 #   - L = 2 (D-wave): a2(1320) + a2(1700) Two Breit-Wigners initialized from L=4 fit (logs_DTwoBreitWigner_FitA21700):
@@ -19,6 +21,16 @@ project:
   name: "SFlattePolyOrder3_DTwoBreitWigner_FitA21700_FromL4"
   tag: "sflattepolyorder3_dtwobreitwigner_fita21700_froml4"
   description: "Stage 2 even-moment (L=0,2,4) fit: Gaussian-constrained S-wave a0(980) Flatte + order-3 conformal poly + zero P-wave + D-wave a2(1320)+a2(1700) seeded from L=4 fit logs_DTwoBreitWigner_FitA21700"
+
+system:
+  name: "EtaPi0"
+  mass_variable: "Mpi0eta"
+  t_variable: "t"
+  daughters:
+    - name: "Eta"
+      mass: 0.547853
+    - name: "Pi0"
+      mass: 0.1349768
 
 dataset:
   moments_dir: "/d/grid17/septian/EtaPi0Analysis/run/MomentFit_m080200_FixedCov_Lmax4_InitValueScale1.0_step0.8"
@@ -42,26 +54,27 @@ waves:
     name: "S-wave"
     type: "mass_dependent"
     model: "flatte"
-    formula: "sqrt(rho_etapi) * k / (Mass^2 - s - i * (g_etapi^2 * rho_etapi + g_KK^2 * rho_KK + g_etaprimepi^2 * rho_etaprimepi)) * exp(i * phase)"
+    formula: "sqrt(rho_system) * k / (Mass^2 - s - i * (g_etapi^2 * rho_etapi + g_KK^2 * rho_KK + g_etaprimepi^2 * rho_etaprimepi)) * exp(i * phase)"
     parameters: ["k", "Mass", "g_etapi", "g_KK", "g_etaprimepi", "phase"]
     poly_order: 3
     resonances:
       - name: "a0_980"
         mass: 0.987
         mass_fixed: false
-        mass_limits: [0.90, 1.05]
+        mass_limits: [0.90, 1.15]
         g_etapi: 0.405            # CBAR/Bugg (PRD 78, 074023): sqrt(0.164 GeV^2)
         g_etapi_fixed: false
         g_etapi_limits: [0.1, 1.5]
-        g_KK: -99.0               # Coupling to K-Kbar (-99.0 uses CBAR ratio g_KK^2 / g_etapi^2 = 1.05)
-        g_KK_fixed: true
+        g_KK: 0.415               # Coupling to K-Kbar (Gaussian-constrained CBAR/Bugg: sqrt(1.05 * 0.164))
+        g_KK_fixed: false
         g_KK_limits: [0.0, 2.0]
-        g_etaprimepi: -99.0       # Coupling to eta'-pi (-99.0 uses CBAR ratio g_etaprimepi^2 / g_etapi^2 = 0.772)
-        g_etaprimepi_fixed: true
+        g_etaprimepi: 0.356       # Coupling to eta'-pi (Gaussian-constrained CBAR/Bugg: sqrt(0.772 * 0.164))
+        g_etaprimepi_fixed: false
         g_etaprimepi_limits: [0.0, 2.0]
         gaussian_constraints:
-          mass: [0.987, 0.004]    # CBAR/Bugg (PRD 78, 074023): 0.987 +- 0.004 GeV
           g_etapi: [0.405, 0.014] # CBAR/Bugg (PRD 78, 074023): g_etapi^2 = 0.164 +- 0.011 GeV^2
+          g_KK: [0.415, 0.022]    # CBAR/Bugg (PRD 78, 074023): g_KK^2 / g_etapi^2 = 1.05 +- 0.09 -> 0.415 +- 0.022 GeV
+          g_etaprimepi: [0.356, 0.020] # CBAR/Bugg (PRD 78, 074023): g_etaprimepi^2 / g_etapi^2 = 0.772 +- 0.068 -> 0.356 +- 0.020 GeV
         phase: 0.0
         phase_fixed: false        # Floating relative phase
         shared_phase: true        # Shared phase among waves in the same reflectivity
@@ -91,7 +104,7 @@ waves:
     model: "barrier_two_breit_wigner"
     barrier_l: 2
     barrier_radius: 5.0677
-    formula: "sqrt(rho_etapi) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + peak_const_barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
+    formula: "sqrt(rho_system) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + peak_const_barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
     parameters: ["k1", "Mass1", "Width1", "phase1", "k2", "Mass2", "Width2", "phase2"]
     poly_order: -1
     resonances:

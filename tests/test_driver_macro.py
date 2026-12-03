@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch, MagicMock
 from moments2amplitudes.config import load_config
 from moments2amplitudes.driver import generate_root_macro, run_mcmc_propagation_tbins
-from moments2amplitudes.schema import FitConfig
+from moments2amplitudes.schema import FitConfig, SystemParticleConfig
 
 
 class TestDriverMacro(unittest.TestCase):
@@ -40,6 +40,46 @@ class TestDriverMacro(unittest.TestCase):
             self.assertIn("MassDependentFitter fitter", content)
             self.assertIn("void RunWorker", content)
 
+    def test_macro_generation_uses_configured_mcmc_branch_names(self):
+        cfg = load_config(Path("configs/a2CS_D_BreitWigner.yaml"))
+        cfg.dataset.mcmc_tree_name = "CustomTree"
+        cfg.dataset.yield_branch = "Yld_PWA"
+        cfg.dataset.chain_weight_branch = "chain_weight"
+        macro_path = self.temp_dir / "macro_custom_branches.C"
+
+        generate_root_macro(cfg, macro_path)
+        content = macro_path.read_text()
+
+        self.assertIn('const TString mcmcTreeName = "CustomTree";', content)
+        self.assertIn('const TString yieldBranch = "Yld_PWA";', content)
+        self.assertIn('const TString chainWeightBranch = "chain_weight";', content)
+
+    def test_macro_generation_resolves_system_phase_space(self):
+        cfg = load_config(Path("configs/a2CS_D_BreitWigner.yaml"))
+        cfg.system.name = "Pi0Pi0"
+        cfg.system.mass_variable = "Pi0Pi0_M"
+        cfg.system.t_variable = "tDist"
+        cfg.system.daughters = [
+            SystemParticleConfig("Pi0", 0.1349768),
+            SystemParticleConfig("Pi0", 0.1349768),
+        ]
+        next(w for w in cfg.waves if w.l == 2).formula = (
+            "sqrt(rho_system) * k / (M^2 - s - i * M * width)"
+        )
+        macro_path = self.temp_dir / "macro_pi0pi0_phase_space.C"
+
+        generate_root_macro(cfg, macro_path)
+        content = macro_path.read_text()
+
+        self.assertIn(
+            "PhaseSpaceFactor(mass, 0.1349768, 0.1349768)",
+            content,
+        )
+        self.assertIn(
+            '"sqrt(rho_system) * k / (M^2 - s - i * M * width)", 0.1349768, 0.1349768)',
+            content,
+        )
+
     def test_macro_generation_fixed_phase_and_shared_phase(self):
         cfg = load_config(Path("configs/a2CS_SPiecewise_DBreitWigner.yaml"))
         macro_path = self.temp_dir / "macro_test_phase_ref.C"
@@ -56,6 +96,19 @@ class TestDriverMacro(unittest.TestCase):
         self.assertIn('"MD_shareda_a2_1320_globalphase"', content)
         self.assertIn('"MD_sharedb_a2_1320_globalphase"', content)
         self.assertIn("paramManager.FixParameter(pName);", content)
+
+    def test_macro_generation_randomizes_floating_piecewise_s_phases(self):
+        cfg = load_config(Path("configs/f2CS_SPiecewise_DBreitWigner.yaml"))
+        cfg.dataset.mass_bins.discover = False
+        macro_path = self.temp_dir / "macro_test_f2_s_phase.C"
+        generate_root_macro(cfg, macro_path)
+
+        content = macro_path.read_text()
+        self.assertIn(
+            "Strategy::RandomFullPhase, 0.0, 200.0, 0.0, false, "
+            "-3.14159265, 3.14159265",
+            content,
+        )
 
     def test_macro_generation_two_breit_wigner_published_model(self):
         cfg = load_config(Path("configs/a2CS_published_model.yaml"))

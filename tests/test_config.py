@@ -35,6 +35,31 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(len(d_wave.resonances), 1)
         self.assertEqual(d_wave.resonances[0].name, "a2_1320")
 
+    def test_pi0pi0_f2_config_uses_custom_layout_and_t_bounds(self):
+        cfg = load_config(Path("configs/f2CS_D_BreitWigner.yaml"))
+        self.assertEqual(cfg.dataset.bin_layout, "flat_mass_t")
+        self.assertEqual(cfg.system.name, "Pi0Pi0")
+        self.assertEqual(cfg.system.mass_variable, "Pi0Pi0_M")
+        self.assertEqual(cfg.dataset.bin_prefix, cfg.system.mass_variable)
+        self.assertEqual(cfg.system.phase_space_masses(), (0.1349768, 0.1349768))
+        self.assertEqual(cfg.dataset.yield_branch, "Yld_PWA")
+        self.assertEqual(cfg.dataset.mcmc_tree_name, "MCMCTree")
+        self.assertEqual(len(cfg.dataset.get_t_bins()), 6)
+        self.assertEqual(
+            cfg.dataset.get_t_bin_bounds("tDist-0.092500"),
+            (0.010, 0.175),
+        )
+        self.assertTrue(cfg.dataset.mass_bins.discover)
+        self.assertIn("sqrt(rho_system)", next(w for w in cfg.waves if w.l == 2).formula)
+
+    def test_pi0pi0_momentfit_aggregates_existing_acceptance(self):
+        from moments2amplitudes.momentfit.config import load_momentfit_config
+
+        cfg = load_momentfit_config(Path("configs/momentfit_pi0pi0_acceptance.yaml"))
+        self.assertEqual(cfg.moment_fit.acceptance_mode, "aggregate_results")
+        self.assertEqual(cfg.analysis.mass_binning.variable, "Pi0Pi0_M")
+        self.assertEqual(cfg.analysis.t_variable, "tDist")
+
     def test_two_breit_wigner_config(self):
         cfg = load_config(Path("configs/d_two_breit_wigner.yaml"))
         self.assertEqual(cfg.project.name, "EtaPi0_DTwoBreitWigner")

@@ -6,6 +6,16 @@ project:
   name: "EtaPi0_DTwoBreitWigner"
   description: "Fit two coherent D-wave Breit-Wigner states: a2(1320) + a2(1700) using H4 moment"
 
+system:
+  name: "EtaPi0"
+  mass_variable: "Mpi0eta"
+  t_variable: "t"
+  daughters:
+    - name: "Eta"
+      mass: 0.547853
+    - name: "Pi0"
+      mass: 0.1349768
+
 dataset:
   moments_dir: "/d/grid17/septian/Moments2Amplitudes/Moments.out/nominal"
   results_filename: "ResultsBruMcmcFixedCovariance.root"
