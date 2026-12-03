@@ -4,6 +4,25 @@
         "__ROOTCLING__"
     ],
     "C_Cpp.errorSquiggles": "enabled",
+    "python.analysis.exclude": [
+        "**/.pixi",
+        "**/.cache",
+        "**/.deps",
+        "**/.pytest_cache",
+        "logs",
+        "logs_*",
+        "run",
+        "runs",
+        "data",
+        "Moments.out",
+        "Moments.config",
+        "brufit",
+        "genBruAmps",
+        "plots",
+        "plotsTestNizar_normalizedAmplitudes",
+        "test_output",
+        "macros/**/test_output"
+    ],
     "files.exclude": {
         "**/*.so": true,
         "**/*.d": true,
