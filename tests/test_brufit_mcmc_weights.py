@@ -102,6 +102,16 @@ class TestBruFitMCMCWeights(unittest.TestCase):
             self.assertEqual(x, float(step))
             self.assertAlmostEqual(y, self.h010[0], places=5)
 
+    def test_weighted_trace_graph_downsamples_without_expanding_weights(self):
+        max_points = 40
+        graph = self.mcmc.get_mcmc_trace_graph(0, "H_0_1_0", max_points=max_points)
+
+        self.assertEqual(graph.GetN(), max_points)
+        self.assertEqual(graph.GetPointX(0), 0.0)
+        self.assertEqual(graph.GetPointX(max_points - 1), float(np.sum(self.weights) - 1))
+        self.assertAlmostEqual(graph.GetPointY(0), self.h010[0], places=5)
+        self.assertAlmostEqual(graph.GetPointY(max_points - 1), self.h010[-1], places=5)
+
     def test_weighted_ess_and_autocorrelation(self):
         """Test that ESS and integrated autocorrelation time respect weights."""
         tau = self.mcmc.get_mcmc_integrated_autocorrelation_time(0, "H_0_1_0", burn_in=0)

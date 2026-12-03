@@ -245,10 +245,10 @@ def parse_arguments():
     parser.add_argument(
         "--downsample-trace", "--max-trace-points",
         type=int,
-        default=None,
+        default=1000,
         nargs="?",
-        const=300,
-        help="Downsample MCMC trace plots to N points per moment to reduce PDF file size (default: disabled; if flag given without value, defaults to 300 points)."
+        const=1000,
+        help="Limit MCMC trace plots to N points per moment to reduce plotting time and PDF size (default: 1000)."
     )
     parser.add_argument(
         "--replot-from-root", "--from-root", action="store_true",

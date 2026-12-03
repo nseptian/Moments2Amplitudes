@@ -63,6 +63,8 @@ flowchart LR
      - **MCMC individually**: unnormalized moments vs mass from `BruFit MCMC`.
      - **Overlay (on top of each other)**: direct visual comparison between Linear Algebra and MCMC moments with error bars.
      - **Multi-panel overview grids**: complete multipole grids for $H_0$, $H_1$, and $H_2$.
+   - Can also read existing MCMC result files from an external directory. Set `plotting.mcmc_results_dir`, `mcmc_results_layout`, `mcmc_results_filename`, `mcmc_tree_name`, `mcmc_yield_branch`, and `mcmc_weight_branch` in the YAML. For `flat_mass_t`, files are read from `<dir>/<mass-variable><mass>_<t-bin>_/<filename>`. If `<dir>/acceptance.root` exists, the plotted unnormalized moments are divided by its matching acceptance values.
+   - When external MCMC results are configured, Stage 4 also exports `TGraphErrors` files as `<dir>/UnnormalizedMoments_vs_Mass_<t-bin>_maxL_<L>.root` for `flat_mass_t` (and under `<dir>/<t-bin>/` for nested results). These files are consumable by `mom2amp plot`.
 
 ---
 
@@ -113,6 +115,9 @@ pixi run momentfit configs/momentfit_nominal.yaml --monitor --tbin t010020 --max
 pixi run momentfit configs/momentfit_nominal.yaml --calculate-acceptance --max-l 4
 pixi run momentfit --run-dir run/MomentFit_m080200_FixedCov_Lmax4_InitValueScale1.0_step1.0/ --calculate-acceptance macros/CalculateAcceptance.C
 
+# Consolidate existing per-bin CrossSection.Acceptance values for flat mass x t data
+pixi run momentfit configs/momentfit_pi0pi0_acceptance.yaml --stage calculate_acceptance
+
 # Collect ESS/acceptance diagnostics and generate RunMomentFit_retry.sh
 pixi run momentfit configs/momentfit_nominal.yaml --collect --no-exec --max-l 8
 
@@ -130,6 +135,9 @@ pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type mcmc
 # Filter specific moments:
 pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-moments H_0_0_0 H_0_2_0
 
+# Plot existing unnormalized Pi0Pi0 MCMC moments from the flat CutData layout
+pixi run momentfit configs/momentfit_pi0pi0_acceptance.yaml --plot
+
 # Plot proposal covariance matrix (before vs after SPD alignment):
 pixi run momentfit configs/momentfit_nominal.yaml --plot-cov -t t010020 -l 8
 # Or filter specific mass bins:
@@ -138,6 +146,11 @@ pixi run momentfit configs/momentfit_nominal.yaml --plot-cov -t t010020 -l 8 --p
 # Multiple stages:
 pixi run momentfit configs/momentfit_nominal.yaml --stage 1 2 --tbin t010020
 ```
+
+For the configured `aggregate_results` mode, the command writes one `acceptance`
+tree with mass, t, bin widths, and acceptance branches. Run it after the
+per-bin `ResultsCrossSection.root` files finish copying; it collects existing
+acceptance values and does not recalculate them from Monte Carlo.
 
 ### CLI Options Reference
 | Flag | Short | Default | Description |

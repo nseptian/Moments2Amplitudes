@@ -1,0 +1,42 @@
+# Consolidate the existing per-mass/per-t CrossSection.Acceptance values.
+stages:
+  - calculate_acceptance
+  - plot
+
+analysis:
+  subsystem: "Pi0Pi0"
+  t_variable: "tDist"
+  tbins:
+    - "tDist-0.092500"
+    - "tDist-0.257500"
+    - "tDist-0.422500"
+    - "tDist-0.587500"
+    - "tDist-0.752500"
+    - "tDist-0.917500"
+  max_l: [4]
+  mass_binning:
+    variable: "Pi0Pi0_M"
+    label: "m(pi0 pi0)"
+    unit: "GeV"
+    min: 0.28
+    max: 2.0
+    n_bins: 50
+    digits: 4
+
+moment_fit:
+  acceptance_mode: "aggregate_results"
+  acceptance_source_dir: "/d/grid17/septian/ForNizar/CutData"
+  acceptance_output_file: "/d/grid17/septian/ForNizar/CutData/acceptance.root"
+  calculate_acceptance: "/d/grid17/septian/Moments2Amplitudes/macros/CalculateAcceptance.C"
+
+plotting:
+  output_dir: "/d/grid17/septian/Moments2Amplitudes/plots/momentfit_pi0pi0"
+  plot_linear_algebra: false
+  plot_mcmc: true
+  plot_overlay: false
+  mcmc_results_dir: "/d/grid17/septian/ForNizar/CutData"
+  mcmc_results_layout: "flat_mass_t"
+  mcmc_results_filename: "ResultsBruMcmcCovariance.root"
+  mcmc_tree_name: "MCMCTree"
+  mcmc_yield_branch: "Yld_PWA"
+  mcmc_weight_branch: "weight"

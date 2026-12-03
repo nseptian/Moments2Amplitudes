@@ -109,7 +109,7 @@ moment_fit:
   calculate_acceptance: "/d/home/septian/Moments2Amplitudes/macros/CalculateAcceptance.C"
   skip_acceptance: false
   force_acceptance: false
-  output_dir_template: "/d/home/septian/Moments2Amplitudes/run/MomentFit_m{tag_min:03d}{tag_max:03d}_FixedCov_Lmax{maxL}_InitValueScale{init_scale:.1f}_step{step:.1f}/"
+  output_dir_template: "/d/home/septian/Moments2Amplitudes/run/MomentFit_m080200_nominal_FixedCov_Lmax{maxL}/"
   data:
     base_dir: "/d/home/septian/Moments2Amplitudes/data/data/nominal_tbins"
     data: "{data_dir}/data_merged_{tbin}.root"
@@ -151,7 +151,7 @@ moment_fit:
   diagnostics:
     ess_threshold: 20.0           # Effective Sample Size threshold
     ess_metric: "mean"            # Metric to evaluate against threshold ("mean" or "min")
-    min_ess_threshold: 10.0       # Safety floor on worst-moment ESS (even when ess_metric="mean")
+    min_ess_threshold: null       # Optional floor on worst-moment ESS (null disables; use mean ESS)
     auto_retry: false             # Auto-retry bins not meeting ESS threshold
     max_retries: 2                # Max retry rounds for bad bins
     max_retry_iters: 200000       # Maximum MCMC iteration cap for retry escalation
@@ -181,4 +181,5 @@ plotting:
     - "pdf"
     - "png"
   grid: true                      # Generate multi-panel overview grids (H0, H1, H2)
+  max_parallel_workers: 30          # Parallel t-bin/Lmax plot jobs
   style: "default"

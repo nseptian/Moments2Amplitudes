@@ -88,6 +88,7 @@ class AnalysisConfig:
     data_period: str = "merged"
     beam_pol_label: str = "All"
     polarization: str = "Pol"  # column name or float
+    t_variable: str = "t"
     tbins: List[str] = field(default_factory=lambda: [
         "t010020", "t020032", "t032050", "t050075", "t075100"
     ])
@@ -192,7 +193,7 @@ class DiagnosticsConfig:
     """Diagnostics and auto-retry settings for MomentFit."""
     ess_threshold: float = 20.0
     ess_metric: str = "mean"  # "mean" or "min"
-    min_ess_threshold: Optional[float] = 10.0  # Safety floor on worst-moment ESS
+    min_ess_threshold: Optional[float] = None  # Optional floor on worst-moment ESS (None disables; use mean ESS)
     auto_retry: bool = False
     max_retries: int = 2
     max_retry_iters: int = 200000
@@ -269,6 +270,9 @@ class BruFitStageConfig:
     monitor_script: str = field(default_factory=lambda: _repo_rel("macros", "MonitorMomentFit.py"))
     collector_script: str = field(default_factory=lambda: _repo_rel("macros", "MomentFitCollector.py"))
     calculate_acceptance: str = field(default_factory=lambda: _repo_rel("macros", "CalculateAcceptance.C"))
+    acceptance_mode: str = "calculate"
+    acceptance_source_dir: Optional[str] = None
+    acceptance_output_file: Optional[str] = None
     skip_acceptance: bool = False
     force_acceptance: bool = False
 
@@ -312,10 +316,18 @@ class PlottingConfig:
     plot_linear_algebra: bool = True  # Plot linear algebra unnormalized moments vs mass
     plot_mcmc: bool = True            # Plot BruFit MCMC unnormalized moments vs mass
     plot_overlay: bool = True         # Overlay linear algebra and MCMC on top of each other
+    mcmc_results_dir: Optional[str] = None
+    mcmc_results_layout: str = "nested"
+    mcmc_results_filename: str = "ResultsBruMcmcFixedCovariance.root"
+    mcmc_tree_name: str = "MCMCTree"
+    mcmc_yield_branch: str = "Yld_Moments"
+    mcmc_weight_branch: Optional[str] = "weight"
+    mcmc_acceptance_file: Optional[str] = None
     moments: List[str] = field(default_factory=lambda: ["all"])
     output_dir: str = field(default_factory=lambda: _repo_rel("plots", "momentfit"))
     formats: List[str] = field(default_factory=lambda: ["pdf", "png"])
     grid: bool = True                 # Multi-panel overview grid plots
+    max_parallel_workers: int = 20  # Parallel t-bin/Lmax plot jobs
     style: str = "default"
 
     def get_output_dir(self, tbin: str, max_l: int) -> str:
@@ -466,6 +478,21 @@ def load_momentfit_config(config_path: Union[str, Path]) -> MomentFitConfig:
 def validate_momentfit_config(cfg: MomentFitConfig, check_files: bool = True) -> List[str]:
     """Validate MomentFit configuration and check existence of critical directories."""
     errors: List[str] = []
+
+    if cfg.moment_fit.acceptance_mode not in ("calculate", "aggregate_results"):
+        errors.append(
+            "moment_fit.acceptance_mode must be 'calculate' or 'aggregate_results'."
+        )
+    if cfg.moment_fit.acceptance_mode == "aggregate_results":
+        if not cfg.moment_fit.acceptance_source_dir:
+            errors.append(
+                "moment_fit.acceptance_source_dir is required for aggregate_results mode."
+            )
+        elif check_files and not os.path.isdir(cfg.moment_fit.acceptance_source_dir):
+            errors.append(
+                "Acceptance aggregation source directory does not exist: "
+                f"{cfg.moment_fit.acceptance_source_dir}"
+            )
 
     if check_files:
         # Check Moments.Main directory

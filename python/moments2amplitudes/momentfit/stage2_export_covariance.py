@@ -263,6 +263,7 @@ def export_single_task(
                 mass_bins_filter=plot_cov_bins,
                 tbin=tbin,
                 max_l=max_l,
+                max_workers=getattr(cfg.plotting, "max_parallel_workers", 20),
             )
         except Exception as e:
             print(f"  ⚠️ Warning: Covariance plotting failed for tbin={tbin}, maxL={max_l}: {e}")

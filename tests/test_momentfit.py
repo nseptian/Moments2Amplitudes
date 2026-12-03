@@ -77,6 +77,7 @@ class TestMomentFit(unittest.TestCase):
         self.assertTrue(cfg.plotting.plot_linear_algebra)
         self.assertTrue(cfg.plotting.plot_mcmc)
         self.assertTrue(cfg.plotting.plot_overlay)
+        self.assertEqual(cfg.plotting.max_parallel_workers, 30)
         self.assertEqual(cfg.plotting.moments, ["all"])
 
         # Check validation (syntax and configuration values)
@@ -156,7 +157,7 @@ class TestMomentFit(unittest.TestCase):
         self.assertIn("--mcrecon-pattern", cmd)
         self.assertIn("--mcgen-pattern", cmd)
         self.assertIn("--weight-pattern", cmd)
-        self.assertTrue("MomentFit_m080200_FixedCov_Lmax4" in run_dir)
+        self.assertIn("MomentFit_m080200_nominal_FixedCov_Lmax4", run_dir)
 
     def test_brufit_data_config_parsing_and_aliases(self):
         from moments2amplitudes.momentfit.config import _parse_brufit_data_config, BruFitDataConfig
@@ -221,6 +222,44 @@ class TestMomentFit(unittest.TestCase):
         self.assertTrue(args_col.collect)
         self.assertTrue(args_col.auto_retry)
         self.assertEqual(args_col.stage, ["collect"])
+
+    def test_mcmc_plot_flags_only_run_requested_monitor_plots(self):
+        from unittest.mock import patch
+        from moments2amplitudes.momentfit.runner import parse_args, run_momentfit
+
+        args = parse_args(
+            [
+                "configs/momentfit_nominal.yaml",
+                "--max-l",
+                "6",
+                "--plot-traces",
+                "--plot-posteriors",
+            ]
+        )
+        self.assertEqual(args.stage, ["monitor"])
+
+        with patch(
+            "moments2amplitudes.momentfit.runner.run_monitor", return_value=True
+        ) as mock_monitor, patch(
+            "moments2amplitudes.momentfit.stage4_plot_moments.run_stage4"
+        ) as mock_stage4:
+            result = run_momentfit(
+                config_path=args.config,
+                stages=args.stage,
+                max_l_filter=args.max_l,
+                plot_traces=args.plot_traces,
+                plot_posteriors=args.plot_posteriors,
+            )
+
+        self.assertEqual(result, 0)
+        mock_stage4.assert_not_called()
+        mock_monitor.assert_called_once()
+        monitor_options = mock_monitor.call_args.kwargs
+        self.assertTrue(monitor_options["plot"])
+        self.assertFalse(monitor_options["skip_trace"])
+        self.assertFalse(monitor_options["skip_posterior"])
+        self.assertTrue(monitor_options["skip_moments"])
+        self.assertTrue(monitor_options["skip_acceptance"])
 
     def test_plotting_helpers_and_single_moment_overlay(self):
         import tempfile
@@ -296,6 +335,492 @@ class TestMomentFit(unittest.TestCase):
             for p in overlay_plots:
                 self.assertTrue(p.is_file(), f"Expected plot file not created: {p}")
 
+    def test_load_mcmc_moments_prefers_monitor_root_file(self):
+        import tempfile
+        import types
+        from unittest.mock import Mock, patch
+
+        import numpy as np
+        from moments2amplitudes.momentfit.stage4_plot_moments import load_mcmc_moments
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root_path = Path(tmpdir) / "UnnormalizedMoments_vs_Mass_t010020.root"
+            root_path.touch()
+
+            class FakeGraph:
+               def IsZombie(self):
+                   return False
+
+               def GetN(self):
+                   return 2
+
+               def GetPointX(self, index):
+                   return [0.9, 0.8][index]
+
+               def GetPointY(self, index):
+                   return [20.0, 10.0][index]
+
+               def GetErrorY(self, index):
+                   return [2.0, 1.0][index]
+
+            class FakeFile:
+               def IsZombie(self):
+                   return False
+
+               def GetListOfKeys(self):
+                   return [types.SimpleNamespace(GetName=lambda: "gr_unnormalized_moments_0_2_0_vs_mass")]
+
+               def Get(self, _name):
+                   return FakeGraph()
+
+               def Close(self):
+                   pass
+
+            fake_root = types.SimpleNamespace(
+               gROOT=types.SimpleNamespace(SetBatch=Mock()),
+               TFile=types.SimpleNamespace(Open=Mock(return_value=FakeFile())),
+            )
+            fake_brufit = types.ModuleType("BruFitResults")
+            fake_brufit.MomentsMCMC = Mock(side_effect=AssertionError("Should use saved ROOT graphs"))
+
+            with patch.dict("sys.modules", {"ROOT": fake_root, "BruFitResults": fake_brufit}):
+               data = load_mcmc_moments(tmpdir, max_l=4)
+
+        self.assertEqual(list(data), ["H_0_2_0"])
+        np.testing.assert_array_equal(data["H_0_2_0"]["mass"], [0.8, 0.9])
+        np.testing.assert_array_equal(data["H_0_2_0"]["val"], [10.0, 20.0])
+
+    def test_load_mcmc_moments_from_flat_pi0pi0_results(self):
+        import numpy as np
+        import tempfile
+        import uproot
+        from moments2amplitudes.momentfit.stage4_plot_moments import load_mcmc_moments
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg = MomentFitConfig()
+            cfg.analysis.t_variable = "tDist"
+            cfg.analysis.mass_binning.variable = "Pi0Pi0_M"
+            cfg.analysis.mass_binning.min = 1.0
+            cfg.analysis.mass_binning.max = 1.2
+            cfg.analysis.mass_binning.n_bins = 2
+            cfg.plotting.mcmc_results_dir = tmpdir
+            cfg.plotting.mcmc_results_layout = "flat_mass_t"
+            cfg.plotting.mcmc_results_filename = "ResultsBruMcmcCovariance.root"
+            cfg.plotting.mcmc_yield_branch = "Yld_PWA"
+            cfg.plotting.mcmc_weight_branch = "weight"
+            cfg.plotting.mcmc_acceptance_file = str(Path(tmpdir) / "acceptance.root")
+
+            masses = [1.05, 1.15]
+            tbin = "tDist-0.092500"
+            for mass in masses:
+                mass_dir = Path(tmpdir) / f"Pi0Pi0_M{mass:.6f}_{tbin}_"
+                mass_dir.mkdir()
+                with uproot.recreate(mass_dir / cfg.plotting.mcmc_results_filename) as root_file:
+                    root_file["MCMCTree"] = {
+                        "H_0_2_0": np.array([0.2, 0.3, 0.4]),
+                        "H_0_4_0": np.array([0.1, 0.2, 0.3]),
+                        "Yld_PWA": np.array([100.0, 200.0, 300.0]),
+                        "weight": np.array([1.0, 2.0, 1.0]),
+                    }
+
+            with uproot.recreate(cfg.plotting.mcmc_acceptance_file) as root_file:
+                root_file["acceptance"] = {
+                    "mass": np.array(masses),
+                    "t": np.array([-0.0925, -0.0925]),
+                    "acceptance": np.array([0.5, 0.25]),
+                }
+
+            data = load_mcmc_moments(
+                Path(tmpdir) / "unused",
+                max_l=2,
+                cfg=cfg,
+                tbin=tbin,
+            )
+
+        self.assertEqual(list(data), ["H_0_0_0", "H_0_2_0"])
+        np.testing.assert_allclose(data["H_0_2_0"]["mass"], masses)
+        self.assertAlmostEqual(data["H_0_2_0"]["val"][0], 65.0)
+        self.assertAlmostEqual(data["H_0_0_0"]["val"][0], 400.0)
+
+    def test_stage4_exports_flat_mcmc_moments_for_mom2amp(self):
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        import numpy as np
+        try:
+            import ROOT
+        except ImportError:
+            self.skipTest("PyROOT is required for ROOT TGraphErrors export test")
+
+        from moments2amplitudes.momentfit.stage4_plot_moments import (
+            _process_stage4_plot_group,
+        )
+        from moments2amplitudes.plotter import resolve_unnormalized_moments_file
+        from moments2amplitudes.rundir import RunDirectory
+        from moments2amplitudes.schema import FitConfig
+
+        tbin = "tDist-0.092500"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            source_dir = Path(tmpdir) / "CutData"
+            source_dir.mkdir()
+            cfg = SimpleNamespace(
+                analysis=SimpleNamespace(
+                    subsystem="Pi0Pi0",
+                    beam_pol_label="All",
+                    mass_binning=SimpleNamespace(
+                        min=1.0, max=1.2, label="m(pi0 pi0)", unit="GeV"
+                    ),
+                ),
+                moment_fit=SimpleNamespace(
+                    get_run_dir=lambda *_args: str(Path(tmpdir) / "run"),
+                ),
+                plotting=SimpleNamespace(
+                    mcmc_results_dir=str(source_dir),
+                    mcmc_results_layout="flat_mass_t",
+                    output_dir=str(Path(tmpdir) / "plots"),
+                    get_output_dir=lambda *_args: str(Path(tmpdir) / "plots"),
+                    formats=["png"],
+                    grid=False,
+                ),
+                linear_algebra=SimpleNamespace(
+                    get_output_dir=lambda *_args: str(Path(tmpdir) / "linear_algebra"),
+                ),
+                environment=SimpleNamespace(moments_main_dir=""),
+            )
+            moment_data = {
+                "H_0_0_0": {
+                    "mass": np.array([1.15, 1.05]),
+                    "val": np.array([200.0, 100.0]),
+                    "err": np.array([20.0, 10.0]),
+                },
+                "H_0_2_0": {
+                    "mass": np.array([1.15, 1.05]),
+                    "val": np.array([12.0, 6.0]),
+                    "err": np.array([2.0, 1.0]),
+                },
+            }
+            task = (cfg, tbin, 4, ("mcmc",), (), True, False)
+            with patch(
+                "moments2amplitudes.momentfit.stage4_plot_moments.load_linear_algebra_moments",
+                return_value=None,
+            ) as load_linear_algebra, patch(
+                "moments2amplitudes.momentfit.stage4_plot_moments.load_mcmc_moments",
+                return_value=moment_data,
+            ), patch(
+                "moments2amplitudes.momentfit.stage4_plot_moments.plot_single_moment",
+            ):
+                _process_stage4_plot_group(task)
+            load_linear_algebra.assert_not_called()
+
+            graph_path = (
+                source_dir / f"UnnormalizedMoments_vs_Mass_{tbin}_maxL_4.root"
+            )
+            self.assertTrue(graph_path.is_file())
+            root_file = ROOT.TFile.Open(str(graph_path), "READ")
+            try:
+                graph = root_file.Get("gr_unnormalized_moments_0_2_0_vs_mass")
+                self.assertIsNotNone(graph)
+                self.assertEqual(graph.GetN(), 2)
+                self.assertEqual(graph.GetPointX(0), 1.05)
+            finally:
+                root_file.Close()
+
+            fit_cfg = FitConfig()
+            fit_cfg.dataset.moments_dir = str(source_dir)
+            fit_cfg.dataset.bin_layout = "flat_mass_t"
+            fit_cfg.dataset.t_bin = tbin
+            fit_cfg.chi2.max_l = 4
+            self.assertEqual(
+                resolve_unnormalized_moments_file(fit_cfg),
+                graph_path,
+            )
+            fit_cfg.dataset.t_bin = None
+            self.assertEqual(
+                resolve_unnormalized_moments_file(
+                    fit_cfg,
+                    RunDirectory(Path(tmpdir) / tbin),
+                ),
+                graph_path,
+            )
+
+    def test_pi0pi0_acceptance_config_sets_external_plot_source(self):
+        cfg = load_momentfit_config("configs/momentfit_pi0pi0_acceptance.yaml")
+        self.assertNotIn("linear_algebra", cfg.stages)
+        self.assertFalse(cfg.plotting.plot_linear_algebra)
+        self.assertFalse(cfg.plotting.plot_overlay)
+        self.assertEqual(cfg.plotting.mcmc_results_dir, cfg.moment_fit.acceptance_source_dir)
+        self.assertEqual(cfg.plotting.mcmc_results_layout, "flat_mass_t")
+        self.assertEqual(cfg.plotting.mcmc_results_filename, "ResultsBruMcmcCovariance.root")
+        self.assertEqual(cfg.plotting.mcmc_tree_name, "MCMCTree")
+        self.assertEqual(cfg.plotting.mcmc_yield_branch, "Yld_PWA")
+
+    def test_load_mcmc_moments_excludes_retry_backup_bins(self):
+        import tempfile
+        import types
+        from unittest.mock import Mock, patch
+
+        import numpy as np
+        from moments2amplitudes.momentfit.stage4_plot_moments import load_mcmc_moments
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for name in (
+               "Mpi0eta0.820000_",
+               "Mpi0eta0.860000_",
+               "Mpi0eta0.900000_.bak_retry",
+            ):
+               (Path(tmpdir) / name).mkdir()
+
+            discovered_bins = []
+
+            class FakeMCMC:
+               def __init__(self, **kwargs):
+                   self.fit_bin_dirs = kwargs["fit_bin_dir"]
+                   discovered_bins.extend(self.fit_bin_dirs)
+
+               def get_moment_name_list(self):
+                   return ["H_0_2_0"]
+
+               def get_unnormalized_moments_vs_mass(self, _name, skip_failed):
+                   self.skip_failed = skip_failed
+                   return (
+                       np.array([0.82, 0.86]),
+                       np.array([1.0, 2.0]),
+                       np.array([0.1, 0.2]),
+                   )
+
+            fake_brufit = types.ModuleType("BruFitResults")
+            fake_brufit.MomentsMCMC = FakeMCMC
+
+            with patch.dict("sys.modules", {"ROOT": None, "BruFitResults": fake_brufit}):
+               data = load_mcmc_moments(tmpdir, max_l=4)
+
+        self.assertEqual(list(data), ["H_0_2_0", "H_0_0_0"])
+        np.testing.assert_array_equal(data["H_0_2_0"]["val"], [1.0, 2.0])
+        self.assertEqual(discovered_bins, ["Mpi0eta0.820000_", "Mpi0eta0.860000_"])
+
+    def test_multi_lmax_overlay_has_four_series_and_skips_cached_mcmc_plots(self):
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        import numpy as np
+        from matplotlib.axes import Axes
+        from matplotlib.figure import Figure
+        from moments2amplitudes.momentfit.stage4_plot_moments import (
+            plot_multi_max_l_moment,
+            plot_moments_across_tbins,
+            run_stage4,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_by_max_l = {
+                max_l: {
+                    "H_0_2_0": {
+                        "mass": np.array([0.82, 0.86]),
+                        "val": np.array([1.0, 2.0]),
+                        "err": np.array([0.1, 0.2]),
+                    }
+                }
+                for max_l in (4, 6)
+            }
+            plot_dir = Path(tmpdir) / "comparison"
+            original_errorbar = Axes.errorbar
+            original_set_ylabel = Axes.set_ylabel
+            with patch.object(
+                Axes, "errorbar", autospec=True, side_effect=original_errorbar
+            ) as mock_errorbar, patch.object(
+                Axes, "set_ylabel", autospec=True, side_effect=original_set_ylabel
+            ) as mock_ylabel:
+                plot_paths = plot_multi_max_l_moment(
+                    moment_name="H_0_2_0",
+                    tbin="t010020",
+                    max_ls=[4, 6],
+                    out_dir=str(plot_dir),
+                    la_by_max_l=data_by_max_l,
+                    mcmc_by_max_l=data_by_max_l,
+                    formats=("png",),
+                )
+            self.assertEqual(mock_errorbar.call_count, 4)
+            self.assertEqual(
+                {call.kwargs["label"] for call in mock_errorbar.call_args_list},
+                {
+                    "Linear Algebra (Lmax=4)",
+                    "BruFit MCMC (Lmax=4)",
+                    "Linear Algebra (Lmax=6)",
+                    "BruFit MCMC (Lmax=6)",
+                },
+            )
+            self.assertEqual(
+                len({call.kwargs["color"] for call in mock_errorbar.call_args_list}),
+                4,
+            )
+            self.assertEqual(mock_ylabel.call_args.args[1], r"Unnormalized $H_{0}(2,0)$")
+            self.assertTrue(plot_paths[0].is_file())
+
+            tbin_data = {
+                tbin: data_by_max_l
+                for tbin in ("t010020", "t020032")
+            }
+            t_plot_dir = Path(tmpdir) / "moments_vs_t"
+            original_errorbar = Axes.errorbar
+            original_grid = Axes.grid
+            original_set_title = Axes.set_title
+            original_suptitle = Figure.suptitle
+            original_figure_legend = Figure.legend
+            original_axes_legend = Axes.legend
+            with patch.object(
+                Axes, "errorbar", autospec=True, side_effect=original_errorbar
+            ) as mock_errorbar, patch.object(
+                Axes, "grid", autospec=True, side_effect=original_grid
+            ) as mock_grid, patch.object(
+                Axes, "set_title", autospec=True, side_effect=original_set_title
+            ) as mock_axis_title, patch.object(
+                Figure, "suptitle", autospec=True, side_effect=original_suptitle
+            ) as mock_figure_title, patch.object(
+                Figure, "legend", autospec=True, side_effect=original_figure_legend
+            ) as mock_figure_legend, patch.object(
+                Axes, "legend", autospec=True, side_effect=original_axes_legend
+            ) as mock_axes_legend:
+                t_plot_paths = plot_moments_across_tbins(
+                    moments=["H_0_2_0"],
+                    tbins=["t020032", "t010020"],
+                    max_ls=[4, 6],
+                    out_dir=str(t_plot_dir),
+                    la_by_tbin=tbin_data,
+                    mcmc_by_tbin=tbin_data,
+                    formats=("png",),
+                )
+            self.assertEqual(mock_errorbar.call_count, 8)
+            self.assertEqual(
+                len({call.kwargs["color"] for call in mock_errorbar.call_args_list}),
+                4,
+            )
+            self.assertEqual(
+                {call.args[1] for call in mock_ylabel.call_args_list},
+                {r"Unnormalized $H_{0}(2,0)$"},
+            )
+            grid_calls = [
+                call for call in mock_grid.call_args_list
+                if call.kwargs.get("which") == "both"
+            ]
+            self.assertEqual(len(grid_calls), 2)
+            self.assertTrue(all(call.args[1] is False for call in grid_calls))
+            self.assertEqual(
+                [call.args[1] for call in mock_axis_title.call_args_list],
+                [
+                    r"$0.100 < -t < 0.200\ \mathrm{GeV}^2$",
+                    r"$0.200 < -t < 0.325\ \mathrm{GeV}^2$",
+                ],
+            )
+            mock_figure_title.assert_not_called()
+            mock_figure_legend.assert_called_once()
+            self.assertEqual(mock_figure_legend.call_args.kwargs["loc"], "upper center")
+            self.assertEqual(
+                mock_figure_legend.call_args.kwargs["bbox_to_anchor"], (0.5, 0.98)
+            )
+            self.assertEqual(mock_figure_legend.call_args.kwargs["ncol"], 4)
+            mock_axes_legend.assert_not_called()
+            self.assertTrue(t_plot_paths[0].is_file())
+
+            run_dirs = {}
+            for max_l in (4, 6):
+                run_dir = Path(tmpdir) / f"run_lmax_{max_l}"
+                for tbin in ("t010020", "t020032"):
+                    tbin_dir = run_dir / tbin
+                    tbin_dir.mkdir(parents=True)
+                    (tbin_dir / f"UnnormalizedMoments_vs_Mass_{tbin}.root").touch()
+                run_dirs[max_l] = run_dir
+
+            cfg = SimpleNamespace(
+                analysis=SimpleNamespace(
+                    subsystem="EtaPi0",
+                    tbins=["t010020", "t020032"],
+                    max_l=[4, 6],
+                    beam_pol_label="All",
+                    mass_binning=SimpleNamespace(min=0.8, max=2.0),
+                ),
+                plotting=SimpleNamespace(
+                    plot_linear_algebra=False,
+                    plot_mcmc=True,
+                    plot_overlay=True,
+                    moments=["all"],
+                    grid=False,
+                    output_dir=str(Path(tmpdir) / "stage4"),
+                    formats=["png"],
+                    get_output_dir=lambda tbin, max_l: str(Path(tmpdir) / "stage4" / tbin / f"maxL_{max_l}"),
+                    max_parallel_workers=1,
+                ),
+                linear_algebra=SimpleNamespace(
+                    get_output_dir=lambda _tbin, max_l, _label: str(Path(tmpdir) / f"la_{max_l}")
+                ),
+                environment=SimpleNamespace(moments_main_dir=""),
+                moment_fit=SimpleNamespace(
+                    get_run_dir=lambda max_l, _m_min, _m_max: str(run_dirs[max_l]),
+                ),
+            )
+
+            with patch(
+                "moments2amplitudes.momentfit.stage4_plot_moments.load_linear_algebra_moments",
+                return_value=data_by_max_l[4],
+            ), patch(
+                "moments2amplitudes.momentfit.stage4_plot_moments.load_mcmc_moments",
+                side_effect=[
+                    data_by_max_l[4],
+                    data_by_max_l[6],
+                    data_by_max_l[4],
+                    data_by_max_l[6],
+                ],
+            ), patch(
+                "moments2amplitudes.momentfit.stage4_plot_moments.plot_single_moment"
+            ) as mock_single_plot, patch(
+                "moments2amplitudes.momentfit.stage4_plot_moments.plot_multi_max_l_moment",
+                return_value=[Path("combined.png")],
+            ) as mock_multi_plot, patch(
+                "moments2amplitudes.momentfit.stage4_plot_moments.plot_moments_across_tbins",
+                return_value=[Path("moments_vs_t.png")],
+            ) as mock_t_plot:
+                self.assertTrue(run_stage4(cfg))
+
+            mock_single_plot.assert_not_called()
+            self.assertEqual(mock_multi_plot.call_count, 2)
+            self.assertEqual(
+                set(mock_multi_plot.call_args.kwargs["la_by_max_l"]),
+                {4, 6},
+            )
+            self.assertEqual(
+                set(mock_multi_plot.call_args.kwargs["mcmc_by_max_l"]),
+                {4, 6},
+            )
+            mock_t_plot.assert_called_once()
+            self.assertEqual(
+                set(mock_t_plot.call_args.kwargs["la_by_tbin"]),
+                {"t010020", "t020032"},
+            )
+
+    def test_stage4_processes_tbin_lmax_jobs_in_parallel(self):
+        import tempfile
+        from moments2amplitudes.momentfit.stage4_plot_moments import run_stage4
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg = MomentFitConfig()
+            cfg.analysis.tbins = ["t010020", "t020032"]
+            cfg.analysis.max_l = [4, 6]
+            cfg.environment.moments_main_dir = ""
+            cfg.linear_algebra.output_base_dir = os.path.join(tmpdir, "linear")
+            cfg.moment_fit.output_dir_template = os.path.join(
+                tmpdir, "mcmc_m{tag_min:03d}{tag_max:03d}_L{maxL}"
+            )
+            cfg.plotting.output_dir = os.path.join(tmpdir, "plots")
+            cfg.plotting.max_parallel_workers = 2
+            cfg.plotting.plot_linear_algebra = True
+            cfg.plotting.plot_mcmc = False
+            cfg.plotting.plot_overlay = False
+            cfg.plotting.grid = False
+            cfg.plotting.formats = ["png"]
+
+            self.assertTrue(run_stage4(cfg))
+
     def test_parse_args_plot_cov(self):
         from moments2amplitudes.momentfit.runner import parse_args, normalize_stage_names
 
@@ -338,7 +863,7 @@ class TestMomentFit(unittest.TestCase):
                 self.assertFalse(res["raw_is_spd"], "Raw covariance was expected to be indefinite")
                 self.assertTrue(res["aligned_is_spd"], "Aligned covariance must be strictly SPD")
                 self.assertGreater(res["aligned_min_eigenval"], 0.0)
-                self.assertEqual(len(res["saved_plots"]), 2)
+                self.assertEqual(len(res["saved_plots"]), 4)
                 for p in res["saved_plots"]:
                     self.assertTrue(os.path.isfile(p), f"Plot file not created: {p}")
 
@@ -352,6 +877,163 @@ class TestMomentFit(unittest.TestCase):
                     formats=["png"],
                 )
                 self.assertGreaterEqual(len(dir_plots), 1)
+
+    def test_covariance_plot_uses_clear_group_axis_labels(self):
+        import tempfile
+        from unittest.mock import patch
+
+        import numpy as np
+        from matplotlib.axes import Axes
+        from moments2amplitudes.momentfit.plot_covariance import (
+            plot_covariance_comparison_single_bin,
+        )
+
+        raw_cov = np.array(
+            [
+                [-1.0, 1.4, 0.1, 0.0],
+                [1.4, 1.0, 0.0, 0.1],
+                [0.1, 0.0, 1.0, 0.0],
+                [0.0, 0.1, 0.0, 1.0],
+            ]
+        )
+        aligned_cov = np.eye(4)
+        parameter_names = ["H_0_0_0", "H_0_2_0", "H_1_1_0", "Yield"]
+        original_set_xticks = Axes.set_xticks
+        original_text = Axes.text
+        original_axvspan = Axes.axvspan
+        original_scatter = Axes.scatter
+        original_imshow = Axes.imshow
+
+        with tempfile.TemporaryDirectory() as tmpdir, patch(
+            "moments2amplitudes.momentfit.plot_covariance.load_covariance_matrix",
+            side_effect=[
+                (raw_cov, parameter_names),
+                (aligned_cov, parameter_names),
+            ],
+        ), patch.object(
+            Axes, "set_xticks", autospec=True, side_effect=original_set_xticks
+        ) as mock_set_xticks, patch.object(
+            Axes, "text", autospec=True, side_effect=original_text
+        ) as mock_text, patch.object(
+            Axes, "axvspan", autospec=True, side_effect=original_axvspan
+        ) as mock_negative_modes, patch.object(
+            Axes, "scatter", autospec=True, side_effect=original_scatter
+        ) as mock_negative_diagonal, patch.object(
+            Axes, "imshow", autospec=True, side_effect=original_imshow
+        ) as mock_imshow:
+            result = plot_covariance_comparison_single_bin(
+                raw_path="raw.root",
+                aligned_path="aligned.root",
+                output_dir=tmpdir,
+                mass_bin_label="Mpi0eta_1.620",
+                formats=["png"],
+            )
+            plot_was_saved = Path(result["saved_plots"][0]).is_file()
+            covariance_plot_was_saved = Path(result["saved_plots"][1]).is_file()
+
+        self.assertIsNotNone(result)
+        self.assertEqual(mock_text.call_count, 0)
+        self.assertEqual(mock_negative_modes.call_count, 1)
+        self.assertEqual(mock_negative_modes.call_args.args[1], 0.5)
+        self.assertGreater(mock_negative_modes.call_args.args[2], 0.5)
+        self.assertIn("Non-positive raw modes", mock_negative_modes.call_args.kwargs["label"])
+        self.assertEqual(mock_negative_diagonal.call_count, 1)
+        self.assertEqual(mock_negative_diagonal.call_args.args[1].tolist(), [0])
+        self.assertEqual(mock_imshow.call_count, 5)
+        self.assertTrue(
+            all(
+                call.kwargs["origin"] == "lower"
+                for call in mock_imshow.call_args_list[:3]
+            )
+        )
+        self.assertTrue(
+            all(
+                call.kwargs["origin"] == "upper"
+                for call in mock_imshow.call_args_list[3:]
+            )
+        )
+        self.assertEqual(
+            [call.kwargs["labels"] for call in mock_set_xticks.call_args_list],
+            [
+                ["H 0", "H 1", "Yield"],
+                ["H 0", "H 1", "Yield"],
+                ["H 0", "H 1", "Yield"],
+                ["H 0", "H 1", "Yield"],
+                ["H 0", "H 1", "Yield"],
+            ],
+        )
+        self.assertTrue(plot_was_saved)
+        self.assertTrue(covariance_plot_was_saved)
+
+    def test_covariance_mass_bin_plots_run_in_parallel_before_summary(self):
+        import tempfile
+        from unittest.mock import Mock, patch
+
+        from moments2amplitudes.momentfit.plot_covariance import plot_covariance_for_directory
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cov_dir = Path(tmpdir) / "cov"
+            cov_dir.mkdir()
+            mass_labels = ["Mpi0eta_0.820", "Mpi0eta_0.860", "Mpi0eta_0.900"]
+            for label in mass_labels:
+                (cov_dir / f"covariance_matrix_{label}.root").touch()
+                (cov_dir / f"BruCovMatrix_{label}.root").touch()
+
+            jobs_finished = []
+            worker_limits = []
+            worker_results = [
+                {
+                    "mass_label": label,
+                    "raw_n_neg_eigenvals": 1,
+                    "aligned_is_spd": True,
+                    "aligned_min_eigenval": 0.1,
+                    "saved_plots": [f"{label}.png"],
+                }
+                for label in mass_labels
+            ]
+
+            class InlineExecutor:
+                def __init__(self, max_workers):
+                    self.max_workers = max_workers
+                    worker_limits.append(max_workers)
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_args):
+                    return False
+
+                def map(self, worker, jobs):
+                    results = [worker(job) for job in jobs]
+                    jobs_finished.append(True)
+                    return results
+
+            bin_worker = Mock(side_effect=worker_results)
+
+            def summarize_after_bins(**_kwargs):
+                self.assertTrue(jobs_finished)
+                return ["summary.png"]
+
+            with patch(
+                "moments2amplitudes.momentfit.plot_covariance.ProcessPoolExecutor",
+                InlineExecutor,
+            ), patch(
+                "moments2amplitudes.momentfit.plot_covariance._plot_covariance_bin_job",
+                bin_worker,
+            ), patch(
+                "moments2amplitudes.momentfit.plot_covariance.plot_covariance_summary_across_mass",
+                side_effect=summarize_after_bins,
+            ) as summary_plot:
+                saved = plot_covariance_for_directory(
+                    cov_dir=str(cov_dir),
+                    formats=["png"],
+                    max_workers=2,
+                )
+
+        self.assertEqual(bin_worker.call_count, 3)
+        self.assertEqual(worker_limits, [2])
+        self.assertEqual(summary_plot.call_count, 1)
+        self.assertEqual(len(saved), 4)
 
     def test_vectorized_chain_diagnostics_and_collector_cache(self):
         import importlib.util
@@ -489,6 +1171,7 @@ class TestMomentFit(unittest.TestCase):
             self.assertAlmostEqual(cfg.moment_fit.diagnostics.gibbs_low_acceptance_threshold, 0.12)
             self.assertAlmostEqual(cfg.moment_fit.diagnostics.high_acceptance_threshold, 0.35)
             self.assertFalse(cfg.moment_fit.diagnostics.recondition_covariance)
+            self.assertIsNone(cfg.moment_fit.diagnostics.min_ess_threshold)
             self.assertEqual(validate_momentfit_config(cfg, check_files=False), [])
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -567,21 +1250,22 @@ class TestMomentFit(unittest.TestCase):
         self.assertEqual(step_fv, 1.0)
         self.assertGreater(iters_fv, 50000)
 
-        # Genuinely stalled full-vector (2% < 3%): shrink step
-        _, step_low, _, _ = mfc.recommend_low_ess_params(
+        # Low acceptance in finished chains (2% full-vector or 8% Gibbs) is fine: keep step, scale iters
+        _, step_low, iters_low, _ = mfc.recommend_low_ess_params(
             bin_scale=1.0, bin_step=1.0, bin_iters=50000, burn_in=2000,
             eval_ess=5.0, ess_threshold=20.0, mean_tau=5000.0, bin_acceptance=0.02,
             bin_gibbs=0, low_acceptance_threshold=0.03, gibbs_low_acceptance_threshold=0.12,
         )
-        self.assertLess(step_low, 1.0)
+        self.assertEqual(step_low, 1.0)
+        self.assertGreater(iters_low, 50000)
 
-        # Blocked Gibbs (8% < 12%): shrink step
-        _, step_gibbs, _, _ = mfc.recommend_low_ess_params(
+        _, step_gibbs, iters_gibbs, _ = mfc.recommend_low_ess_params(
             bin_scale=1.0, bin_step=1.0, bin_iters=50000, burn_in=2000,
             eval_ess=8.0, ess_threshold=20.0, mean_tau=4000.0, bin_acceptance=0.08,
             bin_gibbs=12, low_acceptance_threshold=0.03, gibbs_low_acceptance_threshold=0.12,
         )
-        self.assertLess(step_gibbs, 1.0)
+        self.assertEqual(step_gibbs, 1.0)
+        self.assertGreater(iters_gibbs, 50000)
 
         # Dynamic burn-in scaling
         self.assertEqual(mfc.compute_retry_burnin(2000, 200000, 0.10), 20000)
@@ -1151,6 +1835,250 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
             self.assertEqual(code3, 0)
             self.assertIn("Min ESS = 24.4 >= 20.0", out3)
             self.assertIn("Mean ESS = 80.0", out3)
+
+    def test_collector_infer_run_paths_and_retry_script(self):
+        import tempfile
+        import sys
+        macros_dir = str(Path(__file__).resolve().parent.parent / "macros")
+        if macros_dir not in sys.path:
+            sys.path.insert(0, macros_dir)
+        import MomentFitCollector as mfc
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            proj_dir = Path(tmpdir) / "ExternalAnalysis"
+            data_dir = proj_dir / "data" / "nominal_tbins"
+            cov_dir = proj_dir / "Moments.out" / "nominal"
+            cov_sub = cov_dir / "t075100" / "All.maxL_6"
+            run_dir = proj_dir / "run" / "MomentFit_m080200_FixedCov_Lmax6_InitValueScale1.0_step0.5"
+            tbin_dir = run_dir / "t075100"
+            data_dir.mkdir(parents=True)
+            cov_sub.mkdir(parents=True)
+            tbin_dir.mkdir(parents=True)
+            (data_dir / "data_merged_t075100.root").write_text("dummy")
+
+            # Broken log from previous failed retry should be ignored in favor of working log
+            (tbin_dir / "logRooFit0.txt").write_text(
+                "\n".join([
+                    "Input Files Directory: /wrong/nonexistent/data/nominal/",
+                    f"  Fixed Covariance Directory: {cov_sub}",
+                    "=== CHECKING INPUT FILES ===",
+                    "  MISSING: Data (data)",
+                    "ERROR: Missing input data files. Please verify paths above.",
+                ])
+            )
+            (tbin_dir / "logRooFit3.txt").write_text(
+                "\n".join([
+                    f"Input Files Directory: {data_dir}/",
+                    "Input Files:",
+                    "  Data: data_merged_t075100.root",
+                    f"  Fixed Covariance Directory: {cov_sub}",
+                    "=== CHECKING INPUT FILES ===",
+                    "  Found: Data",
+                ])
+            )
+
+            inferred = mfc.infer_run_paths(str(run_dir), max_l=6)
+            self.assertEqual(inferred["data_dir"], str(data_dir))
+            self.assertEqual(inferred["cov_dir"], str(cov_dir))
+
+            retry_script = mfc.generate_retry_script(
+                run_dir=str(run_dir),
+                unsuccessful_bins=[{
+                    "tbin_idx": 4,
+                    "tbin_name": "t075100",
+                    "bin_idx": 0,
+                    "mass_center": 0.82,
+                    "bin_dir_path": str(tbin_dir / "Mpi0eta0.820000_"),
+                    "failure_type": "LOW_ESS",
+                    "rec_scale": 1.0,
+                    "rec_step": 0.5,
+                    "rec_iters": 20000,
+                    "rec_burnin": 2000,
+                    "rec_gibbs": 6,
+                }],
+                macro_path="/d/home/septian/Moments2Amplitudes/macros/MomentFit.C",
+                max_l=6,
+            )
+            txt = Path(retry_script).read_text()
+            self.assertIn(f'"{str(cov_dir)}"', txt)
+            self.assertIn(f'"{str(data_dir)}"', txt)
+            self.assertIn(f'--cov-dir "{cov_dir}"', txt)
+            self.assertIn(f'--data-dir "{data_dir}"', txt)
+
+            # Fallback without logs: infer sibling <proj>/data/nominal_tbins and <proj>/Moments.out/nominal
+            (tbin_dir / "logRooFit0.txt").unlink()
+            (tbin_dir / "logRooFit3.txt").unlink()
+            inferred_fallback = mfc.infer_run_paths(str(run_dir), max_l=6)
+            self.assertEqual(inferred_fallback["data_dir"], str(data_dir))
+            self.assertEqual(inferred_fallback["cov_dir"], str(cov_dir))
+
+            # Explicit caller overrides always win
+            inferred_explicit = mfc.infer_run_paths(
+                str(run_dir), max_l=6, data_dir="/explicit/data", cov_dir="/explicit/cov"
+            )
+            self.assertEqual(inferred_explicit["data_dir"], "/explicit/data")
+            self.assertEqual(inferred_explicit["cov_dir"], "/explicit/cov")
+
+    def test_step_only_lowered_on_phase1_zero_acc_and_mean_ess_default(self):
+        import importlib.util
+        import tempfile
+        import numpy as np
+        import uproot
+
+        spec = importlib.util.spec_from_file_location("moment_fit_collector", "macros/MomentFitCollector.py")
+        mfc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mfc)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            run_dir = Path(tmpdir) / "MomentFit_m080088_FixedCov_Lmax4_InitValueScale1.0_step0.8"
+            tbin_dir = run_dir / "t010020"
+            tbin_dir.mkdir(parents=True)
+
+            # Bin 0: Converged with mean_ess >= 20, min_ess < 10 -> SUCCESS by default (no floor ESS)
+            b0_dir = tbin_dir / "Mpi0eta0.820000_"
+            b0_dir.mkdir(parents=True)
+            rng = np.random.default_rng(12)
+            # Independent normal draws -> high ESS (~250+), while H_0_2_0 is a slow random walk -> low min ESS (< 10)
+            n_draw = 1200
+            slow = np.cumsum(rng.normal(0.0, 0.01, size=n_draw))
+            with uproot.recreate(b0_dir / "ResultsBruMcmcFixedCovariance.root") as uf:
+                uf["MCMCTree"] = {
+                    "weight": np.ones(n_draw, dtype=np.float64),
+                    "H_0_0_0": rng.normal(1.0, 0.1, size=n_draw),
+                    "H_0_1_0": rng.normal(0.2, 0.05, size=n_draw),
+                    "H_0_3_0": rng.normal(0.1, 0.05, size=n_draw),
+                    "H_0_2_0": slow,
+                }
+            # Bin 0 diagnostics cached: mean_ess >= 20, min_ess < 10, acc=0.2% (low acceptance is fine)
+            (tbin_dir / "MomentFit_Diagnostics_t010020.txt").write_text(
+                "\n".join([
+                    "=== Fit Status Summary ===",
+                    "Bin   Mass     Status",
+                    "0     0.820    SUCCESS",
+                ])
+            )
+
+            # Bin 1: Stuck in Phase 1 (ZERO_ACC_PH1) -> MUST lower step size
+            (tbin_dir / "logRooFit1.txt").write_text(
+                "\n".join([
+                    "*** Starting Phase 1",
+                    "1DStep Failed! Retrying (10/10)",
+                    "Scale step size: 0.8",
+                    "Number of samples: 10000, 10000, 10000",
+                ])
+            )
+
+            # Bin 2: Stuck in Phase 2 covariance chain (STUCK_COVARIANCE) -> keep step size unchanged
+            (tbin_dir / "logRooFit2.txt").write_text(
+                "\n".join([
+                    "*** Launching Official Covariance Chain",
+                    "Bailout triggered with acceptance 0.001",
+                    "Scale step size: 0.8",
+                    "Number of samples: 10000, 10000, 10000",
+                ])
+            )
+
+            evals = mfc.evaluate_tbin(
+                tbin_idx=0,
+                tbin_name="t010020",
+                tbin_dir=str(tbin_dir),
+                run_dir=str(run_dir),
+                m_min=0.80,
+                m_max=0.92,
+                n_bins=3,
+                ess_threshold=20.0,
+                ess_metric="mean",
+                burn_in=200,
+                current_scale=1.0,
+                current_step=0.8,
+                current_iters=10000,
+                max_l=4,
+            )
+            by_bin = {e["bin_idx"]: e for e in evals}
+
+            # Bin 0: mean ESS >= 20 passes even though H_0_2_0 min_ess < 10 (no floor ESS by default)
+            self.assertGreaterEqual(by_bin[0]["mean_ess"], 20.0)
+            self.assertLess(by_bin[0]["min_ess"], 10.0)
+            self.assertTrue(by_bin[0]["is_successful"])
+
+            # Bin 1: ZERO_ACC_PH1 lowers step size
+            self.assertEqual(by_bin[1]["failure_type"], "ZERO_ACC_PH1")
+            self.assertLess(by_bin[1]["rec_step"], 0.8)
+
+            # Bin 2: STUCK_COVARIANCE keeps step size unchanged
+            self.assertEqual(by_bin[2]["failure_type"], "STUCK_COVARIANCE")
+            self.assertEqual(by_bin[2]["rec_step"], 0.8)
+
+    def test_stage4_load_linear_algebra_moments_compat_unpickler(self):
+        import io
+        import pickle
+        import tempfile
+        import types
+        from unittest.mock import patch
+        import numpy as np
+        from moments2amplitudes.momentfit.stage4_plot_moments import load_linear_algebra_moments
+
+        class _FakeQn:
+            def __init__(self, momentIndex, L, M):
+                self.momentIndex = momentIndex
+                self.L = L
+                self.M = M
+
+        class _FakeIndices:
+            def __init__(self, qns):
+                self._qnIndexByFlatIndex = {i: q for i, q in enumerate(qns)}
+
+        class _FakeBin:
+            def __init__(self, mass, qns, vals, vre, vim):
+                self.binCenters = {"M": mass}
+                self.indices = _FakeIndices(qns)
+                self._valsFlatIndex = vals
+                self._V_ReReFlatIndex = vre
+                self._V_ImImFlatIndex = vim
+
+        class _FakeResults:
+            def __init__(self, moments):
+                self.moments = moments
+
+        # Temporarily register classes under a fake unavailable module so pickle emits foreign globals
+        fake_mod = types.ModuleType("missing_nptyping_mod")
+        for cls in (_FakeQn, _FakeIndices, _FakeBin, _FakeResults):
+            cls.__module__ = "missing_nptyping_mod"
+            cls.__qualname__ = cls.__name__
+            setattr(fake_mod, cls.__name__, cls)
+
+        qns = [_FakeQn(0, 0, 0), _FakeQn(2, 2, 1)]
+        b0 = _FakeBin(
+            mass=1.02,
+            qns=qns,
+            vals=np.array([500.0 + 10.0j, -20.0 + 45.0j], dtype=np.complex128),
+            vre=np.diag([100.0, 25.0]),
+            vim=np.diag([9.0, 16.0]),
+        )
+        res = _FakeResults([b0])
+
+        import sys as _sys
+        _sys.modules["missing_nptyping_mod"] = fake_mod
+        try:
+            payload = pickle.dumps(res)
+        finally:
+            _sys.modules.pop("missing_nptyping_mod", None)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pkl_path = Path(tmpdir) / "unnorm_moments_phys.pkl"
+            pkl_path.write_bytes(payload)
+
+            with patch("moments2amplitudes.momentfit.stage4_plot_moments._init_moments_main_env", return_value=False):
+                out = load_linear_algebra_moments(pkl_path, "/nonexistent/moments_main")
+
+        self.assertIsNotNone(out)
+        self.assertIn("H_0_0_0", out)
+        self.assertIn("H_2_2_1", out)
+        self.assertAlmostEqual(float(out["H_0_0_0"]["mass"][0]), 1.02)
+        self.assertAlmostEqual(float(out["H_0_0_0"]["val"][0]), 500.0)
+        self.assertAlmostEqual(float(out["H_0_0_0"]["err"][0]), 10.0)
+        self.assertAlmostEqual(float(out["H_2_2_1"]["val"][0]), 45.0)
+        self.assertAlmostEqual(float(out["H_2_2_1"]["err"][0]), 4.0)
 
 
 if __name__ == "__main__":

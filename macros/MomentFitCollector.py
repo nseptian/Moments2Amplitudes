@@ -79,18 +79,6 @@ def recommend_low_ess_params(
         )
         return rec_scale, rec_step, rec_iters, reason
 
-    if bin_acceptance is not None and bin_acceptance < eff_low_acc:
-        rec_scale = bin_scale
-        rec_step = max(0.05, round(bin_step * 0.6, 3))
-        rec_iters = _scale_retry_iters(bin_iters, factor=1.25, floor_iters=bin_iters, max_iters=max_iters)
-        mode_lbl = f"Gibbs-{bin_gibbs}" if bin_gibbs > 0 else "full-vector"
-        reason = (
-            f"Low {metric_name} ESS ({eval_ess:.1f} < {ess_threshold:.1f}) with low acceptance ({bin_acceptance:.1%} < {eff_low_acc:.1%}, {mode_lbl}). "
-            f"Proposal jumps too large in covariance space (frequent rejections, tau={tau_str}). "
-            f"Decreasing step size ({bin_step:.3f} -> {rec_step:.3f}) and increasing iterations ({bin_iters} -> {rec_iters}) to boost acceptance."
-        )
-        return rec_scale, rec_step, rec_iters, reason
-
     tau_ref = mean_tau if (mean_tau is not None and mean_tau > 1.0) else (eff_post_samples / max(1.0, eval_ess))
     needed_post = tau_ref * ess_threshold * 1.25
     needed_iters = int(round((burn_in + needed_post) / 1000.0) * 1000)
@@ -102,11 +90,11 @@ def recommend_low_ess_params(
             rec_iters = _scale_retry_iters(bin_iters, factor=1.5, floor_iters=12000, max_iters=max_iters)
     rec_step = bin_step
     rec_scale = bin_scale
-    h_acc_str = f"healthy acceptance ({bin_acceptance:.1%})" if bin_acceptance is not None else "measured autocorrelation"
+    acc_note = f"acceptance={bin_acceptance:.1%}" if bin_acceptance is not None else "measured autocorrelation"
     reason = (
-        f"Low {metric_name} ESS ({eval_ess:.1f} < {ess_threshold:.1f}) with {h_acc_str}. "
+        f"Low {metric_name} ESS ({eval_ess:.1f} < {ess_threshold:.1f}) with {acc_note}. "
         f"Autocorrelation time (tau={tau_ref:.1f}) requires scaling sampling iterations "
-        f"({bin_iters} -> {rec_iters}) while maintaining calibrated step size ({rec_step:.3f})."
+        f"({bin_iters} -> {rec_iters}) while keeping step size ({rec_step:.3f})."
     )
     return rec_scale, rec_step, rec_iters, reason
 
@@ -420,6 +408,212 @@ def _resolve_pattern_for_tbin(pattern: str, tbin_name: str, data_dir: str) -> st
     if data_dir:
         resolved = resolved.replace("{data_dir}", data_dir).replace("{base_dir}", data_dir)
     return resolved
+
+
+def _normalize_cov_base_dir(raw_cov_dir: str) -> str:
+    """Strip trailing /<tbin>/All.maxL_<N> suffixes so cov_dir can be used for all t-bins."""
+    if not raw_cov_dir:
+        return ""
+    norm = os.path.normpath(raw_cov_dir.strip())
+    norm = re.sub(r"/All\.maxL_\d+$", "", norm)
+    norm = re.sub(r"/t\d{6}$", "", norm)
+    return norm
+
+
+def _candidate_project_roots(run_dir: str) -> list[str]:
+    """Collect candidate project root directories inferred from run_dir and repo_root."""
+    roots: list[str] = []
+    if run_dir:
+        cur = os.path.abspath(run_dir)
+        for _ in range(4):
+            parent = os.path.dirname(cur)
+            if not parent or parent == cur:
+                break
+            bname = os.path.basename(cur)
+            if bname in ("run", "runs") or re.match(r"^t\d{6}$", bname):
+                roots.append(parent)
+            roots.append(cur)
+            cur = parent
+    if repo_root:
+        roots.append(repo_root)
+    seen: set[str] = set()
+    unique: list[str] = []
+    for r in roots:
+        nr = os.path.normpath(r)
+        if nr not in seen and os.path.isdir(nr):
+            seen.add(nr)
+            unique.append(nr)
+    return unique
+
+
+def _dir_has_data_files(cand_dir: str, tbin_names: list[str], data_pattern: str = "") -> bool:
+    """Return True when cand_dir contains expected MomentFit input files for at least one t-bin."""
+    if not cand_dir or not os.path.isdir(cand_dir):
+        return False
+    for t_name in tbin_names:
+        if data_pattern:
+            resolved = _resolve_pattern_for_tbin(data_pattern, t_name, cand_dir)
+            fpath = resolved if os.path.isabs(resolved) else os.path.join(cand_dir, resolved)
+        else:
+            fpath = os.path.join(cand_dir, f"data_merged_{t_name}.root")
+        if os.path.isfile(fpath):
+            return True
+    return False
+
+
+def infer_run_paths(
+    run_dir: str,
+    max_l: int = 4,
+    tbin_dirs: list[tuple[int, str, str]] | None = None,
+    data_dir: str = "",
+    cov_dir: str = "",
+    data_pattern: str = "",
+    mcrecon_pattern: str = "",
+    mcgen_pattern: str = "",
+    weight_pattern: str = "",
+) -> dict[str, str]:
+    """Auto-detect input data_dir, cov_dir, and custom file patterns when omitted by caller."""
+    resolved_data_dir = (data_dir or "").strip()
+    resolved_cov_dir = (cov_dir or "").strip()
+    resolved_data_pat = (data_pattern or "").strip()
+    resolved_recon_pat = (mcrecon_pattern or "").strip()
+    resolved_gen_pat = (mcgen_pattern or "").strip()
+    resolved_wt_pat = (weight_pattern or "").strip()
+
+    if (
+        resolved_data_dir
+        and resolved_cov_dir
+        and resolved_data_pat
+        and resolved_recon_pat
+        and resolved_gen_pat
+        and resolved_wt_pat
+    ):
+        return {
+            "data_dir": resolved_data_dir,
+            "cov_dir": resolved_cov_dir,
+            "data_pattern": resolved_data_pat,
+            "mcrecon_pattern": resolved_recon_pat,
+            "mcgen_pattern": resolved_gen_pat,
+            "weight_pattern": resolved_wt_pat,
+        }
+
+    if tbin_dirs is None and run_dir and os.path.isdir(run_dir):
+        tbin_dirs = discover_tbin_dirs(run_dir)
+    tbin_names = [t_name for _, t_name, _ in (tbin_dirs or [])] or list(TBIN_INDEX_MAP.values())
+
+    # 1. Inspect existing non-failing MomentFit logs inside run_dir
+    log_candidates: list[tuple[str | None, str]] = []
+    if run_dir and os.path.isdir(run_dir):
+        for _, t_name, t_path in (tbin_dirs or []):
+            for lp in sorted(glob.glob(os.path.join(t_path, "logRooFit*.txt"))):
+                log_candidates.append((t_name, lp))
+        logs_subdir = os.path.join(run_dir, "logs")
+        if os.path.isdir(logs_subdir):
+            for lp in sorted(glob.glob(os.path.join(logs_subdir, "*.log"))):
+                matched_t = next((t for t in tbin_names if t in os.path.basename(lp)), None)
+                log_candidates.append((matched_t, lp))
+
+    for hint_tbin, log_path in log_candidates:
+        if resolved_data_dir and resolved_cov_dir:
+            break
+        try:
+            with open(log_path, "r", encoding="utf-8", errors="ignore") as lf:
+                head_lines = [lf.readline() for _ in range(120)]
+        except OSError:
+            continue
+        head_text = "".join(head_lines)
+        has_missing_err = ("ERROR: Missing input data files" in head_text) or ("  MISSING: " in head_text)
+
+        if not resolved_cov_dir:
+            m_cov = re.search(r"Fixed Covariance Directory:\s*(.+)", head_text)
+            if m_cov:
+                cand_cov = _normalize_cov_base_dir(m_cov.group(1))
+                check_tbins = [hint_tbin] if hint_tbin else tbin_names
+                if cand_cov and os.path.isdir(cand_cov) and any(
+                    os.path.isdir(os.path.join(cand_cov, t, f"All.maxL_{max_l}")) for t in check_tbins
+                ):
+                    resolved_cov_dir = cand_cov
+
+        if has_missing_err or resolved_data_dir:
+            continue
+
+        m_data = re.search(r"Input Files Directory:\s*(.+)", head_text)
+        if not m_data:
+            continue
+        cand_data = os.path.normpath(m_data.group(1).strip())
+        if not os.path.isdir(cand_data):
+            continue
+
+        # Infer custom file patterns if log specifies non-default filenames
+        file_specs = {
+            "data": re.search(r"^\s*Data(?:\s*\(data\))?:\s*(.+)$", head_text, re.MULTILINE),
+            "mcrecon": re.search(r"^\s*Simulated MC(?:\s*\(mcrecon\))?:\s*(.+)$", head_text, re.MULTILINE),
+            "mcgen": re.search(r"^\s*Generated MC(?:\s*\(mcgen\))?:\s*(.+)$", head_text, re.MULTILINE),
+            "weight": re.search(r"^\s*Weights(?:\s*\(weight\))?:\s*(.+)$", head_text, re.MULTILINE),
+        }
+        inferred_tbin = hint_tbin
+        if not inferred_tbin and file_specs["data"]:
+            for t in tbin_names:
+                if t in file_specs["data"].group(1):
+                    inferred_tbin = t
+                    break
+
+        def _extract_pattern(match_obj, default_prefix: str) -> str:
+            if not match_obj or not inferred_tbin:
+                return ""
+            raw_f = match_obj.group(1).strip()
+            abs_f = raw_f if os.path.isabs(raw_f) else os.path.join(cand_data, raw_f)
+            if not os.path.isfile(abs_f):
+                return ""
+            b_name = os.path.basename(abs_f)
+            expected_default = f"{default_prefix}_{inferred_tbin}.root"
+            if os.path.dirname(abs_f) == cand_data and b_name == expected_default:
+                return ""
+            if os.path.dirname(abs_f) == cand_data:
+                return b_name.replace(inferred_tbin, "{tbin}")
+            return abs_f.replace(inferred_tbin, "{tbin}")
+
+        check_pat = _extract_pattern(file_specs["data"], "data_merged")
+        if _dir_has_data_files(cand_data, tbin_names, data_pattern=resolved_data_pat or check_pat):
+            resolved_data_dir = cand_data
+            if not resolved_data_pat:
+                resolved_data_pat = check_pat
+            if not resolved_recon_pat:
+                resolved_recon_pat = _extract_pattern(file_specs["mcrecon"], "reconmc_merged")
+            if not resolved_gen_pat:
+                resolved_gen_pat = _extract_pattern(file_specs["mcgen"], "genmc_merged")
+            if not resolved_wt_pat:
+                resolved_wt_pat = _extract_pattern(file_specs["weight"], "weights_data_merged")
+
+    # 2. Filesystem fallback anchored on run_dir's project tree, then repo_root
+    proj_roots = _candidate_project_roots(run_dir)
+    if not resolved_data_dir:
+        for proj in proj_roots:
+            for rel in (("data", "nominal_tbins"), ("data", "data", "nominal_tbins"), ("data", "nominal")):
+                cand = os.path.join(proj, *rel)
+                if _dir_has_data_files(cand, tbin_names, data_pattern=resolved_data_pat):
+                    resolved_data_dir = cand
+                    break
+            if resolved_data_dir:
+                break
+
+    if not resolved_cov_dir:
+        for proj in proj_roots:
+            cand = os.path.join(proj, "Moments.out", "nominal")
+            if os.path.isdir(cand) and any(
+                os.path.isdir(os.path.join(cand, t, f"All.maxL_{max_l}")) for t in tbin_names
+            ):
+                resolved_cov_dir = cand
+                break
+
+    return {
+        "data_dir": resolved_data_dir,
+        "cov_dir": resolved_cov_dir,
+        "data_pattern": resolved_data_pat,
+        "mcrecon_pattern": resolved_recon_pat,
+        "mcgen_pattern": resolved_gen_pat,
+        "weight_pattern": resolved_wt_pat,
+    }
 
 # Ensure local repository python libraries are found with highest priority
 repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1835,7 +2029,7 @@ def evaluate_tbin(
     n_bins: int = 30,
     ess_threshold: float = 20.0,
     ess_metric: str = "mean",
-    min_ess_threshold: float | None = 10.0,
+    min_ess_threshold: float | None = None,
     burn_in: int = 2000,
     current_scale: float = 1.0,
     current_step: float = 1.0,
@@ -2044,10 +2238,10 @@ def evaluate_tbin(
             diagnosis_reason = (
                 f"Negative-PDF normalisation scaling mismatch (Data/Curve ratio = {scale_ratio:.2f} != 1.0). "
                 f"The negative intensity penalty guard inflated the normalization integral, indicating walker trapped in unphysical phase space. "
-                f"Requires tighter step size or regularized physical initialization."
+                f"Requires tighter initial moment scale."
             )
             rec_scale = max(0.1, round(bin_scale * 0.5, 2))
-            rec_step = max(0.05, round(bin_step * 0.5, 3))
+            rec_step = bin_step
             rec_iters = bin_iters
         elif status == "SUCCESS" and eval_ess is not None:
             acc_str = f", acc={bin_acceptance:.1%}" if bin_acceptance is not None else ""
@@ -2123,24 +2317,23 @@ def evaluate_tbin(
             is_successful = False
             failure_type = "ZERO_ACC_PH1"
             diagnosis_reason = "Zero acceptance in Phase 1 burn-in. Initial moment scale too large or flat likelihood."
-            # Rule 1: Scale down initial value scale and step
+            # Rule 1: Only Phase 1 zero acceptance lowers step size (and initial scale)
             rec_scale = max(0.1, round(bin_scale * 0.5, 2))
             rec_step = max(0.1, round(bin_step * 0.5, 2))
             rec_iters = bin_iters
         elif log_info["phase2_stuck"] or status == "STUCK_COVARIANCE":
             is_successful = False
             failure_type = "STUCK_COVARIANCE"
-            diagnosis_reason = "MCMC stuck or bailed out in Phase 2 covariance chain. Step size too large for proposal acceptance."
-            # Rule 2: Scale down step
+            diagnosis_reason = "MCMC stuck or bailed out in Phase 2 covariance chain. Keeping step size unchanged."
             rec_scale = bin_scale
-            rec_step = max(0.05, round(bin_step * 0.5, 3))
-            rec_iters = bin_iters
+            rec_step = bin_step
+            rec_iters = _scale_retry_iters(bin_iters, factor=1.5, floor_iters=12000, max_iters=max_retry_iters)
         else:
             is_successful = False
             failure_type = "FAILED_OTHER"
             diagnosis_reason = f"Fit incomplete or aborted ({status}: {log_info['details']})"
             rec_scale = max(0.1, round(bin_scale * 0.5, 2))
-            rec_step = max(0.05, round(bin_step * 0.5, 3))
+            rec_step = bin_step
             rec_iters = max(10000, bin_iters)
 
         rec_gibbs = (
@@ -2293,7 +2486,7 @@ def evaluate_single_job(
     n_bins: int = 30,
     ess_threshold: float = 20.0,
     ess_metric: str = "mean",
-    min_ess_threshold: float | None = 10.0,
+    min_ess_threshold: float | None = None,
     burn_in: int = 2000,
     current_scale: float = 1.0,
     current_step: float = 1.0,
@@ -2445,7 +2638,7 @@ def evaluate_single_job(
         elif b['rec_step'] < b['current_step']:
             print(f"      Action:  Low acceptance ({acc_desc}) -> Recommend decreasing step ({b['current_step']:.3f} -> {b['rec_step']:.3f}) and iters ({b['current_iters']} -> {b['rec_iters']}).")
         else:
-            print(f"      Action:  Healthy acceptance ({acc_desc}) -> Recommend scaling iterations ({b['current_iters']} -> {b['rec_iters']}) at step {b['rec_step']:.3f}.")
+            print(f"      Action:  Acceptance ({acc_desc}) -> Recommend scaling iterations ({b['current_iters']} -> {b['rec_iters']}) at step {b['rec_step']:.3f}.")
         return 1
 
     elif fail_type == "ZERO_ACC_PH1":
@@ -2456,8 +2649,8 @@ def evaluate_single_job(
 
     elif fail_type == "STUCK_COVARIANCE":
         print(f"  >>> [Outcome] ❌ STUCK in Covariance")
-        print(f"      Details: Phase 2 proposal rejected in covariance space / chain bailed out early (acceptance near 0).")
-        print(f"      Action:  Recommend retrying with smaller step size ({b['current_step']:.3f} -> {b['rec_step']:.4f}).")
+        print(f"      Details: Phase 2 covariance chain bailed out or stalled.")
+        print(f"      Action:  Keeping step size ({b['rec_step']:.4f}) and retrying with iters={b['rec_iters']}.")
         return 3
 
     elif fail_type in ("ZOMBIE_ROOT", "CORRUPT_ROOT"):
@@ -2483,7 +2676,7 @@ def generate_retry_script(
     n_bins: int = 30,
     burn_in: int = 2000,
     ess_threshold: float = 20.0,
-    min_ess_threshold: float | None = 10.0,
+    min_ess_threshold: float | None = None,
     max_parallel: int | None = None,
     output_script_path: str | None = None,
     cov_dir: str = "",
@@ -2528,6 +2721,23 @@ def generate_retry_script(
     if output_script_path is None:
         output_script_path = os.path.join(run_dir, "RunMomentFit_retry.sh")
 
+    inferred = infer_run_paths(
+        run_dir=run_dir,
+        max_l=max_l,
+        data_dir=data_dir,
+        cov_dir=cov_dir,
+        data_pattern=data_pattern,
+        mcrecon_pattern=mcrecon_pattern,
+        mcgen_pattern=mcgen_pattern,
+        weight_pattern=weight_pattern,
+    )
+    data_dir = inferred["data_dir"]
+    cov_dir = inferred["cov_dir"]
+    data_pattern = inferred["data_pattern"]
+    mcrecon_pattern = inferred["mcrecon_pattern"]
+    mcgen_pattern = inferred["mcgen_pattern"]
+    weight_pattern = inferred["weight_pattern"]
+
     effective_max_parallel = max_parallel if max_parallel is not None else DEFAULT_MAX_PARALLEL
     logs_dir = os.path.join(run_dir, "logs")
 
@@ -2545,12 +2755,12 @@ def generate_retry_script(
         'if [ -z "$BRUFIT" ]; then',
         '    CURRENT_DIR="$(pwd)"',
         '    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"',
-        '    if [ -f "$SCRIPT_DIR/../../set_env.sh" ]; then',
+        f'    if [ -f "{os.path.join(repo_root, "set_env.sh")}" ]; then',
+        f'        source "{os.path.join(repo_root, "set_env.sh")}"',
+        '    elif [ -f "$SCRIPT_DIR/../../set_env.sh" ]; then',
         '        source "$SCRIPT_DIR/../../set_env.sh"',
         '    elif [ -f "$SCRIPT_DIR/../set_env.sh" ]; then',
         '        source "$SCRIPT_DIR/../set_env.sh"',
-        f'    elif [ -f "{os.path.join(repo_root, "set_env.sh")}" ]; then',
-        f'        source "{os.path.join(repo_root, "set_env.sh")}"',
         '    fi',
         '    cd "$CURRENT_DIR" 2>/dev/null || true',
         'fi',
@@ -2859,7 +3069,7 @@ def main():
     )
     parser.add_argument(
         "--min-ess-threshold", type=float, default=None,
-        help="Safety floor on worst-moment ESS even when --ess-metric=mean (<= 0 disables; default: min(10.0, ess-threshold))."
+        help="Optional safety floor on worst-moment ESS when --ess-metric=mean (None or <= 0 disables; default: None)."
     )
     parser.add_argument(
         "--burn-in", "-b", type=int, default=2000,
@@ -3034,9 +3244,7 @@ def main():
     if not macro_path or not os.path.isfile(macro_path):
         macro_path = os.path.join(repo_root, "macros/MomentFit.C")
 
-    if args.min_ess_threshold is None:
-        min_ess_threshold = min(10.0, args.ess_threshold) if args.ess_metric == "mean" else None
-    elif args.min_ess_threshold <= 0.0:
+    if args.min_ess_threshold is None or args.min_ess_threshold <= 0.0:
         min_ess_threshold = None
     else:
         min_ess_threshold = args.min_ess_threshold
@@ -3079,6 +3287,29 @@ def main():
     if not tbin_dirs:
         print(f"ERROR: No matching t-bin directories found in '{run_dir}'.")
         sys.exit(1)
+
+    inferred_paths = infer_run_paths(
+        run_dir=run_dir,
+        max_l=max_l,
+        tbin_dirs=tbin_dirs,
+        data_dir=args.data_dir,
+        cov_dir=args.cov_dir,
+        data_pattern=args.data_pattern,
+        mcrecon_pattern=args.mcrecon_pattern,
+        mcgen_pattern=args.mcgen_pattern,
+        weight_pattern=args.weight_pattern,
+    )
+    resolved_data_dir = inferred_paths["data_dir"]
+    resolved_cov_dir = inferred_paths["cov_dir"]
+    resolved_data_pattern = inferred_paths["data_pattern"]
+    resolved_mcrecon_pattern = inferred_paths["mcrecon_pattern"]
+    resolved_mcgen_pattern = inferred_paths["mcgen_pattern"]
+    resolved_weight_pattern = inferred_paths["weight_pattern"]
+
+    if resolved_data_dir and not args.data_dir:
+        print(f"Auto-detected input data directory: {resolved_data_dir}")
+    if resolved_cov_dir and not args.cov_dir:
+        print(f"Auto-detected covariance directory: {resolved_cov_dir}")
 
     print(f"\nEvaluating {len(tbin_dirs)} t-bin directory/directories:")
     for idx, name, p in tbin_dirs:
@@ -3267,7 +3498,7 @@ def main():
                 recond_dir = recondition_covariance_for_bin(
                     bin_record=b,
                     run_dir=run_dir,
-                    src_cov_dir=args.cov_dir,
+                    src_cov_dir=resolved_cov_dir,
                     max_l=max_l,
                     burn_in=args.burn_in,
                     shrinkage=args.recondition_shrinkage,
@@ -3293,16 +3524,16 @@ def main():
         min_ess_threshold=min_ess_threshold,
         max_parallel=args.max_parallel,
         output_script_path=args.output_script,
-        cov_dir=args.cov_dir,
-        data_dir=args.data_dir,
+        cov_dir=resolved_cov_dir,
+        data_dir=resolved_data_dir,
         apply_mc_variance=args.apply_mc_variance,
         allow_negative_pdf=args.allow_negative_pdf,
         use_tuning=args.use_tuning,
         cold_warmup_acc=args.cold_warmup_acc,
-        data_pattern=args.data_pattern,
-        mcrecon_pattern=args.mcrecon_pattern,
-        mcgen_pattern=args.mcgen_pattern,
-        weight_pattern=args.weight_pattern,
+        data_pattern=resolved_data_pattern,
+        mcrecon_pattern=resolved_mcrecon_pattern,
+        mcgen_pattern=resolved_mcgen_pattern,
+        weight_pattern=resolved_weight_pattern,
         ess_metric=args.ess_metric,
         min_acceptance=args.min_acceptance,
         max_acceptance=args.max_acceptance,

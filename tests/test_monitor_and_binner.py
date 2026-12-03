@@ -141,22 +141,22 @@ class TestMonitorAndBinnerFixes(unittest.TestCase):
         )
         self.assertEqual(iters_cap, 200000)
 
-        # Low acceptance (< 0.03 full-vector, or < 0.12 blocked Gibbs) decreases step and scales iters up to 200000
+        # Low acceptance in converged chains is fine: keep step size unchanged and scale iters
         _, step_low, iters_low, _ = mfc.recommend_low_ess_params(
             bin_scale=1.0, bin_step=1.0, bin_iters=40000, burn_in=2000,
             eval_ess=10.0, ess_threshold=20.0, mean_tau=300.0, bin_acceptance=0.02,
             bin_gibbs=0,
         )
-        self.assertAlmostEqual(step_low, 0.6)
-        self.assertEqual(iters_low, 50000)
+        self.assertAlmostEqual(step_low, 1.0)
+        self.assertEqual(iters_low, 60000)
 
         _, step_low_g, iters_low_g, _ = mfc.recommend_low_ess_params(
             bin_scale=1.0, bin_step=1.0, bin_iters=40000, burn_in=2000,
             eval_ess=10.0, ess_threshold=20.0, mean_tau=300.0, bin_acceptance=0.05,
             bin_gibbs=12,
         )
-        self.assertAlmostEqual(step_low_g, 0.6)
-        self.assertEqual(iters_low_g, 50000)
+        self.assertAlmostEqual(step_low_g, 1.0)
+        self.assertEqual(iters_low_g, 60000)
 
         # High acceptance increases step and scales iters above 40000 up to 200000
         _, step_high, iters_high, _ = mfc.recommend_low_ess_params(
@@ -173,14 +173,15 @@ class TestMonitorAndBinnerFixes(unittest.TestCase):
         )
         self.assertEqual(iters_at_max, 200000)
 
-        # Acceptance == 0.0 triggers low-acceptance step reduction, not healthy branch
+        # Low/zero acceptance in recommend_low_ess_params keeps step unchanged and scales iters (does not falsely say healthy acceptance)
         _, step_zero, iters_zero, reason_zero = mfc.recommend_low_ess_params(
             bin_scale=1.0, bin_step=1.0, bin_iters=10000, burn_in=2000,
             eval_ess=13.0, ess_threshold=20.0, mean_tau=13000.0, bin_acceptance=0.0,
         )
-        self.assertAlmostEqual(step_zero, 0.6)
-        self.assertEqual(iters_zero, 12000)
-        self.assertIn("low acceptance", reason_zero)
+        self.assertAlmostEqual(step_zero, 1.0)
+        self.assertEqual(iters_zero, 200000)
+        self.assertIn("acceptance=0.0%", reason_zero)
+        self.assertNotIn("healthy acceptance", reason_zero)
 
     def test_gibbs_recommendation_min_ess_floor_and_forwarding(self):
         import MomentFitCollector as mfc
@@ -270,6 +271,13 @@ class TestMonitorAndBinnerFixes(unittest.TestCase):
             self.assertIn('--min-ess-threshold "10.0"', script_text)
 
             cfg = load_momentfit_config(str(REPO_ROOT / "configs" / "momentfit_test.yaml"))
+            with mock.patch("builtins.print") as mock_print_default:
+                ok_def = run_collector(cfg=cfg, tbins_filter=["t010020"], max_l_filter=[6], no_exec=True, dry_run=True)
+            self.assertTrue(ok_def)
+            printed_def = "\n".join(" ".join(str(a) for a in call.args) for call in mock_print_default.call_args_list)
+            self.assertNotIn("--min-ess-threshold", printed_def)
+
+            cfg.moment_fit.diagnostics.min_ess_threshold = 10.0
             with mock.patch("builtins.print") as mock_print:
                 ok = run_collector(cfg=cfg, tbins_filter=["t010020"], max_l_filter=[6], no_exec=True, dry_run=True)
             self.assertTrue(ok)

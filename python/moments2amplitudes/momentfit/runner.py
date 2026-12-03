@@ -12,6 +12,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import List, Optional, Tuple, Union
@@ -24,6 +25,7 @@ from .config import (
     validate_momentfit_config,
     validate_pipeline_config,
 )
+from ..environment import get_root_binary, get_root_subprocess_env
 
 
 def find_script(script_path: Optional[str], default_rel_path: str, repo_root: Path) -> Optional[str]:
@@ -231,6 +233,92 @@ def run_calculate_acceptance(
     Run ROOT acceptance calculation across target run directories via MonitorMomentFit.py.
     """
     repo_root = Path(__file__).resolve().parent.parent.parent.parent
+    if cfg and cfg.moment_fit.acceptance_mode == "aggregate_results":
+        source_dir = cfg.moment_fit.acceptance_source_dir
+        if not source_dir or not Path(source_dir).is_dir():
+            print(f"❌ Error: Acceptance aggregation source directory does not exist: {source_dir}")
+            return False
+
+        output_file = Path(
+            cfg.moment_fit.acceptance_output_file or (Path(source_dir) / "acceptance.root")
+        ).resolve()
+        macro = find_script(
+            calculate_acceptance if isinstance(calculate_acceptance, str) else cfg.moment_fit.calculate_acceptance,
+            "macros/CalculateAcceptance.C",
+            repo_root,
+        )
+        if not macro:
+            print("❌ Error: CalculateAcceptance.C macro not found.")
+            return False
+
+        if not cfg.environment.brufit_dir:
+            print("❌ Error: environment.brufit_dir is required for ROOT acceptance aggregation.")
+            return False
+        load_bru = Path(cfg.environment.brufit_dir) / "macros" / "LoadBru.C"
+        if not load_bru.is_file():
+            print(f"❌ Error: BruFit loader macro not found: {load_bru}")
+            return False
+
+        root_binary = get_root_binary(cfg)
+        if not Path(root_binary).is_file():
+            print(f"❌ Error: ROOT executable not found: {root_binary}")
+            return False
+
+        def cpp_string(value: str) -> str:
+            return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        if dry_run:
+            print(
+                "[ACCEPTANCE] Would aggregate per-bin CrossSection.Acceptance values "
+                f"from {source_dir} into {output_file}."
+            )
+            return True
+
+        fd, temp_path = tempfile.mkstemp(
+            prefix=f".{output_file.stem}.", suffix=".root", dir=output_file.parent
+        )
+        os.close(fd)
+        os.unlink(temp_path)
+        temp_output = Path(temp_path)
+        command = [
+            root_binary,
+            "-l",
+            "-b",
+            "-q",
+            str(load_bru),
+            f'{macro}(TString({cpp_string(str(Path(source_dir).resolve()))}),'
+            f'TString({cpp_string(str(temp_output))}),'
+            f'TString({cpp_string(cfg.analysis.mass_binning.variable)}),'
+            f'TString({cpp_string(cfg.analysis.t_variable)}))',
+        ]
+        print(
+            "[ACCEPTANCE] Aggregating existing per-bin acceptance values "
+            f"from {source_dir}."
+        )
+        try:
+            result = subprocess.run(
+                command,
+                cwd=repo_root,
+                env=get_root_subprocess_env(cfg),
+                check=False,
+            )
+            if result.returncode != 0:
+                print(f"❌ Error: ROOT acceptance aggregation exited with status {result.returncode}.")
+                return False
+            if not temp_output.is_file() or temp_output.stat().st_size == 0:
+                print("❌ Error: Acceptance macro completed without creating a valid output file.")
+                return False
+            os.replace(temp_output, output_file)
+        except OSError as exc:
+            print(f"❌ Error running acceptance aggregation: {exc}")
+            return False
+        finally:
+            temp_output.unlink(missing_ok=True)
+
+        print(f"✅ Consolidated acceptance written to {output_file}")
+        return True
+
     configured_script = getattr(cfg.moment_fit, "monitor_script", None) if cfg else None
     script_path = find_script(configured_script, "macros/MonitorMomentFit.py", repo_root)
     if not script_path:
@@ -743,9 +831,9 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "--downsample-trace",
         type=int,
         nargs="?",
-        const=300,
-        default=None,
-        help="Downsample MCMC trace plots to N points per moment (default: 300).",
+        const=1000,
+        default=1000,
+        help="Limit MCMC trace plots to N points per moment (default: 1000).",
     )
     parser.add_argument(
         "--replot-from-root",
@@ -843,11 +931,17 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         elif "collect" not in args.stage:
             args.stage.append("collect")
 
-    if args.plot or args.plot_traces or args.plot_posteriors:
+    if args.plot:
         if args.stage is None:
             args.stage = ["plot"]
         elif "plot" not in args.stage and "4" not in args.stage:
             args.stage.append("plot")
+
+    if args.plot_traces or args.plot_posteriors:
+        if args.stage is None:
+            args.stage = ["monitor"]
+        elif "monitor" not in args.stage:
+            args.stage.append("monitor")
 
     if args.plot_cov:
         if args.stage is None:
@@ -1131,6 +1225,7 @@ def run_momentfit(
     # --------------------------------------------------------------------------
     if "monitor" in active_stages:
         t0 = time.time()
+        diagnostic_plots_requested = plot_traces or plot_posteriors
         success = run_monitor(
             cfg=cfg,
             run_dir=run_dir,
@@ -1144,12 +1239,13 @@ def run_momentfit(
             plot=plot_traces or plot_posteriors,
             skip_trace=not plot_traces if (plot_traces or plot_posteriors) else False,
             skip_posterior=not plot_posteriors if (plot_traces or plot_posteriors) else False,
+            skip_moments=diagnostic_plots_requested,
             downsample_trace=downsample_trace,
             replot_from_root=replot_from_root,
             ess_threshold=ess_threshold,
             ess_metric=ess_metric,
             calculate_acceptance=calculate_acceptance,
-            skip_acceptance=skip_acceptance,
+            skip_acceptance=skip_acceptance or diagnostic_plots_requested,
             force_acceptance=force_acceptance,
             dry_run=dry_run,
         )
@@ -1242,7 +1338,7 @@ def run_momentfit(
                 moments_filter=moments_filter,
                 dry_run=dry_run,
             )
-        if plot_traces or plot_posteriors or replot_from_root:
+        if (plot_traces or plot_posteriors or replot_from_root) and "monitor" not in active_stages:
             m_ok = run_monitor(
                 cfg=cfg,
                 run_dir=run_dir,
@@ -1278,6 +1374,7 @@ def run_momentfit(
                 mass_bins_filter=plot_cov_bins,
                 tbin=tbins_norm[0] if tbins_norm else "",
                 max_l=max_l_filter[0] if max_l_filter else "",
+                max_workers=getattr(cfg.plotting, "max_parallel_workers", 20) if cfg else 20,
             )
             success = len(plots) > 0
         elif cfg is not None:
