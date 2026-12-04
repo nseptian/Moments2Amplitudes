@@ -1,6 +1,6 @@
 # Moments2Amplitudes Configuration: Stage 2 S-Piecewise + D-TwoBreitWigner Initialized from L=4 Fit
 # Physics:
-#   - Kinematic phase-space factor sqrt(rho_etapi) and L=2 Blatt-Weisskopf barrier factors.
+#   - Kinematic phase-space factor sqrt(rho_system) and L=2 Blatt-Weisskopf barrier factors.
 #   - L = 0 (S-wave): Piecewise amplitude (random magnitude in [0, 350], random unbounded phase).
 #   - L = 1 (P-wave): Fixed to zero.
 #   - L = 2 (D-wave): a2(1320) + a2(1700) Two Breit-Wigners initialized from L=4 fit (logs_DTwoBreitWigner_FitA21700):
@@ -15,6 +15,16 @@ project:
   name: "SPiecewise_DTwoBreitWigner_FitA21700_FromL4"
   tag: "spiecewise_dtwobreitwigner_fita21700_froml4"
   description: "Stage 2 even-moment (L=0,2,4) fit: random S-wave piecewise + zero P-wave + D-wave a2(1320)+a2(1700) seeded from L=4 fit logs_DTwoBreitWigner_FitA21700"
+
+system:
+  name: "EtaPi0"
+  mass_variable: "Mpi0eta"
+  t_variable: "t"
+  daughters:
+    - name: "Eta"
+      mass: 0.547853
+    - name: "Pi0"
+      mass: 0.1349768
 
 dataset:
   moments_dir: "/d/grid17/septian/EtaPi0Analysis/run/MomentFit_m080200_FixedCov_Lmax4_InitValueScale1.0_step0.8"
@@ -63,7 +73,7 @@ waves:
     model: "barrier_two_breit_wigner"
     barrier_l: 2
     barrier_radius: 5.0677
-    formula: "sqrt(rho_etapi) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + peak_const_barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
+    formula: "sqrt(rho_system) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + peak_const_barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
     parameters: ["k1", "Mass1", "Width1", "phase1", "k2", "Mass2", "Width2", "phase2"]
     poly_order: -1
     resonances:

@@ -1,5 +1,5 @@
 # Moments2Amplitudes Configuration: Relativistic D-wave Resonance Fit with Blatt-Weisskopf Barrier Factor
-# Model: D-wave Breit-Wigner a2(1320) with centrifugal Blatt-Weisskopf barrier factors (L=2) and kinematic factor sqrt(rho_etapi)
+# Model: D-wave Breit-Wigner a2(1320) with centrifugal Blatt-Weisskopf barrier factors (L=2) and kinematic factor sqrt(rho_system)
 # Formalism:
 #   A(m) = sqrt(rho_etapi(m)) * [ k * B_L(q, R) / B_L(q0, R) ] / [ M^2 - s - i * M * Gamma_L(m) ]
 #   where Gamma_L(m) = width * (M / m) * (q / q0) * [ B_L(q, R) / B_L(q0, R) ]^2
@@ -7,6 +7,16 @@
 project:
   name: "a2CS_DBreitWigner_Barrier"
   description: "Fit D-wave a2(1320) with Blatt-Weisskopf barrier factor (L=2) and kinematic factor (JPAC PRD 100, 054017)"
+
+system:
+  name: "EtaPi0"
+  mass_variable: "Mpi0eta"
+  t_variable: "t"
+  daughters:
+    - name: "Eta"
+      mass: 0.547853
+    - name: "Pi0"
+      mass: 0.1349768
 
 dataset:
   moments_dir: "/d/grid17/septian/EtaPi0Analysis/run/MomentFit_m080200_FixedCov_Lmax4_InitValueScale1.0_step0.8"
@@ -33,7 +43,7 @@ waves:
     barrier: true
     barrier_l: 2
     barrier_radius: 5.0677
-    formula: "sqrt(rho_etapi) * barrier_bw_etapi(k, M, width, 2)"
+    formula: "sqrt(rho_system) * barrier_bw_etapi(k, M, width, 2)"
     parameters: ["k", "M", "width"]
     poly_order: -1
     resonances:

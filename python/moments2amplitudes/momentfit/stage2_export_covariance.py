@@ -15,59 +15,20 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .config import PipelineConfig
+from ..environment import find_py39_runner
 
 print = functools.partial(print, flush=True)
 
 
-def _get_py39_env(mom2amp_dir: str) -> dict:
-    """Constructs a clean isolated environment for Python 3.9 + ROOT 6.28."""
-    repo_root = Path(mom2amp_dir)
-    py39_env_dir = repo_root / ".pixi" / "envs" / "py39"
-    if not (py39_env_dir / "bin" / "python").is_file():
-        py39_env_dir = Path("/d/grid17/septian/Moments-dev/Moments.Nizar/.pixi/envs/default")
-
-    clean_pypath = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p and not any(k in p for k in ("root_v6", "cuda_install", "cuda_build", "brufit"))]
-    clean_ldpath = [p for p in os.environ.get("LD_LIBRARY_PATH", "").split(os.pathsep) if p and not any(k in p for k in ("root_v6", "cuda_install", "cuda_build", "brufit"))]
-
-    env = os.environ.copy()
-    for k in list(env.keys()):
-        if k.startswith("ROOT"):
-            env.pop(k, None)
-    env["PATH"] = f"{py39_env_dir}/bin:/usr/bin:/bin"
-    env["LD_LIBRARY_PATH"] = f"{py39_env_dir}/lib"
-    env["PYTHONPATH"] = f"/d/grid17/septian/Moments-dev/Moments.Main:{repo_root}/python"
-    env["PYTHONNOUSERSITE"] = "1"
-    env["MPLCONFIGDIR"] = "/tmp"
-    return env
+def _get_py39_env(mom2amp_dir: str, moments_main_dir: Optional[str] = None) -> dict:
+    """Backward-compatible wrapper returning isolated Python 3.9 + ROOT 6.28 env."""
+    from ..environment import get_py39_env
+    return get_py39_env(mom2amp_dir, moments_main_dir=moments_main_dir)
 
 
-def _find_py39_runner(mom2amp_dir: str) -> Tuple[List[str], dict]:
-    """
-    Locates the Python 3.9 / ROOT 6.28 runner command prefix for linear algebra moment unpickling.
-    """
-    repo_root = Path(mom2amp_dir)
-    env = _get_py39_env(mom2amp_dir)
-
-    # 1. Direct py39 environment binary if present
-    py39_bin = repo_root / ".pixi" / "envs" / "py39" / "bin" / "python"
-    if py39_bin.is_file():
-        return [str(py39_bin)], env
-
-    # 2. Moments.Nizar fallback
-    nizar_bin = Path("/d/grid17/septian/Moments-dev/Moments.Nizar/.pixi/envs/default/bin/python")
-    if nizar_bin.is_file():
-        return [str(nizar_bin)], env
-
-    # 3. Pixi run
-    pixi_bin = shutil.which("pixi") or os.path.expanduser("~/.pixi/bin/pixi")
-    manifest_path = repo_root / "pixi.toml"
-    if os.path.isfile(pixi_bin) and manifest_path.is_file():
-        return [pixi_bin, "run", "--manifest-path", str(manifest_path), "-e", "py39", "python"], env
-
-    raise RuntimeError(
-        "Could not locate a valid Python 3.9 + ROOT 6.28 environment for Moments.Main pickle extraction.\n"
-        "Please ensure '.pixi/envs/py39' or '/d/grid17/septian/Moments-dev/Moments.Nizar' is available."
-    )
+def _find_py39_runner(mom2amp_dir: str, moments_main_dir: Optional[str] = None) -> Tuple[List[str], dict]:
+    """Locate the Python 3.9 / ROOT 6.28 runner command prefix for moment unpickling."""
+    return find_py39_runner(mom2amp_dir, moments_main_dir=moments_main_dir)
 
 
 def _init_export_environment(cfg: PipelineConfig) -> None:
@@ -247,7 +208,10 @@ def export_single_task(
     # 1. Extraction step
     is_py312 = sys.version_info >= (3, 10)
     if is_py312:
-        cmd_prefix, py39_env = _find_py39_runner(cfg.environment.mom2amp_dir)
+        cmd_prefix, py39_env = _find_py39_runner(
+            cfg.environment.mom2amp_dir,
+            moments_main_dir=cfg.environment.moments_main_dir,
+        )
         cmd = cmd_prefix + [
             "-m", "moments2amplitudes.momentfit.stage2_export_covariance",
             "--extract-only",
@@ -299,6 +263,7 @@ def export_single_task(
                 mass_bins_filter=plot_cov_bins,
                 tbin=tbin,
                 max_l=max_l,
+                max_workers=getattr(cfg.plotting, "max_parallel_workers", 20),
             )
         except Exception as e:
             print(f"  ⚠️ Warning: Covariance plotting failed for tbin={tbin}, maxL={max_l}: {e}")

@@ -10,17 +10,41 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 import yaml
 
+from ..environment import (
+    get_repo_root,
+    resolve_brufit,
+    resolve_moments_main,
+    resolve_rootsys,
+)
+
+
+def _repo_rel(*parts: str) -> str:
+    return str(get_repo_root().joinpath(*parts))
+
+
+def _default_root_sh() -> str:
+    rootsys = resolve_rootsys()
+    return str(Path(rootsys) / "bin" / "thisroot.sh")
+
+
+def _default_python_bin() -> str:
+    cand = get_repo_root() / ".pixi" / "envs" / "default" / "bin" / "python"
+    if cand.is_file():
+        return str(cand)
+    import sys
+    return sys.executable
+
 
 @dataclass
 class EnvironmentConfig:
     """Environment paths and binary locations."""
-    pixi_manifest: str = "/d/home/septian/Moments2Amplitudes/pixi.toml"
-    moments_main_dir: str = "/d/grid17/septian/Moments-dev/Moments.Main"
-    mom2amp_dir: str = "/d/home/septian/Moments2Amplitudes"
-    etapi0_dir: str = "/d/home/septian/EtaPi0Analysis"
-    brufit_dir: str = "/d/grid17/septian/brufit_dev/brufit_negative"
-    root_sh: str = "/d/grid17/septian/root_v6-36-08_cuda_install/bin/thisroot.sh"
-    python_bin: str = "/d/home/septian/Moments2Amplitudes/.pixi/envs/default/bin/python"
+    pixi_manifest: str = field(default_factory=lambda: _repo_rel("pixi.toml"))
+    moments_main_dir: str = field(default_factory=resolve_moments_main)
+    mom2amp_dir: str = field(default_factory=lambda: str(get_repo_root()))
+    etapi0_dir: str = field(default_factory=lambda: str(get_repo_root()))
+    brufit_dir: str = field(default_factory=resolve_brufit)
+    root_sh: str = field(default_factory=_default_root_sh)
+    python_bin: str = field(default_factory=_default_python_bin)
 
 
 @dataclass
@@ -64,6 +88,7 @@ class AnalysisConfig:
     data_period: str = "merged"
     beam_pol_label: str = "All"
     polarization: str = "Pol"  # column name or float
+    t_variable: str = "t"
     tbins: List[str] = field(default_factory=lambda: [
         "t010020", "t020032", "t032050", "t050075", "t075100"
     ])
@@ -74,7 +99,7 @@ class AnalysisConfig:
 @dataclass
 class InputDataConfig:
     """Input datasets, tree and column specifications."""
-    base_dir: str = "/d/home/septian/Moments2Amplitudes/data/nominal"
+    base_dir: str = field(default_factory=lambda: _repo_rel("data", "nominal"))
     tree_name: str = "kin"
     weight_branch: str = "weightASBS"
     data_file_pattern: str = "{data_dir}/{tbin}/data_flat_All.root"
@@ -94,7 +119,7 @@ class InputDataConfig:
 @dataclass
 class LinearAlgebraConfig:
     """Stage 1: Linear algebra moments calculation settings."""
-    output_base_dir: str = "/d/home/septian/Moments2Amplitudes/Moments.out/nominal"
+    output_base_dir: str = field(default_factory=lambda: _repo_rel("Moments.out", "nominal"))
     method: str = "LIN_ALG_BG_SUBTR_NEG_WEIGHTS"
     weight_branch: str = "weightASBS"
     normalize_moments: bool = False
@@ -115,7 +140,7 @@ class ExportCovarianceConfig:
     min_eigen_floor: float = 1.0e-4
     yield_variance_floor: float = 10000.0
     add_cholesky_jitter: bool = True
-    macro_path: str = "/d/home/septian/Moments2Amplitudes/macros/ExportCovarianceC.C"
+    macro_path: str = field(default_factory=lambda: _repo_rel("macros", "ExportCovarianceC.C"))
     plot_covariance: bool = False
 
 
@@ -168,7 +193,7 @@ class DiagnosticsConfig:
     """Diagnostics and auto-retry settings for MomentFit."""
     ess_threshold: float = 20.0
     ess_metric: str = "mean"  # "mean" or "min"
-    min_ess_threshold: Optional[float] = 10.0  # Safety floor on worst-moment ESS
+    min_ess_threshold: Optional[float] = None  # Optional floor on worst-moment ESS (None disables; use mean ESS)
     auto_retry: bool = False
     max_retries: int = 2
     max_retry_iters: int = 200000
@@ -185,7 +210,7 @@ class DiagnosticsConfig:
 @dataclass
 class BruFitDataConfig:
     """Stage 3: BruFit MCMC input data paths configuration."""
-    base_dir: str = "/d/home/septian/Moments2Amplitudes/data/data/nominal_tbins"
+    base_dir: str = field(default_factory=lambda: _repo_rel("data", "data", "nominal_tbins"))
     data: str = "{data_dir}/data_merged_{tbin}.root"
     mcrecon: str = "{data_dir}/reconmc_merged_{tbin}.root"
     mcgen: str = "{data_dir}/genmc_merged_{tbin}.root"
@@ -240,11 +265,14 @@ Stage3DataConfig = BruFitDataConfig
 @dataclass
 class BruFitStageConfig:
     """Stage 3: MomentFit with BruFit MCMC settings."""
-    macro_path: str = "/d/home/septian/Moments2Amplitudes/macros/MomentFit.C"
-    run_script: str = "/d/home/septian/Moments2Amplitudes/macros/RunMomentFit.sh"
-    monitor_script: str = "/d/home/septian/Moments2Amplitudes/macros/MonitorMomentFit.py"
-    collector_script: str = "/d/home/septian/Moments2Amplitudes/macros/MomentFitCollector.py"
-    calculate_acceptance: str = "/d/home/septian/Moments2Amplitudes/macros/CalculateAcceptance.C"
+    macro_path: str = field(default_factory=lambda: _repo_rel("macros", "MomentFit.C"))
+    run_script: str = field(default_factory=lambda: _repo_rel("macros", "RunMomentFit.sh"))
+    monitor_script: str = field(default_factory=lambda: _repo_rel("macros", "MonitorMomentFit.py"))
+    collector_script: str = field(default_factory=lambda: _repo_rel("macros", "MomentFitCollector.py"))
+    calculate_acceptance: str = field(default_factory=lambda: _repo_rel("macros", "CalculateAcceptance.C"))
+    acceptance_mode: str = "calculate"
+    acceptance_source_dir: Optional[str] = None
+    acceptance_output_file: Optional[str] = None
     skip_acceptance: bool = False
     force_acceptance: bool = False
 
@@ -256,9 +284,12 @@ class BruFitStageConfig:
     @acceptance_macro.setter
     def acceptance_macro(self, value: str) -> None:
         self.calculate_acceptance = value
-    output_dir_template: str = (
-        "/d/home/septian/Moments2Amplitudes/run/"
-        "MomentFit_m{tag_min:03d}{tag_max:03d}_FixedCov_Lmax{maxL}_InitValueScale{init_scale:.1f}_step{step:.1f}/"
+    output_dir_template: str = field(
+        default_factory=lambda: _repo_rel(
+            "run",
+            "MomentFit_m{tag_min:03d}{tag_max:03d}_FixedCov_Lmax{maxL}_InitValueScale{init_scale:.1f}_step{step:.1f}",
+        )
+        + "/"
     )
     data: BruFitDataConfig = field(default_factory=BruFitDataConfig)
     mcmc: MCMCConfig = field(default_factory=MCMCConfig)
@@ -285,10 +316,18 @@ class PlottingConfig:
     plot_linear_algebra: bool = True  # Plot linear algebra unnormalized moments vs mass
     plot_mcmc: bool = True            # Plot BruFit MCMC unnormalized moments vs mass
     plot_overlay: bool = True         # Overlay linear algebra and MCMC on top of each other
+    mcmc_results_dir: Optional[str] = None
+    mcmc_results_layout: str = "nested"
+    mcmc_results_filename: str = "ResultsBruMcmcFixedCovariance.root"
+    mcmc_tree_name: str = "MCMCTree"
+    mcmc_yield_branch: str = "Yld_Moments"
+    mcmc_weight_branch: Optional[str] = "weight"
+    mcmc_acceptance_file: Optional[str] = None
     moments: List[str] = field(default_factory=lambda: ["all"])
-    output_dir: str = "/d/home/septian/Moments2Amplitudes/plots/momentfit"
+    output_dir: str = field(default_factory=lambda: _repo_rel("plots", "momentfit"))
     formats: List[str] = field(default_factory=lambda: ["pdf", "png"])
     grid: bool = True                 # Multi-panel overview grid plots
+    max_parallel_workers: int = 20  # Parallel t-bin/Lmax plot jobs
     style: str = "default"
 
     def get_output_dir(self, tbin: str, max_l: int) -> str:
@@ -439,6 +478,21 @@ def load_momentfit_config(config_path: Union[str, Path]) -> MomentFitConfig:
 def validate_momentfit_config(cfg: MomentFitConfig, check_files: bool = True) -> List[str]:
     """Validate MomentFit configuration and check existence of critical directories."""
     errors: List[str] = []
+
+    if cfg.moment_fit.acceptance_mode not in ("calculate", "aggregate_results"):
+        errors.append(
+            "moment_fit.acceptance_mode must be 'calculate' or 'aggregate_results'."
+        )
+    if cfg.moment_fit.acceptance_mode == "aggregate_results":
+        if not cfg.moment_fit.acceptance_source_dir:
+            errors.append(
+                "moment_fit.acceptance_source_dir is required for aggregate_results mode."
+            )
+        elif check_files and not os.path.isdir(cfg.moment_fit.acceptance_source_dir):
+            errors.append(
+                "Acceptance aggregation source directory does not exist: "
+                f"{cfg.moment_fit.acceptance_source_dir}"
+            )
 
     if check_files:
         # Check Moments.Main directory

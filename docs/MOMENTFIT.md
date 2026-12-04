@@ -1,5 +1,7 @@
 # MomentFit Analysis Workflow
 
+> Downstream partial-wave amplitude extraction (`mom2amp`) is documented in [`MOM2AMP.md`](MOM2AMP.md).
+
 An automated, YAML-configured 3-stage analysis workflow connecting linear algebra moments calculation, covariance regularization, and BruFit MCMC fitting.
 
 ---
@@ -17,8 +19,8 @@ flowchart LR
     end
 
     subgraph S2 ["Stage 2: Covariance Export"]
-        PKL --> EXP["ExportCovarianceC.C\n(Bar H = 2*H scaling,\nSpectral SPD Projection,\nCholesky Jitter)"]
-        EXP --> COV["BruCovMatrix_*.root\n(TMatrixDSym SPD)\ncovariance_matrix_*.root"]
+        PKL --> EXP["ExportCovarianceC.C\n(Bar H = 2*H scaling,\nEigenvalue Regularization,\nPositive-Definite Conditioning)"]
+        EXP --> COV["BruCovMatrix_*.root\n(Regularized TMatrixDSym)\ncovariance_matrix_*.root"]
     end
 
     subgraph S3 ["Stage 3: BruFit MomentFit"]
@@ -44,8 +46,8 @@ flowchart LR
 
 2. **Stage 2 (`export_covariance`)**:
    - Loads `unnorm_moments_phys.pkl` and scales moments to the physical convention ($\bar{H} = 2 H$).
-   - Computes covariance matrices and runs eigenvalue spectral decomposition.
-   - Floor small or non-positive eigenvalues ($\lambda_i \ge \lambda_{\min}$) and applies Cholesky test jitter to guarantee Symmetric Positive-Definite (SPD) properties required by BruFit MCMC.
+   - Diagonalizes the statistical covariance matrices via eigenvalue decomposition.
+   - Floors small or non-positive eigenvalues ($\lambda_i \ge \lambda_{\min}$) and checks Cholesky factorization to ensure positive-definite covariance matrices for stable BruFit MCMC sampling.
    - Generates per mass bin:
      - `BruCovMatrix_Mpi0eta_%.3f.root`: contains regularized `MyCovMatrix` (`TMatrixDSym`) and `MyCovMatrix_Names` (`TList`).
      - `covariance_matrix_Mpi0eta_%.3f.root`: contains raw moments and initial values `h1_norm_<name>`.
@@ -61,6 +63,8 @@ flowchart LR
      - **MCMC individually**: unnormalized moments vs mass from `BruFit MCMC`.
      - **Overlay (on top of each other)**: direct visual comparison between Linear Algebra and MCMC moments with error bars.
      - **Multi-panel overview grids**: complete multipole grids for $H_0$, $H_1$, and $H_2$.
+   - Can also read existing MCMC result files from an external directory. Set `plotting.mcmc_results_dir`, `mcmc_results_layout`, `mcmc_results_filename`, `mcmc_tree_name`, `mcmc_yield_branch`, and `mcmc_weight_branch` in the YAML. For `flat_mass_t`, files are read from `<dir>/<mass-variable><mass>_<t-bin>_/<filename>`. If `<dir>/acceptance.root` exists, the plotted unnormalized moments are divided by its matching acceptance values.
+   - When external MCMC results are configured, Stage 4 also exports `TGraphErrors` files as `<dir>/UnnormalizedMoments_vs_Mass_<t-bin>_maxL_<L>.root` for `flat_mass_t` (and under `<dir>/<t-bin>/` for nested results). These files are consumable by `mom2amp plot`.
 
 ---
 
@@ -111,6 +115,9 @@ pixi run momentfit configs/momentfit_nominal.yaml --monitor --tbin t010020 --max
 pixi run momentfit configs/momentfit_nominal.yaml --calculate-acceptance --max-l 4
 pixi run momentfit --run-dir run/MomentFit_m080200_FixedCov_Lmax4_InitValueScale1.0_step1.0/ --calculate-acceptance macros/CalculateAcceptance.C
 
+# Consolidate existing per-bin CrossSection.Acceptance values for flat mass x t data
+pixi run momentfit configs/momentfit_pi0pi0_acceptance.yaml --stage calculate_acceptance
+
 # Collect ESS/acceptance diagnostics and generate RunMomentFit_retry.sh
 pixi run momentfit configs/momentfit_nominal.yaml --collect --no-exec --max-l 8
 
@@ -128,6 +135,9 @@ pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type mcmc
 # Filter specific moments:
 pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-moments H_0_0_0 H_0_2_0
 
+# Plot existing unnormalized Pi0Pi0 MCMC moments from the flat CutData layout
+pixi run momentfit configs/momentfit_pi0pi0_acceptance.yaml --plot
+
 # Plot proposal covariance matrix (before vs after SPD alignment):
 pixi run momentfit configs/momentfit_nominal.yaml --plot-cov -t t010020 -l 8
 # Or filter specific mass bins:
@@ -136,6 +146,11 @@ pixi run momentfit configs/momentfit_nominal.yaml --plot-cov -t t010020 -l 8 --p
 # Multiple stages:
 pixi run momentfit configs/momentfit_nominal.yaml --stage 1 2 --tbin t010020
 ```
+
+For the configured `aggregate_results` mode, the command writes one `acceptance`
+tree with mass, t, bin widths, and acceptance branches. Run it after the
+per-bin `ResultsCrossSection.root` files finish copying; it collects existing
+acceptance values and does not recalculate them from Monte Carlo.
 
 ### CLI Options Reference
 | Flag | Short | Default | Description |
@@ -340,5 +355,5 @@ To stabilize high-dimensional `Lmax4`/`6`/`8` fits without altering the Stage 2 
 1. **Configurable Full-Parameter Control**: All MCMC acceptance bounds, tuning mode (`MappedRhat` vs. `Acceptance`), bailout thresholds, `mc_integration_bins`, `fixed_covariance`, and collector retry rules are parameterized in YAML under `moment_fit.mcmc` and `moment_fit.diagnostics` (`configs/momentfit_test.yaml`, `configs/momentfit_nominal.yaml`).
 2. **Aligned Acceptance Rules**: Full-vector proposals (`gibbs_block_size: 0`) under `MappedRhat` pre-tuning are evaluated against `low_acceptance_threshold` (`0.03`), while blocked Gibbs retries (`gibbs_block_size > 0`) use `gibbs_low_acceptance_threshold` (`0.12`). Healthy acceptance preserves calibrated step sizes and scales iterations monotonically toward `max_retry_iters` (`200000`).
 3. **Worst-Moment Safety & Proportional Burn-In**: `min_ess_threshold` guards against passing bins where mean ESS is healthy but an individual multipole stalls; `burnin_fraction` scales retry burn-in proportionally with escalated iteration counts (capped `< 50%` of the chain).
-4. **Targeted Gibbs & Opt-In Covariance Reconditioning**: `gibbs_block_size_by_max_l` sets per-multipole block sizes upfront, while the collector automatically enables/refines Gibbs blocks (`8`/`12`/`16`) on stalled or low-acceptance high-`L` bins. Enabling `recondition_covariance: true` optionally blends post-burn-in empirical sample covariance with the Stage 2 prior (`recondition_shrinkage`) and projects onto the SPD cone under `<run_dir>/<tbin>/reconditioned_cov/`.
+4. **Targeted Gibbs & Opt-In Covariance Reconditioning**: `gibbs_block_size_by_max_l` sets per-multipole block sizes upfront, while the collector automatically enables/refines Gibbs blocks (`8`/`12`/`16`) on stalled or low-acceptance high-`L` bins. Enabling `recondition_covariance: true` optionally blends post-burn-in empirical sample covariance with the Stage 2 prior (`recondition_shrinkage`) and floors small eigenvalues to preserve positive-definiteness under `<run_dir>/<tbin>/reconditioned_cov/`.
 5. **Bounded-Memory Chain Diagnostics**: Both `python/BruFitResults.py` and `macros/MomentFitCollector.py` verify completed `MCMCTree` entries directly and compute batch 2D-FFT autocorrelations with strided grid resampling (`max_fft_samples`) so multi-million-entry chains do not exhaust memory.

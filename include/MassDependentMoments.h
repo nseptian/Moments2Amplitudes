@@ -73,7 +73,10 @@ class MassDependentMoments {
                              const TString& FitResultsDir,
                              const TString& FitResultsFilename,
                              const TString& MassBinName,
-                             const TString& VarBinName = "")
+                             const TString& VarBinName = "",
+                             const TString& MCMCTreeName = "MCMCTree",
+                             const TString& YieldBranch = "Yld_Moments",
+                             const TString& ChainWeightBranch = "weight")
             : _NMassBins(massBins.size()),
               _FitResultsDir(FitResultsDir),
               _FitResultsFilename(FitResultsFilename),
@@ -107,7 +110,8 @@ class MassDependentMoments {
 
                 std::cout << "Loading moments from: " << filePath << std::endl;
                 MomentHelper moments;
-                moments.Set(filePath, _FitResultsFilename, 1, 1);
+                moments.Set(filePath, _FitResultsFilename, 1, 1,
+                            MCMCTreeName, YieldBranch, ChainWeightBranch);
                 _moments[massValue] = moments;
             }
         }

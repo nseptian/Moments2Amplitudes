@@ -3,6 +3,8 @@ Tests for Moments2Amplitudes data models and schema definitions.
 """
 
 import unittest
+import tempfile
+from pathlib import Path
 from moments2amplitudes.schema import (
     FitConfig,
     ProjectConfig,
@@ -40,6 +42,42 @@ class TestSchema(unittest.TestCase):
 
         explicit_cfg = MassBinsConfig(bins=[1.0, 1.05, 1.15, 1.25])
         self.assertEqual(explicit_cfg.get_bin_centers(), [1.0, 1.05, 1.15, 1.25])
+
+    def test_discovered_mass_bins_follow_flat_t_layout(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            for mass, t_bin in (
+                ("1.200000", "tDist-0.092500"),
+                ("1.300000", "tDist-0.092500"),
+                ("1.250000", "tDist-0.257500"),
+            ):
+                bin_dir = root / f"Pi0Pi0_M{mass}_{t_bin}_"
+                bin_dir.mkdir()
+                (bin_dir / "ResultsBruMcmcCovariance.root").touch()
+
+            incomplete_dir = root / "Pi0Pi0_M1.400000_tDist-0.092500_"
+            incomplete_dir.mkdir()
+
+            dataset = DatasetConfig(
+                moments_dir=str(root),
+                t_bins=["tDist-0.092500", "tDist-0.257500"],
+                bin_layout="flat_mass_t",
+                results_filename="ResultsBruMcmcCovariance.root",
+                bin_prefix="Pi0Pi0_M",
+                var_bin_prefix="{t_bin}",
+                mass_bins=MassBinsConfig(min=1.1, max=1.35, step=0.1, discover=True),
+            )
+            self.assertEqual(dataset.get_moments_dir("tDist-0.092500"), str(root))
+            self.assertEqual(dataset.get_mass_bins("tDist-0.092500"), [1.2, 1.3])
+            self.assertEqual(dataset.get_mass_bins("tDist-0.257500"), [1.25])
+
+            missing_result_dir = root / "Pi0Pi0_M1.200000_tDist-0.422500_"
+            missing_result_dir.mkdir()
+            adjacent_bin = root / "Pi0Pi0_M1.300000_tDist-0.422500_"
+            adjacent_bin.mkdir()
+            (adjacent_bin / "ResultsBruMcmcCovariance.root").touch()
+            with self.assertRaisesRegex(ValueError, "missing ResultsBruMcmcCovariance.root"):
+                dataset.get_mass_bins("tDist-0.422500")
 
     def test_wave_configuration_types(self):
         w_pw = WaveConfig(l=0, name="S0", type=WaveType.PIECEWISE)

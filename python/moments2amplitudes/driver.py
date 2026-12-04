@@ -22,11 +22,18 @@ from .schema import (
     WaveType,
     ModelType,
     InitStrategy,
+    SystemConfig,
     get_two_bw_wave_name,
     resolve_gaussian_constraint_param,
 )
 from .rundir import RunDirectory, get_run_directory, resolve_init_file_for_tbin
-from .plotter import plot_multistart_landscape, plot_multistart_landscape_all_tbins, plot_amplitudes_and_bands, run_all_diagnostics_and_plots
+from .plotter import (
+    plot_multistart_landscape,
+    plot_multistart_landscape_all_tbins,
+    generate_multistart_landscape_all_tbins_plot,
+    plot_amplitudes_and_bands,
+    run_all_diagnostics_and_plots,
+)
 from .summary import FitSummary
 from .environment import (
     get_root_binary,
@@ -65,13 +72,19 @@ def _barrier_bw_cpp_fn(variant: Optional[str]) -> str:
     return _BARRIER_BW_VARIANT_MAP.get(variant or "", "BarrierBreitWigner")
 
 
-def _translate_subexpr(expr: str) -> str:
+def _translate_subexpr(expr: str, system: Optional[SystemConfig] = None) -> str:
     res = expr.strip()
     # Power replacement: X^2 -> (X * X)
     res = re.sub(r'([A-Za-z0-9_]+)\^2', r'(\1 * \1)', res)
     res = re.sub(r'([A-Za-z0-9_]+)\^([0-9]+)', r'std::pow(\1, \2)', res)
 
     # Breakup momentum / phase space factors
+    phase_space_masses = (system or SystemConfig()).phase_space_masses()
+    res = res.replace(
+        "rho_system",
+        "m2pw::MassDependentFunction::PhaseSpaceFactor("
+        f"mass, {phase_space_masses[0]:.7g}, {phase_space_masses[1]:.7g})",
+    )
     res = res.replace("rho_etapi", "m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.13957)")
     res = res.replace("rho_KK", "m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.493677, 0.493677)")
     res = res.replace("rho_etaprimepi", "m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.95778, 0.13957)")
@@ -127,7 +140,11 @@ def _translate_subexpr(expr: str) -> str:
     return res
 
 
-def translate_formula_to_cpp(formula: str, parameters: List[str]) -> Tuple[List[str], str]:
+def translate_formula_to_cpp(
+    formula: str,
+    parameters: List[str],
+    system: Optional[SystemConfig] = None,
+) -> Tuple[List[str], str]:
     """
     Translate a mathematical formula into C++ statements and return expression.
     Supports optional kinematic factor prefixes, e.g. sqrt(rho_etapi) * k / (M^2 - s - i*M*width).
@@ -181,7 +198,7 @@ def translate_formula_to_cpp(formula: str, parameters: List[str]) -> Tuple[List[
             bw2_str = f"({bw2_str} * std::polar(1.0, {phase2_var}))"
         core_expr = f"{bw1_str} + {bw2_str}"
         if prefix:
-            trans_prefix = _translate_subexpr(prefix)
+            trans_prefix = _translate_subexpr(prefix, system)
             return param_lines, f"{trans_prefix} * ({core_expr})"
         return param_lines, core_expr
 
@@ -205,7 +222,7 @@ def translate_formula_to_cpp(formula: str, parameters: List[str]) -> Tuple[List[
         if phase_var:
             bw_str = f"({bw_str} * std::polar(1.0, {phase_var}))"
         if prefix:
-            trans_prefix = _translate_subexpr(prefix)
+            trans_prefix = _translate_subexpr(prefix, system)
             return param_lines, f"{trans_prefix} * ({bw_str})"
         return param_lines, bw_str
 
@@ -255,7 +272,7 @@ def translate_formula_to_cpp(formula: str, parameters: List[str]) -> Tuple[List[
             bw2_str = f"{k2} / std::complex<double>(({m2_var} * {m2_var}) - s, -{m2_var} * {w2})"
         core_expr = f"{bw1_str} + {bw2_str}"
         if prefix:
-            trans_prefix = _translate_subexpr(prefix)
+            trans_prefix = _translate_subexpr(prefix, system)
             return param_lines, f"{trans_prefix} * ({core_expr})"
         return param_lines, core_expr
 
@@ -277,7 +294,7 @@ def translate_formula_to_cpp(formula: str, parameters: List[str]) -> Tuple[List[
         if phase_var:
             bw_str = f"({bw_str} * std::polar(1.0, {phase_var}))"
         if prefix:
-            trans_prefix = _translate_subexpr(prefix)
+            trans_prefix = _translate_subexpr(prefix, system)
             return param_lines, f"{trans_prefix} * ({bw_str})"
         return param_lines, bw_str
 
@@ -302,11 +319,11 @@ def translate_formula_to_cpp(formula: str, parameters: List[str]) -> Tuple[List[
             flatte_str = f"({flatte_str} * std::polar(1.0, {phase_var}))"
         prefix_m = re.match(r'^\s*(?P<prefix>.+?)\s*\*\s*(?:\(\s*)?[A-Za-z0-9_]+\s*/\s*\(', formula)
         if prefix_m:
-            trans_prefix = _translate_subexpr(prefix_m.group("prefix"))
+            trans_prefix = _translate_subexpr(prefix_m.group("prefix"), system)
             return param_lines, f"{trans_prefix} * ({flatte_str})"
         return param_lines, flatte_str
 
-    return param_lines, _translate_subexpr(formula)
+    return param_lines, _translate_subexpr(formula, system)
 
 
 _resolve_gaussian_constraint_param = resolve_gaussian_constraint_param
@@ -353,7 +370,7 @@ def generate_root_macro(config: FitConfig, output_macro_path: Path) -> Path:
     output_macro_path = Path(output_macro_path).resolve()
     output_macro_path.parent.mkdir(parents=True, exist_ok=True)
 
-    mass_bins = config.get_mass_bins()
+    mass_bins = config.get_mass_bins(config.dataset.t_bin)
     n_bins = len(mass_bins)
     mass_bins_str = ", ".join(f"{b:.6f}" for b in mass_bins)
 
@@ -381,7 +398,7 @@ def generate_root_macro(config: FitConfig, output_macro_path: Path) -> Path:
         if not w.formula:
             continue
         form_esc = w.formula.replace('"', '\\"')
-        param_lines, expr = translate_formula_to_cpp(w.formula, w.parameters)
+        param_lines, expr = translate_formula_to_cpp(w.formula, w.parameters, config.system)
         param_code = "\n    ".join(param_lines)
 
         if w.model in (ModelType.TWO_BREIT_WIGNER, ModelType.BARRIER_TWO_BREIT_WIGNER):
@@ -399,7 +416,8 @@ def generate_root_macro(config: FitConfig, output_macro_path: Path) -> Path:
             ])
             formula_registrations.extend([
                 f'    // Explicit formula configured for L={w.l} {wave_name}: {w.formula}',
-                f'    fitter.SetWaveCustomFormula({w.l}, "{wave_name}", {func_name}, "{form_esc}");',
+                f'    fitter.SetWaveCustomFormula({w.l}, "{wave_name}", {func_name}, "{form_esc}", '
+                f'{config.system.phase_space_masses()[0]:.7g}, {config.system.phase_space_masses()[1]:.7g});',
             ])
         else:
             target_res = w.resonances if w.resonances else [None]
@@ -418,7 +436,8 @@ def generate_root_macro(config: FitConfig, output_macro_path: Path) -> Path:
                 ])
                 formula_registrations.extend([
                     f'    // Explicit formula configured for L={w.l} {r_name}: {w.formula}',
-                    f'    fitter.SetWaveCustomFormula({w.l}, "{r_name}", {func_name}, "{form_esc}");',
+                    f'    fitter.SetWaveCustomFormula({w.l}, "{r_name}", {func_name}, "{form_esc}", '
+                    f'{config.system.phase_space_masses()[0]:.7g}, {config.system.phase_space_masses()[1]:.7g});',
                 ])
 
     lines: List[str] = [
@@ -481,10 +500,13 @@ def generate_root_macro(config: FitConfig, output_macro_path: Path) -> Path:
         f'    const TString momentsDir = "{config.dataset.get_moments_dir()}";',
         f'    const TString resultsFile = "{config.dataset.results_filename}";',
         f'    const TString binPrefix = "{config.dataset.bin_prefix}";',
-        f'    const TString varBinPrefix = "{config.dataset.var_bin_prefix}";',
+        f'    const TString varBinPrefix = "{config.dataset.resolve_var_bin_prefix()}";',
+        f'    const TString mcmcTreeName = "{config.dataset.mcmc_tree_name}";',
+        f'    const TString yieldBranch = "{config.dataset.yield_branch}";',
+        f'    const TString chainWeightBranch = "{config.dataset.chain_weight_branch}";',
         "",
         "    std::cout << \"[Worker] Loading dataset moments across \" << massBins.size() << \" mass bins...\" << std::endl;",
-        "    MassDependentMoments moms(massBins, momentsDir, resultsFile, binPrefix, varBinPrefix);",
+        "    MassDependentMoments moms(massBins, momentsDir, resultsFile, binPrefix, varBinPrefix, mcmcTreeName, yieldBranch, chainWeightBranch);",
         "",
         "    // Configure mass-dependent models and moments selection",
         "    MassDependentFitter::MassDependenceConfig massDepConfig;",
@@ -1671,17 +1693,13 @@ def run_multi_start_tbins(
     print(f"=========================================================================================\n")
 
     # Generate combined multi-start landscape plot across all t-bins in one figure
-    if len(tbins_list) >= 1:
-        parent_out = Path(output_dir) if output_dir else Path(config.multi_start.output_dir if config.multi_start.output_dir else "runs")
-        plots_out = parent_out / "plots" if (parent_out / "plots").is_dir() else parent_out
+    if len(tbins_list) > 1:
         try:
-            ms_combined_plots = plot_multistart_landscape_all_tbins(
-                results_by_tbin,
-                output_dir=plots_out,
-                project_name=config.project.name,
-                plateau_delta=config.multi_start.plateau_delta_chi2,
-                show_grid=getattr(config.plotting, "show_grid", False) if getattr(config, "plotting", None) else False,
-                bins=getattr(config.plotting, "chi2_landscape_bins", None) if getattr(config, "plotting", None) else None,
+            ms_combined_plots = generate_multistart_landscape_all_tbins_plot(
+                config,
+                tbins=tbins_list,
+                output_dir=output_dir,
+                results_by_tbin=results_by_tbin,
             )
             if ms_combined_plots:
                 print(f"[OK] Generated combined multi-start landscape plot across {len(tbins_list)} t-bins: {ms_combined_plots[0]}")

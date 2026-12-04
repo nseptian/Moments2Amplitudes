@@ -6,6 +6,16 @@ project:
   name: "EtaPi0_SFlatte_DBreitWigner"
   description: "Fit S-wave a0(980) Flatté and D-wave a2(1320) Breit-Wigner using H0, H2, H4 moments"
 
+system:
+  name: "EtaPi0"
+  mass_variable: "Mpi0eta"
+  t_variable: "t"
+  daughters:
+    - name: "Eta"
+      mass: 0.547853
+    - name: "Pi0"
+      mass: 0.1349768
+
 dataset:
   moments_dir: "/d/grid17/septian/Moments2Amplitudes/Moments.out/nominal"
   results_filename: "ResultsBruMcmcFixedCovariance.root"

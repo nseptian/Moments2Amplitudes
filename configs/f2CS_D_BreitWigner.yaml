@@ -1,0 +1,116 @@
+# F2(1270) D-wave cross-section fit using the 2pi0 MCMC result layout.
+project:
+  name: "f2CS_D_BreitWigner"
+  description: "Fit F2(1270) from Pi0Pi0 MCMC moments and calculate its cross section"
+
+system:
+  name: "Pi0Pi0"
+  mass_variable: "Pi0Pi0_M"
+  t_variable: "tDist"
+  daughters:
+    - name: "Pi0"
+      mass: 0.1349768
+    - name: "Pi0"
+      mass: 0.1349768
+
+dataset:
+  moments_dir: "/d/grid17/septian/ForNizar/CutData"
+  t_bins:
+    - "tDist-0.092500"
+    - "tDist-0.257500"
+    - "tDist-0.422500"
+    - "tDist-0.587500"
+    - "tDist-0.752500"
+    - "tDist-0.917500"
+  t_bin_bounds:
+    tDist-0.092500: [0.010, 0.175]
+    tDist-0.257500: [0.175, 0.340]
+    tDist-0.422500: [0.340, 0.505]
+    tDist-0.587500: [0.505, 0.670]
+    tDist-0.752500: [0.670, 0.835]
+    tDist-0.917500: [0.835, 1.000]
+  bin_layout: "flat_mass_t"
+  results_filename: "ResultsBruMcmcCovariance.root"
+  var_bin_prefix: "{t_bin}"
+  mcmc_tree_name: "MCMCTree"
+  yield_branch: "Yld_PWA"
+  chain_weight_branch: "weight"
+  mass_bins:
+    min: 1.06
+    max: 1.58
+    step: 0.0344
+    discover: true
+  use_covariance: true
+
+chi2:
+  included_L: [4]
+  max_l: 4
+
+waves:
+  - l: 2
+    name: "D-wave"
+    type: "mass_dependent"
+    model: "breit_wigner"
+    # rho_system uses the two Pi0 masses configured above.
+    formula: "sqrt(rho_system) * k / (M^2 - s - i * M * width)"
+    parameters: ["k", "M", "width"]
+    poly_order: -1
+    resonances:
+      - name: "f2_1270"
+        mass: 1.2754
+        width: 0.1858
+        mass_fixed: true
+        width_fixed: true
+        mass_limits: [1.15, 1.40]
+        width_limits: [0.10, 0.30]
+    init:
+      strategy: "random"
+      coupling:
+        strategy: "random"
+        min: -80.0
+        max: 80.0
+
+minimizer:
+  algorithm: "Minuit2"
+  strategy: 1
+  tolerance: 1.0e-2
+  max_calls: 1000000
+  print_level: 0
+
+multi_start:
+  enabled: true
+  n_starts: 100
+  n_threads: 5
+  n_tbin_workers: 6
+  output_dir: "logs_f2CS_dbw"
+  plateau_delta_chi2: 0.05
+  seed_offset: 1
+
+mcmc_propagation:
+  enabled: false
+  burn_in: 0
+  target_entries: 1000
+  n_workers: 8
+  n_tbin_workers: 6
+  output_file: "mcmc_propagation_f2CS_dbw_results.root"
+  log_dir: "logs_f2CS_dbw/mcmc_fits"
+
+plotting:
+  enabled: true
+  style: "default"
+  n_lowest_chi2: 10
+  draw_best_fits: true
+  moments: ["all"]
+  formats: ["pdf"]
+
+cross_section:
+  enabled: true
+  resonance: "f2_1270"
+  # BR(F2->pi0pi0) assumes isospin symmetry: BR(F2->pi+pi-)/3.
+  # Includes BR(pi0->gamma gamma)^2: 0.843 / 3 * 0.98823^2.
+  branching_ratio: 0.2744241877449
+  luminosity: 257.4
+  luminosity_unit: "pb^-1"
+  mass_bin_width: 0.0344
+  mass_limits: [0.8, 2.0]
+  phase1_comparison: false

@@ -42,13 +42,7 @@ def main():
     # Detect if we need to dispatch via pixi
     if not _is_inside_pixi_or_has_root():
         pixi_bin = shutil.which("pixi") or os.path.expanduser("~/.pixi/bin/pixi")
-        # Manifest candidate: project pixi.toml first, then fallbacks
-        manifest_candidates = [
-            str(repo_root / "pixi.toml"),
-            "/d/grid17/septian/Moments-dev/Moments.Main/pixi.toml",
-            "/d/grid17/septian/Moments-dev/Moments.Nizar/pixi.toml",
-        ]
-        manifest_path = next((m for m in manifest_candidates if os.path.isfile(m)), None)
+        manifest_path = str(repo_root / "pixi.toml") if (repo_root / "pixi.toml").is_file() else None
 
         if os.path.isfile(pixi_bin) and manifest_path:
             print(f"[*] Dispatching execution into pixi environment ({manifest_path})...")

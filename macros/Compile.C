@@ -11,7 +11,10 @@ void Compile() {
     if (gSystem->AccessPathName(currentDir + "/src/MassDependentFitter.cpp") == 0) {
       projectDir = currentDir;
     } else {
-      projectDir = "/d/home/septian/Moments2Amplitudes";
+      TString thisDir = gSystem->DirName(__FILE__);
+      if (gSystem->AccessPathName(thisDir + "/../src/MassDependentFitter.cpp") == 0) {
+        projectDir = gSystem->DirName(thisDir);
+      }
     }
   }
 
@@ -21,9 +24,10 @@ void Compile() {
 
   // Ensure BruFit environment and classes are loaded
   TString brufitDir = gSystem->Getenv("BRUFIT");
-  if (brufitDir.IsNull()) {
-    if (gSystem->AccessPathName("/d/grid17/septian/brufit_dev/brufit_negative/macros/LoadBru.C") == 0) {
-      brufitDir = "/d/grid17/septian/brufit_dev/brufit_negative";
+  if (brufitDir.IsNull() && !projectDir.IsNull()) {
+    TString depsBrufit = projectDir + "/.deps/brufit";
+    if (gSystem->AccessPathName(depsBrufit + "/macros/LoadBru.C") == 0) {
+      brufitDir = depsBrufit;
     }
   }
   if (!brufitDir.IsNull()) {

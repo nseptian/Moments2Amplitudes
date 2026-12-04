@@ -22,6 +22,7 @@ import functools
 import glob
 import os
 import re
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -222,7 +223,7 @@ def plot_covariance_comparison_single_bin(
     blocks = _find_moment_block_boundaries(param_names)
     dividers = [b[2] + 0.5 for b in blocks[:-1]] if len(blocks) > 1 else []
 
-    fig, axes = plt.subplots(2, 2, figsize=(15, 13))
+    fig, axes = plt.subplots(2, 2, figsize=(16, 13))
     tbin_str = f" [{tbin}]" if tbin else ""
     l_str = f" (maxL={max_l})" if max_l else ""
     mass_str = f" Mass Bin: {mass_bin_label}" if mass_bin_label else ""
@@ -230,16 +231,19 @@ def plot_covariance_comparison_single_bin(
     fig.suptitle(
         f"MCMC Proposal Covariance Matrix Alignment: Before vs After SPD Regularization\n"
         f"{tbin_str}{l_str}{mass_str}",
-        fontsize=14,
+        fontsize=15,
         fontweight="bold",
-        y=0.98,
+        y=0.99,
     )
+
+    group_centers = [(start + end) / 2.0 for _, start, end in blocks]
+    group_labels = [name.replace("_", " ") for name, _, _ in blocks]
 
     # --------------------------------------------------------------------------
     # Panel 1: Correlation Matrix Before Alignment
     # --------------------------------------------------------------------------
     ax0 = axes[0, 0]
-    im0 = ax0.imshow(r_raw, cmap="coolwarm", vmin=-1.0, vmax=1.0, aspect="equal")
+    im0 = ax0.imshow(r_raw, cmap="coolwarm", vmin=-1.0, vmax=1.0, aspect="equal", origin="lower")
     status_raw_str = "Cholesky: FAILED (Indefinite)" if not is_spd_raw else "Cholesky: PASSED"
     ax0.set_title(
         f"Before Alignment: Raw Linear Algebra Moments\n"
@@ -253,16 +257,16 @@ def plot_covariance_comparison_single_bin(
     for div in dividers:
         ax0.axhline(div, color="black", linestyle="--", linewidth=0.7, alpha=0.7)
         ax0.axvline(div, color="black", linestyle="--", linewidth=0.7, alpha=0.7)
-    for b_name, s, e in blocks:
-        mid = (s + e) / 2.0
-        ax0.text(mid, -2.5, b_name, ha="center", va="bottom", fontsize=8, fontweight="bold", color="navy")
+    if blocks:
+        ax0.set_xticks(group_centers, labels=group_labels)
+        ax0.set_xlabel("Parameter group", fontsize=10)
     plt.colorbar(im0, ax=ax0, fraction=0.046, pad=0.04, label="Correlation $R_{ij}$")
 
     # --------------------------------------------------------------------------
     # Panel 2: Correlation Matrix After Alignment
     # --------------------------------------------------------------------------
     ax1 = axes[0, 1]
-    im1 = ax1.imshow(r_aligned, cmap="coolwarm", vmin=-1.0, vmax=1.0, aspect="equal")
+    im1 = ax1.imshow(r_aligned, cmap="coolwarm", vmin=-1.0, vmax=1.0, aspect="equal", origin="lower")
     status_aligned_str = "Cholesky: PASSED (Strictly SPD)" if is_spd_aligned else "Cholesky: FAILED"
     ax1.set_title(
         f"After Alignment: BruFit SPD Regularized\n"
@@ -276,9 +280,9 @@ def plot_covariance_comparison_single_bin(
     for div in dividers:
         ax1.axhline(div, color="black", linestyle="--", linewidth=0.7, alpha=0.7)
         ax1.axvline(div, color="black", linestyle="--", linewidth=0.7, alpha=0.7)
-    for b_name, s, e in blocks:
-        mid = (s + e) / 2.0
-        ax1.text(mid, -2.5, b_name, ha="center", va="bottom", fontsize=8, fontweight="bold", color="navy")
+    if blocks:
+        ax1.set_xticks(group_centers, labels=group_labels)
+        ax1.set_xlabel("Parameter group", fontsize=10)
     plt.colorbar(im1, ax=ax1, fraction=0.046, pad=0.04, label="Correlation $R_{ij}$")
 
     # --------------------------------------------------------------------------
@@ -286,7 +290,7 @@ def plot_covariance_comparison_single_bin(
     # --------------------------------------------------------------------------
     ax2 = axes[1, 0]
     max_d = max(0.01, float(np.max(np.abs(r_diff))))
-    im2 = ax2.imshow(r_diff, cmap="seismic", vmin=-max_d, vmax=max_d, aspect="equal")
+    im2 = ax2.imshow(r_diff, cmap="seismic", vmin=-max_d, vmax=max_d, aspect="equal", origin="lower")
     mean_abs_shift = float(np.mean(np.abs(r_diff)))
     ax2.set_title(
         fr"Correlation Difference ($\Delta R = R_{{aligned}} - R_{{raw}}$)" + "\n"
@@ -299,9 +303,9 @@ def plot_covariance_comparison_single_bin(
     for div in dividers:
         ax2.axhline(div, color="black", linestyle="--", linewidth=0.7, alpha=0.7)
         ax2.axvline(div, color="black", linestyle="--", linewidth=0.7, alpha=0.7)
-    for b_name, s, e in blocks:
-        mid = (s + e) / 2.0
-        ax2.text(mid, -2.5, b_name, ha="center", va="bottom", fontsize=8, fontweight="bold", color="navy")
+    if blocks:
+        ax2.set_xticks(group_centers, labels=group_labels)
+        ax2.set_xlabel("Parameter group", fontsize=10)
     plt.colorbar(im2, ax=ax2, fraction=0.046, pad=0.04, label=r"Shift $\Delta R_{ij}$")
 
     # --------------------------------------------------------------------------
@@ -309,6 +313,23 @@ def plot_covariance_comparison_single_bin(
     # --------------------------------------------------------------------------
     ax3 = axes[1, 1]
     k_idx = np.arange(1, n + 1)
+    if n_neg_raw:
+        ax3.axvspan(
+            0.5,
+            n_neg_raw + 0.5,
+            color="crimson",
+            alpha=0.10,
+            label=f"Non-positive raw modes (k=1-{n_neg_raw})",
+            zorder=0,
+        )
+        ax3.axvline(
+            n_neg_raw + 0.5,
+            color="darkred",
+            linestyle=":",
+            linewidth=1.2,
+            label="End of non-positive modes",
+            zorder=1,
+        )
 
     ax3.plot(
         k_idx,
@@ -344,7 +365,7 @@ def plot_covariance_comparison_single_bin(
     ax3.grid(True, which="both", linestyle="--", alpha=0.4)
     ax3.legend(loc="lower right", fontsize=9, framealpha=0.9)
 
-    plt.tight_layout(rect=[0, 0, 1, 0.95])
+    plt.tight_layout(rect=[0, 0, 1, 0.92])
 
     os.makedirs(output_dir, exist_ok=True)
     clean_lbl = mass_bin_label.replace("#", "").replace("{", "").replace("}", "").replace("/", "_")
@@ -357,6 +378,100 @@ def plot_covariance_comparison_single_bin(
         saved_paths.append(out_p)
 
     plt.close(fig)
+
+    from matplotlib.colors import SymLogNorm
+
+    covariance_values = np.concatenate((cov_raw.ravel(), cov_aligned.ravel()))
+    nonzero_abs_values = np.abs(covariance_values[np.nonzero(covariance_values)])
+    covariance_limit = float(np.max(np.abs(covariance_values)))
+    covariance_linthresh = max(
+        float(np.percentile(nonzero_abs_values, 50)) if nonzero_abs_values.size else 1e-12,
+        covariance_limit * 1e-12,
+    )
+    covariance_norm = SymLogNorm(
+        linthresh=covariance_linthresh,
+        vmin=-covariance_limit,
+        vmax=covariance_limit,
+    )
+
+    covariance_fig, covariance_axes = plt.subplots(
+        1, 2, figsize=(15, 7.5), constrained_layout=True
+    )
+    covariance_fig.suptitle(
+        f"Covariance Matrices | {tbin} | maxL={max_l} | {mass_bin_label}",
+        fontsize=14,
+        fontweight="bold",
+        y=0.98,
+    )
+    covariance_images = []
+    for ax, matrix, label, is_raw in (
+        (covariance_axes[0], cov_raw, "Before Alignment: Raw Covariance", True),
+        (covariance_axes[1], cov_aligned, "After Alignment: Regularized Covariance", False),
+    ):
+        image = ax.imshow(
+            matrix,
+            cmap="coolwarm",
+            norm=covariance_norm,
+            aspect="equal",
+            origin="upper",
+        )
+        covariance_images.append(image)
+        n_negative_diagonal = int(np.count_nonzero(np.diag(matrix) < 0))
+        ax.set_title(
+            f"{label} (negative diagonal: {n_negative_diagonal})",
+            fontsize=11,
+            fontweight="semibold",
+            color="darkred" if is_raw and n_negative_diagonal else "black",
+        )
+        ax.set_ylabel("Parameter Index", fontsize=10)
+        ax.set_xlabel("Parameter group" if blocks else "Parameter Index", fontsize=10)
+        for divider in dividers:
+            ax.axhline(divider, color="black", linestyle="--", linewidth=0.7, alpha=0.7)
+            ax.axvline(divider, color="black", linestyle="--", linewidth=0.7, alpha=0.7)
+        if blocks:
+            ax.set_xticks(group_centers, labels=group_labels)
+        if is_raw:
+            negative_diagonal_indices = np.flatnonzero(np.diag(matrix) < 0)
+            if negative_diagonal_indices.size:
+                ax.scatter(
+                    negative_diagonal_indices,
+                    negative_diagonal_indices,
+                    marker="s",
+                    s=18,
+                    facecolors="none",
+                    edgecolors="black",
+                    linewidths=0.8,
+                    label="Negative diagonal entries",
+                    zorder=4,
+                )
+                ax.legend(loc="lower left", fontsize=8, framealpha=0.9)
+
+    covariance_colorbar = covariance_fig.colorbar(
+        covariance_images[0],
+        ax=covariance_axes,
+        fraction=0.025,
+        pad=0.03,
+        label=r"Covariance $C_{ij}$ (symmetric log scale)",
+    )
+    min_tick_decade = int(np.ceil(np.log10(covariance_linthresh)))
+    max_tick_decade = int(np.floor(np.log10(covariance_limit)))
+    if min_tick_decade <= max_tick_decade:
+        tick_step = max(1, int(np.ceil((max_tick_decade - min_tick_decade) / 5)))
+        positive_ticks = [
+            10.0**decade
+            for decade in range(min_tick_decade, max_tick_decade + 1, tick_step)
+        ]
+        ticks = [-tick for tick in reversed(positive_ticks)] + [0.0] + positive_ticks
+        tick_labels = [f"{tick:.0e}" if tick else "0" for tick in ticks]
+        covariance_colorbar.set_ticks(ticks, labels=tick_labels)
+    covariance_saved_paths = []
+    for fmt in formats:
+        out_p = os.path.join(output_dir, f"covariance_values_{clean_lbl}.{fmt}")
+        covariance_fig.savefig(out_p, dpi=200 if fmt == "png" else None)
+        covariance_saved_paths.append(out_p)
+    plt.close(covariance_fig)
+
+    saved_paths.extend(covariance_saved_paths)
 
     return {
         "mass_label": mass_bin_label,
@@ -371,6 +486,21 @@ def plot_covariance_comparison_single_bin(
         "mean_abs_corr_diff": mean_abs_shift,
         "saved_plots": saved_paths,
     }
+
+
+def _plot_covariance_bin_job(
+    job: Tuple[str, str, str, str, str, Union[int, str], Optional[List[str]]],
+) -> Optional[Dict[str, Any]]:
+    raw_path, aligned_path, output_dir, mass_label, tbin, max_l, formats = job
+    return plot_covariance_comparison_single_bin(
+        raw_path=raw_path,
+        aligned_path=aligned_path,
+        output_dir=output_dir,
+        mass_bin_label=mass_label,
+        tbin=tbin,
+        max_l=max_l,
+        formats=formats,
+    )
 
 
 def plot_covariance_summary_across_mass(
@@ -475,6 +605,7 @@ def plot_covariance_for_directory(
     tbin: str = "",
     max_l: Union[int, str] = "",
     formats: Optional[List[str]] = None,
+    max_workers: int = 20,
 ) -> List[str]:
     """
     Finds and plots all pairs of raw and regularized covariance matrices in a directory:
@@ -496,8 +627,7 @@ def plot_covariance_for_directory(
     print(f"\n[Plotting Covariance Matrices] Found {len(raw_files)} covariance files in:\n  {cov_dir}")
     print(f"  Destination directory: {output_dir}")
 
-    bin_results = []
-    all_saved_plots = []
+    plot_jobs = []
 
     for raw_p in raw_files:
         fname = os.path.basename(raw_p)
@@ -519,15 +649,24 @@ def plot_covariance_for_directory(
             print(f"  ⚠️ Skipping {lbl}: matching BruCovMatrix_{lbl}.root not found.")
             continue
 
-        res = plot_covariance_comparison_single_bin(
-            raw_path=raw_p,
-            aligned_path=aligned_p,
-            output_dir=output_dir,
-            mass_bin_label=lbl,
-            tbin=tbin,
-            max_l=max_l,
-            formats=formats,
-        )
+        plot_jobs.append((raw_p, aligned_p, output_dir, lbl, tbin, max_l, formats))
+
+    if not plot_jobs:
+        print(f"  Total plots generated: 0")
+        return []
+
+    worker_count = min(len(plot_jobs), max(1, max_workers))
+    print(f"  Plotting {len(plot_jobs)} mass bins with {worker_count} worker(s).")
+    if worker_count > 1:
+        with ProcessPoolExecutor(max_workers=worker_count) as executor:
+            results = list(executor.map(_plot_covariance_bin_job, plot_jobs))
+    else:
+        results = [_plot_covariance_bin_job(job) for job in plot_jobs]
+
+    bin_results = []
+    all_saved_plots = []
+    for job, res in zip(plot_jobs, results):
+        lbl = job[3]
         if res:
             bin_results.append(res)
             all_saved_plots.extend(res["saved_plots"])
@@ -582,6 +721,7 @@ def plot_covariance_from_config(
                 tbin=tbin,
                 max_l=l,
                 formats=formats,
+                max_workers=getattr(cfg.plotting, "max_parallel_workers", 20),
             )
             results[key] = plots
 

@@ -7,7 +7,7 @@ import tempfile
 import shutil
 from pathlib import Path
 from unittest.mock import patch, MagicMock
-from moments2amplitudes.schema import FitConfig, PlottingConfig, Chi2Config, WaveConfig, WaveType
+from moments2amplitudes.schema import FitConfig, PlottingConfig, Chi2Config, WaveConfig, WaveType, ModelType, ResonanceConfig
 from moments2amplitudes.rundir import RunDirectory
 from moments2amplitudes.plotter import (
     discover_lowest_chi2_fits,
@@ -16,6 +16,9 @@ from moments2amplitudes.plotter import (
     extract_amplitude_l,
     is_amplitude_mass_dependent,
     compute_bin_edges,
+    evaluate_wave_components,
+    _phase_space_factor_vec,
+    _nominal_decomposition_matches,
     plot_tbins_parallel,
     plot_phase_with_ambiguity,
     plot_moments_across_tbins,
@@ -1359,6 +1362,267 @@ class TestPlotter(unittest.TestCase):
         self.assertIn(indiv_phi_key, captured_titles)
         self.assertTrue(any("Reference Partial-Wave: $D^{+}_{1}$" in t for t in captured_titles[indiv_phi_key]))
         self.assertTrue(any("Reference Partial-Wave: $D^{+}_{1}$" in y for y in captured_ylabels[indiv_phi_key]))
+
+    def test_generate_multistart_landscape_all_tbins_no_root_duplicate(self):
+        from moments2amplitudes.plotter import generate_multistart_landscape_all_tbins_plot
+
+        cfg = FitConfig()
+        cfg.project.name = "TestNoDup"
+        cfg.dataset.tbins = ["t010020", "t020032"]
+
+        parent_out = self.test_dir / "dup_check"
+        parent_out.mkdir(parents=True, exist_ok=True)
+        cfg.multi_start.output_dir = str(parent_out)
+
+        # Simulate stale root-level copies left from older runs before plots/ existed
+        stale_png = parent_out / "multistart_chi2_landscape_all_tbins.png"
+        stale_pdf = parent_out / "multistart_chi2_landscape_all_tbins.pdf"
+        stale_png.touch()
+        stale_pdf.touch()
+
+        dummy_results = {
+            "t010020": [800.0 + i for i in range(10)],
+            "t020032": [900.0 + i for i in range(10)],
+        }
+        generated = generate_multistart_landscape_all_tbins_plot(
+            cfg,
+            tbins=["t010020", "t020032"],
+            output_dir=parent_out,
+            results_by_tbin=dummy_results,
+            formats=("png", "pdf"),
+        )
+
+        self.assertTrue((parent_out / "plots" / "multistart_chi2_landscape_all_tbins.png").is_file())
+        self.assertTrue((parent_out / "plots" / "multistart_chi2_landscape_all_tbins.pdf").is_file())
+        self.assertFalse(stale_png.exists())
+        self.assertFalse(stale_pdf.exists())
+        self.assertEqual(
+            {p.resolve() for p in generated},
+            {
+                (parent_out / "plots" / "multistart_chi2_landscape_all_tbins.png").resolve(),
+                (parent_out / "plots" / "multistart_chi2_landscape_all_tbins.pdf").resolve(),
+            },
+        )
+
+    def test_evaluate_wave_components_flatte_poly_twobw_and_skips(self):
+        import numpy as np
+
+        cfg = FitConfig()
+        cfg.waves = [
+            WaveConfig(
+                l=0,
+                type=WaveType.MASS_DEPENDENT,
+                model=ModelType.FLATTE,
+                poly_order=1,
+                formula="sqrt(rho_etapi) * k / (Mass^2 - s - i * width)",
+                resonances=[ResonanceConfig(name="a0_980", mass=0.98, g_etapi=0.45)],
+            ),
+            WaveConfig(
+                l=1,
+                type=WaveType.MASS_DEPENDENT,
+                model=ModelType.BREIT_WIGNER,
+                poly_order=-1,
+                resonances=[ResonanceConfig(name="pi1_1600", mass=1.6, width=0.3)],
+            ),
+            WaveConfig(
+                l=2,
+                type=WaveType.MASS_DEPENDENT,
+                model=ModelType.BARRIER_TWO_BREIT_WIGNER,
+                poly_order=0,
+                formula="sqrt(rho_etapi) * (barrier_bw_etapi(k1, Mass1, Width1, 2) + barrier_bw_etapi(k2, Mass2, Width2, 2))",
+                resonances=[
+                    ResonanceConfig(name="a2_1320", mass=1.318, width=0.107),
+                    ResonanceConfig(name="a2_1700", mass=1.70, width=0.25),
+                ],
+            ),
+            WaveConfig(
+                l=3,
+                type=WaveType.MASS_DEPENDENT,
+                model=ModelType.POLYNOMIAL,
+                poly_order=2,
+            ),
+            WaveConfig(
+                l=4,
+                type=WaveType.PIECEWISE,
+            ),
+        ]
+
+        masses = np.linspace(0.82, 1.80, 25)
+        params = {
+            "MD_a_0_0_a0_980_k": -40.0,
+            "MD_shared_a0_980_Mass": 0.97,
+            "MD_shared_a0_980_g_etapi": 0.48,
+            "MD_shared_a0_980_g_KK": -99.0,
+            "MD_shared_a0_980_g_etaprimepi": -99.0,
+            "MD_shareda_a0_980_globalphase": -1.1,
+            "MD_a_0_0_a0_980_m_threshold": 0.683,
+            "MD_a_0_0_a0_980_m_expansion": 1.2,
+            "MD_a_0_0_a0_980_re_0": 120.0,
+            "MD_a_0_0_a0_980_im_0": -50.0,
+            "MD_a_0_0_a0_980_re_1": -180.0,
+            "MD_a_0_0_a0_980_im_1": 600.0,
+            "MD_a_1_1_pi1_1600_k": 12.0,
+            "MD_shared_pi1_1600_Mass": 1.6,
+            "MD_shared_pi1_1600_Width": 0.3,
+            "MD_a_2_2_a2_1320_1700_k1": 35.0,
+            "MD_a_2_2_a2_1320_1700_k2": 22.0,
+            "MD_shared_a2_1320_1700_Mass1": 1.318,
+            "MD_shared_a2_1320_1700_Width1": 0.107,
+            "MD_shared_a2_1320_1700_Mass2": 1.70,
+            "MD_shared_a2_1320_1700_Width2": 0.25,
+            "MD_shareda_a2_1320_1700_globalphase1": 0.0,
+            "MD_shareda_a2_1320_1700_globalphase2": -0.35,
+            "MD_a_2_2_a2_1320_1700_re_0": 5.0,
+            "MD_a_2_2_a2_1320_1700_im_0": 4.0,
+        }
+
+        dec_s = evaluate_wave_components(cfg, "a_0_0", masses, params)
+        self.assertIsNotNone(dec_s)
+        comp_names_s = [c[0] for c in dec_s["components"]]
+        self.assertEqual(len(comp_names_s), 2)
+        self.assertIn("Flatté", comp_names_s[0])
+        self.assertEqual(comp_names_s[1], "Conformal Poly (Order 1)")
+
+        rho_at_expansion = _phase_space_factor_vec(np.array([1.2]), 0.547853, 0.13957)[0]
+        dec_s_at_expansion = evaluate_wave_components(cfg, "a_0_0", [1.2], params)
+        expected_poly_intensity = (120.0**2 + (-50.0)**2) * rho_at_expansion
+        np.testing.assert_allclose(
+            dec_s_at_expansion["components"][1][1][0], expected_poly_intensity, rtol=1e-12, atol=1e-12
+        )
+
+        sum_c = dec_s["components"][0][1] + dec_s["components"][1][1]
+        np.testing.assert_allclose(dec_s["total"], sum_c + dec_s["interference"], rtol=1e-12, atol=1e-12)
+        # Interference cannot exceed Cauchy-Schwarz bound 2*sqrt(|A1|^2 * |A2|^2)
+        cs_bound = 2.0 * np.sqrt(dec_s["components"][0][1] * dec_s["components"][1][1])
+        self.assertTrue(np.all(np.abs(dec_s["interference"]) <= cs_bound + 1e-9))
+
+        # Nominal magnitude matcher succeeds on exact amplitudes and rejects mismatched ones
+        nom_mag_s = np.sqrt(dec_s["total"]).tolist()
+        self.assertTrue(_nominal_decomposition_matches(cfg, "a_0_0", masses.tolist(), nom_mag_s, params))
+        self.assertFalse(_nominal_decomposition_matches(cfg, "a_0_0", masses.tolist(), [0.1] * len(masses), params))
+
+        # Vectorized MCMC draw path (use_arrays=True)
+        mcmc_params = {k: [v * 0.98, v, v * 1.02] for k, v in params.items()}
+        dec_mc = evaluate_wave_components(cfg, "a_0_0", masses, mcmc_params, fallback_params=params, use_arrays=True)
+        self.assertIsNotNone(dec_mc)
+        self.assertEqual(dec_mc["total"].shape, (3, len(masses)))
+        np.testing.assert_allclose(dec_mc["total"][1], dec_s["total"], rtol=1e-12, atol=1e-12)
+
+        # Two-Breit-Wigner + conformal poly yields 3 components
+        dec_d = evaluate_wave_components(cfg, "a_2_2", masses, params)
+        self.assertIsNotNone(dec_d)
+        self.assertEqual(len(dec_d["components"]), 3)
+        self.assertEqual(dec_d["components"][2][0], "Conformal Poly (Order 0)")
+
+        # Phase keys, single-component BW, pure polynomial, and piecewise waves return None
+        self.assertIsNone(evaluate_wave_components(cfg, "aphi_0_0", masses, params))
+        self.assertIsNone(evaluate_wave_components(cfg, "a_1_1", masses, params))
+        self.assertIsNone(evaluate_wave_components(cfg, "a_3_0", masses, params))
+        self.assertIsNone(evaluate_wave_components(cfg, "a_4_0", masses, params))
+
+    def test_plot_amplitudes_component_decomposition_single_and_across_tbins(self):
+        import json
+        import numpy as np
+        from moments2amplitudes.plotter import plot_amplitudes_and_bands
+
+        cfg = FitConfig()
+        cfg.project.name = "TestComponents"
+        cfg.dataset.tbins = ["t010020", "t020032"]
+        cfg.waves = [
+            WaveConfig(
+                l=0,
+                type=WaveType.MASS_DEPENDENT,
+                model=ModelType.FLATTE,
+                poly_order=1,
+                resonances=[ResonanceConfig(name="a0_980", mass=0.98, g_etapi=0.45)],
+            ),
+            WaveConfig(
+                l=2,
+                type=WaveType.MASS_DEPENDENT,
+                model=ModelType.BARRIER_BREIT_WIGNER,
+                poly_order=-1,
+                resonances=[ResonanceConfig(name="a2_1320", mass=1.318, width=0.107)],
+            ),
+        ]
+
+        masses = np.linspace(0.84, 1.60, 12).tolist()
+        nom_params_base = {
+            "MD_a_0_0_a0_980_k": -42.0,
+            "MD_b_0_0_a0_980_k": -12.0,
+            "MD_shared_a0_980_Mass": 0.97,
+            "MD_shared_a0_980_g_etapi": 0.48,
+            "MD_shared_a0_980_g_KK": -99.0,
+            "MD_shared_a0_980_g_etaprimepi": -99.0,
+            "MD_shareda_a0_980_globalphase": -1.1,
+            "MD_sharedb_a0_980_globalphase": -1.7,
+            "MD_a_0_0_a0_980_m_threshold": 0.683,
+            "MD_a_0_0_a0_980_m_expansion": 1.2,
+            "MD_a_0_0_a0_980_re_0": 150.0,
+            "MD_a_0_0_a0_980_im_0": -60.0,
+            "MD_a_0_0_a0_980_re_1": -210.0,
+            "MD_a_0_0_a0_980_im_1": 750.0,
+            "MD_b_0_0_a0_980_m_threshold": 0.683,
+            "MD_b_0_0_a0_980_m_expansion": 1.2,
+            "MD_b_0_0_a0_980_re_0": 40.0,
+            "MD_b_0_0_a0_980_im_0": -20.0,
+            "MD_b_0_0_a0_980_re_1": -250.0,
+            "MD_b_0_0_a0_980_im_1": 820.0,
+            "MD_a_2_1_a2_1320_k": 15.0,
+            "MD_shared_a2_1320_Mass": 1.318,
+            "MD_shared_a2_1320_Width": 0.107,
+        }
+
+        def _make_amp_data(scale: float):
+            nom_p = {k: (v * scale if k.endswith("_k") else v) for k, v in nom_params_base.items()}
+            dec_a0 = evaluate_wave_components(cfg, "a_0_0", masses, nom_p)
+            dec_b0 = evaluate_wave_components(cfg, "b_0_0", masses, nom_p)
+            mc_p = {k: [v * 0.95, v, v * 1.05] for k, v in nom_p.items()}
+            return {
+                "masses": masses,
+                "nominal": {
+                    "a_0_0": np.sqrt(dec_a0["total"]).tolist(),
+                    "b_0_0": np.sqrt(dec_b0["total"]).tolist(),
+                    "a_2_1": [5.0 + i for i in range(len(masses))],
+                },
+                "nominal_params": nom_p,
+                "mcmc": {},
+                "mcmc_weights": {},
+                "mcmc_params": mc_p,
+                "h0_data": None,
+            }
+
+        single_out = self.test_dir / "single_comp"
+        single_out.mkdir(parents=True, exist_ok=True)
+        dummy_nom = self.test_dir / "nom.root"
+        dummy_nom.touch()
+        with patch("moments2amplitudes.plotter.load_or_export_amplitude_data", return_value=_make_amp_data(1.0)):
+            single_plots = plot_amplitudes_and_bands(dummy_nom, None, single_out, cfg, formats=("png",))
+
+        self.assertIn(single_out / "amplitudes" / "individual" / "a_0_0_components.png", single_plots)
+        self.assertIn(single_out / "amplitudes" / "individual" / "b_0_0_components.png", single_plots)
+        self.assertTrue((single_out / "amplitudes" / "individual" / "a_0_0_components.png").is_file())
+        self.assertTrue((single_out / "amplitudes" / "individual" / "b_0_0_components.png").is_file())
+        self.assertFalse((single_out / "amplitudes" / "individual" / "a_2_1_components.png").exists())
+
+        for idx_t, t_name in enumerate(["t010020", "t020032"]):
+            c_dir = self.test_dir / "multi_comp" / t_name / ".cache"
+            c_dir.mkdir(parents=True, exist_ok=True)
+            with open(c_dir / "amplitudes_data.json", "w") as jf:
+                json.dump(_make_amp_data(1.0 - 0.15 * idx_t), jf)
+
+        multi_out = self.test_dir / "multi_comp" / "plots" / "amplitudes_vs_t"
+        multi_plots = plot_amplitudes_across_tbins(
+            cfg,
+            tbins=["t010020", "t020032"],
+            run_dir=str(self.test_dir / "multi_comp"),
+            output_dir=multi_out,
+            formats=("png",),
+        )
+        self.assertTrue((multi_out / "individual" / "a_0_0_components_vs_t.png").is_file())
+        self.assertTrue((multi_out / "individual" / "b_0_0_components_vs_t.png").is_file())
+        self.assertTrue((multi_out / "S_wave_components_vs_t.png").is_file())
+        self.assertIn(multi_out / "S_wave_components_vs_t.png", multi_plots)
+        self.assertFalse((multi_out / "individual" / "a_2_1_components_vs_t.png").exists())
 
 
 if __name__ == "__main__":

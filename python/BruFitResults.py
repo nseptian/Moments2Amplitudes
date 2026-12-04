@@ -484,6 +484,8 @@ class MomentsMCMC:
         if "Yld_Moments" not in cols_to_load:
             cols_to_load.append("Yld_Moments")
         col_all = [str(c) for c in rdf.GetColumnNames()]
+        if "entry" in col_all and "entry" not in cols_to_load:
+            cols_to_load.append("entry")
         if "weight" in col_all and "weight" not in cols_to_load:
             cols_to_load.append("weight")
         data = rdf.AsNumpy(cols_to_load)
@@ -979,66 +981,94 @@ class MomentsMCMC:
     # MCMC Trace & Autocorrelation Graphs
     # =========================================================================
 
-    def get_mcmc_trace_graph(self, fit_bin_index: int, var_name: str) -> ROOT.TGraph:
-        """Get MCMC trace graph for a specific moment, using weights to map steps if present."""
-        rdf = self.get_rdf(fit_bin_index)
-        if rdf is not None:
-            col_names = [str(c) for c in rdf.GetColumnNames()]
-            has_wt = "weight" in col_names
-            if has_wt:
-                data = rdf.AsNumpy([var_name, "weight"])
-                vals = np.asarray(data[var_name], dtype=np.float64)
-                wts = np.asarray(data["weight"], dtype=np.float64)
+    def get_mcmc_trace_graph(
+        self,
+        fit_bin_index: int,
+        var_name: str,
+        max_points: int | None = None,
+    ) -> ROOT.TGraph:
+        """Get a trace graph, mapping weighted samples to steps and optionally downsampling."""
+        if max_points is not None and max_points <= 0:
+            raise ValueError("max_points must be a positive integer or None.")
 
-                # Check if weights can be represented as step durations
-                if np.all(wts >= 1) and np.allclose(wts, np.round(wts)):
-                    int_wts = np.maximum(1, np.round(wts)).astype(int)
-                    total_steps = int(np.sum(int_wts))
-                    if total_steps <= 2000000:
-                        y_unrolled = np.repeat(vals, int_wts)
-                        x_steps = np.arange(len(y_unrolled), dtype=np.float64)
-                        graph = ROOT.TGraph(len(x_steps), x_steps, y_unrolled)
-                    else:
-                        cum_steps = np.concatenate(([0.0], np.cumsum(wts, dtype=np.float64)))
-                        x_pts = np.empty(2 * len(vals), dtype=np.float64)
-                        y_pts = np.empty(2 * len(vals), dtype=np.float64)
-                        x_pts[0::2] = cum_steps[:-1]
-                        x_pts[1::2] = cum_steps[1:]
-                        y_pts[0::2] = vals
-                        y_pts[1::2] = vals
-                        graph = ROOT.TGraph(len(x_pts), x_pts, y_pts)
+        data = self._get_bin_numpy_data(fit_bin_index)
+        if data is None:
+            raise ValueError(f"RDF not loaded for mass bin index {fit_bin_index}.")
+
+        vals = np.asarray(data[var_name], dtype=np.float64)
+        if "weight" in data:
+            wts = np.asarray(data["weight"], dtype=np.float64)
+            if max_points is not None:
+                if not np.all(np.isfinite(wts)) or np.any(wts <= 0):
+                    raise ValueError("Trace weights must be finite and positive to downsample.")
+                cum_steps = np.cumsum(wts, dtype=np.float64)
+                total_steps = float(cum_steps[-1]) if len(cum_steps) else 0.0
+                n_points = min(max_points, max(1, int(np.ceil(total_steps))))
+                integer_weights = np.allclose(wts, np.round(wts))
+                last_step = total_steps - 1.0 if integer_weights else total_steps
+                x_steps = np.linspace(0.0, max(0.0, last_step), n_points)
+                indices = np.searchsorted(cum_steps, x_steps, side="right")
+                indices = np.minimum(indices, len(vals) - 1)
+                y_steps = vals[indices]
+            elif np.all(wts >= 1) and np.allclose(wts, np.round(wts)):
+                int_wts = np.maximum(1, np.round(wts)).astype(int)
+                total_steps = int(np.sum(int_wts))
+                if total_steps <= 2000000:
+                    y_steps = np.repeat(vals, int_wts)
+                    x_steps = np.arange(len(y_steps), dtype=np.float64)
                 else:
                     cum_steps = np.concatenate(([0.0], np.cumsum(wts, dtype=np.float64)))
-                    x_pts = np.empty(2 * len(vals), dtype=np.float64)
-                    y_pts = np.empty(2 * len(vals), dtype=np.float64)
-                    x_pts[0::2] = cum_steps[:-1]
-                    x_pts[1::2] = cum_steps[1:]
-                    y_pts[0::2] = vals
-                    y_pts[1::2] = vals
-                    graph = ROOT.TGraph(len(x_pts), x_pts, y_pts)
+                    x_steps = np.empty(2 * len(vals), dtype=np.float64)
+                    y_steps = np.empty(2 * len(vals), dtype=np.float64)
+                    x_steps[0::2] = cum_steps[:-1]
+                    x_steps[1::2] = cum_steps[1:]
+                    y_steps[0::2] = vals
+                    y_steps[1::2] = vals
             else:
-                graph = rdf.Graph("entry", var_name)
+                cum_steps = np.concatenate(([0.0], np.cumsum(wts, dtype=np.float64)))
+                x_steps = np.empty(2 * len(vals), dtype=np.float64)
+                y_steps = np.empty(2 * len(vals), dtype=np.float64)
+                x_steps[0::2] = cum_steps[:-1]
+                x_steps[1::2] = cum_steps[1:]
+                y_steps[0::2] = vals
+                y_steps[1::2] = vals
+        else:
+            x_steps = np.asarray(data.get("entry", np.arange(len(vals))), dtype=np.float64)
+            y_steps = vals
+            if max_points is not None and len(x_steps) > max_points:
+                sample_indices = np.linspace(0, len(x_steps) - 1, max_points, dtype=np.int64)
+                x_steps = x_steps[sample_indices]
+                y_steps = y_steps[sample_indices]
 
-            graph.SetTitle(f"MCMC Trace {var_name}")
-            graph.GetXaxis().SetTitle("Steps")
-            graph.GetXaxis().SetTitleSize(0.05)
-            var_parts = var_name.split("_")
-            if len(var_parts) == 4:
-                H, alpha, L, M = var_parts
-                graph.GetYaxis().SetTitle(f"H_{{{alpha}}}({L},{M})")
-            else:
-                graph.GetYaxis().SetTitle(var_name)
-            graph.GetYaxis().SetTitleSize(0.05)
-            return graph
-        raise ValueError(f"RDF not loaded for mass bin index {fit_bin_index}.")
+        graph = ROOT.TGraph(len(x_steps), x_steps, y_steps)
+        graph.SetTitle(f"MCMC Trace {var_name}")
+        graph.GetXaxis().SetTitle("Steps")
+        graph.GetXaxis().SetTitleSize(0.05)
+        var_parts = var_name.split("_")
+        if len(var_parts) == 4:
+            _, alpha, L, M = var_parts
+            graph.GetYaxis().SetTitle(f"H_{{{alpha}}}({L},{M})")
+        else:
+            graph.GetYaxis().SetTitle(var_name)
+        graph.GetYaxis().SetTitleSize(0.05)
+        return graph
 
-    def print_all_moment_trace_graph(self, output_file: str, true_value_file: str = None):
+    def print_all_moment_trace_graph(
+        self,
+        output_file: str,
+        true_value_file: str = None,
+        max_points: int | None = 1000,
+    ):
         """Print MCMC traces for all moments and bins, skipping failed bins safely."""
+        if max_points is not None and max_points <= 0:
+            raise ValueError("max_points must be a positive integer or None.")
+
         moment_name_lists = self.get_moment_name_list()
         n_moments = len(moment_name_lists)
         n_fit_bins = self.get_N_fit_bins() if self.get_N_fit_bins() != 0 else 1
 
-        print(f"Number of mass bins: {n_fit_bins}, Number of moments: {n_moments}")
+        points_note = f", at most {max_points} points per trace" if max_points is not None else ""
+        print(f"Number of mass bins: {n_fit_bins}, Number of moments: {n_moments}{points_note}")
 
         true_values = None
         if true_value_file:
@@ -1056,6 +1086,7 @@ class MomentsMCMC:
 
             mass_val = self.fit_bin[i] if i < len(self.fit_bin) else float(i)
             print(f"Plotting MCMC traces for mass bin index {i} (M={mass_val:.3f} GeV)")
+            diag = self.get_mcmc_diagnostics(i)
 
             for page in range(n_pages):
                 canvas = ROOT.TCanvas(f"c_page{page}_bin{i}", f"c_page{page}_bin{i}", 900, 1200)
@@ -1073,11 +1104,11 @@ class MomentsMCMC:
                     canvas.cd(pad_idx)
                     ROOT.gPad.SetLeftMargin(0.18)
                     ROOT.gPad.SetBottomMargin(0.18)
-                    ROOT.gPad.SetRightMargin(0.06)
-                    ROOT.gPad.SetTopMargin(0.14)
+                    ROOT.gPad.SetRightMargin(0.14)
+                    ROOT.gPad.SetTopMargin(0.24)
 
                     m_name = moment_name_lists[j]
-                    graph = self.get_mcmc_trace_graph(i, m_name)
+                    graph = self.get_mcmc_trace_graph(i, m_name, max_points=max_points)
                     var_parts = m_name.split("_")
                     if len(var_parts) >= 4:
                         alpha, L, M = var_parts[1:4]
@@ -1101,21 +1132,27 @@ class MomentsMCMC:
 
                     graph.SetMarkerStyle(20)
                     graph.SetMarkerSize(0.3)
-                    graph.SetLineColor(ROOT.kBlack)
+                    graph.SetLineColor(ROOT.kAzure + 2)
                     graph.SetLineWidth(1)
                     graph.DrawClone("AL")
 
-                    # Prominent moment, bin, and mass information in header
+                    m_diag = diag["per_moment"].get(m_name, {})
+                    tau_val = m_diag.get("tau", 0.0)
+                    ess_val = m_diag.get("ess", 0.0)
+
                     tex = ROOT.TLatex()
                     tex.SetNDC()
                     tex.SetTextFont(42)
-                    tex.SetTextSize(0.046)
+                    tex.SetTextSize(0.040)
                     tex.SetTextColor(ROOT.kBlack)
-                    tex.DrawLatex(0.18, 0.90, f"{moment_label}  -  Bin {i} (M = {mass_val:.3f} GeV)")
+                    tex.DrawLatex(0.18, 0.93, f"{moment_label}  -  Bin {i} (M = {mass_val:.3f} GeV)")
+                    tex.SetTextSize(0.036)
+                    tex.SetTextColor(ROOT.kRed if ess_val < 100 else ROOT.kBlack)
+                    tex.DrawLatex(0.18, 0.85, f"#tau_{{int}} = {tau_val:.1f} | ESS = {ess_val:.1f}")
 
                     # Draw burn-in dashed vertical line if configured
                     eff_burn_in = getattr(self, 'burn_in', 2000)
-                    if eff_burn_in and eff_burn_in > 0 and graph.GetN() > eff_burn_in:
+                    if eff_burn_in and eff_burn_in > 0 and diag["n_raw"] > eff_burn_in:
                         ymin = graph.GetYaxis().GetXmin()
                         ymax = graph.GetYaxis().GetXmax()
                         bline = ROOT.TLine(eff_burn_in, ymin, eff_burn_in, ymax)
@@ -1127,7 +1164,7 @@ class MomentsMCMC:
                     if true_values is not None:
                         true_value = true_values.get(m_name)
                         if true_value is not None:
-                            line = ROOT.TLine(0, true_value * 2, graph.GetN(), true_value * 2)
+                            line = ROOT.TLine(0, true_value * 2, graph.GetXaxis().GetXmax(), true_value * 2)
                             line.SetLineColor(ROOT.kRed)
                             line.SetLineStyle(ROOT.kDashed)
                             line.SetLineWidth(2)

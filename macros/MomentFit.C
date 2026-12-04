@@ -1,7 +1,5 @@
 #if defined(__CLING__)
-R__ADD_INCLUDE_PATH(/d/home/septian/Moments2Amplitudes/macros)
-R__ADD_INCLUDE_PATH(/d/home/septian/EtaPi0Analysis/macros)
-R__ADD_INCLUDE_PATH(/d/grid17/septian/EtaPi0Analysis/macros)
+R__ADD_INCLUDE_PATH(.)
 #endif
 
 #include "MomentFitUtils.C"
@@ -70,12 +68,54 @@ void MomentFit(
     int tag_max = (int)TMath::Nint(m_max * 100);
     config.analysis_tag = Form("m%03d%03d_maxL%d", tag_min, tag_max, maxL);
 
+    const char* env_repo = gSystem->Getenv("MOMS2AMPS");
+    TString repo_root = (env_repo && strlen(env_repo) > 0) ? env_repo : ".";
+
+    auto infer_project_roots = [&](const TString& run_hint) {
+        vector<TString> roots;
+        if (!run_hint.IsNull()) {
+            TString cur = run_hint;
+            while (cur.EndsWith("/") && cur.Length() > 1) cur.Remove(cur.Length() - 1);
+            for (int depth = 0; depth < 3 && cur.Length() > 1; ++depth) {
+                TString parent = gSystem->DirName(cur);
+                if (parent == cur || parent.IsNull() || parent == ".") break;
+                roots.push_back(parent);
+                cur = parent;
+            }
+        }
+        roots.push_back(repo_root);
+        return roots;
+    };
+    vector<TString> project_roots = infer_project_roots(custom_run_dir);
+
     // 1. Resolve input data directory
     TString input_dir = custom_data_dir;
     if (input_dir.IsNull()) {
-        input_dir = "/d/grid17/septian/EtaPi0Analysis/data/nominal_tbins/";
-        if (gSystem->AccessPathName(input_dir + Form("data_merged_%s.root", tbin_name.Data()))) {
-            input_dir = "/d/grid17/septian/EtaPi0Analysis/data/nominal/";
+        TString probe_file = custom_data_file.IsNull()
+            ? TString::Format("data_merged_%s.root", tbin_name.Data())
+            : custom_data_file;
+        probe_file.ReplaceAll("{tbin}", tbin_name);
+        probe_file.ReplaceAll("{data_dir}/", "");
+        probe_file.ReplaceAll("{base_dir}/", "");
+        probe_file.ReplaceAll("{data_dir}", "");
+        probe_file.ReplaceAll("{base_dir}", "");
+        TString fallback_dir = Form("%s/data/nominal/", repo_root.Data());
+        bool found_data_dir = false;
+        const char* rel_data_dirs[] = {"data/nominal_tbins/", "data/data/nominal_tbins/", "data/nominal/"};
+        for (const auto& root_cand : project_roots) {
+            for (const char* rel : rel_data_dirs) {
+                TString cand = Form("%s/%s", root_cand.Data(), rel);
+                TString probe = (probe_file.BeginsWith("/")) ? probe_file : (cand + probe_file);
+                if (!gSystem->AccessPathName(probe)) {
+                    input_dir = cand;
+                    found_data_dir = true;
+                    break;
+                }
+            }
+            if (found_data_dir) break;
+        }
+        if (!found_data_dir) {
+            input_dir = fallback_dir;
         }
     }
     if (!input_dir.EndsWith("/")) input_dir += "/";
@@ -84,8 +124,16 @@ void MomentFit(
     // 2. Resolve covariance matrix & initial value directory
     TString moments_base_dir = custom_cov_dir;
     if (moments_base_dir.IsNull()) {
-        moments_base_dir = Form("/d/home/septian/Moments2Amplitudes/Moments.out/nominal/%s/All.maxL_%d",
-                                tbin_name.Data(), maxL);
+        moments_base_dir = Form("%s/Moments.out/nominal/%s/All.maxL_%d",
+                                repo_root.Data(), tbin_name.Data(), maxL);
+        for (const auto& root_cand : project_roots) {
+            TString cand = Form("%s/Moments.out/nominal/%s/All.maxL_%d",
+                                root_cand.Data(), tbin_name.Data(), maxL);
+            if (!gSystem->AccessPathName(cand)) {
+                moments_base_dir = cand;
+                break;
+            }
+        }
     } else if (!moments_base_dir.Contains(tbin_name)) {
         if (!moments_base_dir.EndsWith("/")) moments_base_dir += "/";
         moments_base_dir = Form("%s%s/All.maxL_%d", moments_base_dir.Data(), tbin_name.Data(), maxL);
@@ -95,8 +143,8 @@ void MomentFit(
     // 3. Resolve output directory
     TString base_output_dir = custom_run_dir;
     if (base_output_dir.IsNull()) {
-        base_output_dir = Form("/d/grid17/septian/EtaPi0Analysis/run/MomentFit_m%03d%03d_FixedCov_Lmax%d_InitValueScale%.1f_step%0.1f/",
-                               tag_min, tag_max, maxL, init_value_scale, mcmc_step);
+        base_output_dir = Form("%s/run/MomentFit_m%03d%03d_FixedCov_Lmax%d_InitValueScale%.1f_step%0.1f/",
+                               repo_root.Data(), tag_min, tag_max, maxL, init_value_scale, mcmc_step);
     }
     if (!base_output_dir.EndsWith("/")) base_output_dir += "/";
 

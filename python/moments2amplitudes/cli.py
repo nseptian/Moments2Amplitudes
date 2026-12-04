@@ -13,7 +13,14 @@ from .config import load_config, validate_config, parse_t_bins_input
 from .driver import run_multi_start, run_multi_start_tbins, run_mcmc_propagation, run_mcmc_propagation_tbins
 from .rundir import get_run_directory, RunDirectory
 from .summary import FitSummary
-from .plotter import run_all_diagnostics_and_plots, plot_tbins_parallel, plot_moments_across_tbins, plot_amplitudes_across_tbins, plot_multistart_landscape_all_tbins
+from .plotter import (
+    run_all_diagnostics_and_plots,
+    plot_tbins_parallel,
+    plot_moments_across_tbins,
+    plot_amplitudes_across_tbins,
+    plot_multistart_landscape_all_tbins,
+    generate_multistart_landscape_all_tbins_plot,
+)
 from .environment import get_default_max_workers
 from .schema import FitConfig, parse_seed_range
 
@@ -318,30 +325,19 @@ def cmd_plot(args: argparse.Namespace) -> int:
 
     if getattr(args, "chi2_landscape", False) or getattr(args, "multistart_landscape", False):
         run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
-        parent_out = Path(run_dir) if run_dir else Path(cfg.multi_start.output_dir if cfg.multi_start.output_dir else "runs")
-        plots_out = parent_out / "plots" if (parent_out / "plots").is_dir() else parent_out
-        results_by_tbin = {}
-        for t_name in tbins:
-            cfg_t = copy.deepcopy(cfg)
-            cfg_t.dataset.t_bin = t_name
-            rdir = get_run_directory(cfg_t, run_dir)
-            results_by_tbin[t_name] = rdir
-        show_grid = getattr(cfg.plotting, "show_grid", False) if getattr(cfg, "plotting", None) else False
-        chi2_bins = getattr(args, "chi2_bins", None) or (getattr(cfg.plotting, "chi2_landscape_bins", None) if getattr(cfg, "plotting", None) else None)
-        res_plots = plot_multistart_landscape_all_tbins(
-            results_by_tbin,
-            output_dir=plots_out,
-            project_name=cfg.project.name,
-            plateau_delta=cfg.multi_start.plateau_delta_chi2,
+        res_plots = generate_multistart_landscape_all_tbins_plot(
+            cfg,
+            tbins=tbins,
+            run_dir=run_dir,
             formats=formats,
             style=getattr(args, "style", None),
-            show_grid=show_grid,
-            bins=chi2_bins,
+            bins=getattr(args, "chi2_bins", None),
         )
         if res_plots:
             print(f"[SUCCESS] Generated multi-start Chi2 landscape plot across {len(tbins)} t-bins: {res_plots[0]}")
             return 0
         else:
+            parent_out = Path(run_dir) if run_dir else Path(cfg.multi_start.output_dir if cfg.multi_start.output_dir else "runs")
             print(f"[WARNING] No multi-start fit starts found to plot in {parent_out}")
             return 1
 
@@ -365,28 +361,16 @@ def cmd_plot(args: argparse.Namespace) -> int:
         # Automatically generate multi-start Chi2 landscape across all t-bins if starts exist and not filtered
         if not (only_prop or only_dist or only_amp):
             run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
-            parent_out = Path(run_dir) if run_dir else Path(cfg.multi_start.output_dir if cfg.multi_start.output_dir else "runs")
-            plots_out = parent_out / "plots" if (parent_out / "plots").is_dir() else parent_out
-            results_by_tbin = {}
-            for t_name in tbins:
-                cfg_t = copy.deepcopy(cfg)
-                cfg_t.dataset.t_bin = t_name
-                rdir = get_run_directory(cfg_t, run_dir)
-                results_by_tbin[t_name] = rdir
-            show_grid = getattr(cfg.plotting, "show_grid", False) if getattr(cfg, "plotting", None) else False
-            chi2_bins = getattr(args, "chi2_bins", None) or (getattr(cfg.plotting, "chi2_landscape_bins", None) if getattr(cfg, "plotting", None) else None)
-            res_plots = plot_multistart_landscape_all_tbins(
-                results_by_tbin,
-                output_dir=plots_out,
-                project_name=cfg.project.name,
-                plateau_delta=cfg.multi_start.plateau_delta_chi2,
+            res_plots = generate_multistart_landscape_all_tbins_plot(
+                cfg,
+                tbins=tbins,
+                run_dir=run_dir,
                 formats=formats,
                 style=getattr(args, "style", None),
-                show_grid=show_grid,
-                bins=chi2_bins,
+                bins=getattr(args, "chi2_bins", None),
             )
             if res_plots:
-                print(f"[OK] Saved multi-start Chi2 landscape across all {len(tbins)} t-bins to: {plots_out / 'multistart_chi2_landscape_all_tbins.png'}")
+                print(f"[OK] Saved multi-start Chi2 landscape across all {len(tbins)} t-bins to: {res_plots[0]}")
 
         return 0 if (res.get("success", False) or res.get("total_plots", 0) > 0) else 1
 
@@ -537,7 +521,8 @@ def cmd_cross_section(args: argparse.Namespace) -> int:
         for r_dir in target_runs:
             rundir = RunDirectory(r_dir)
             cfg_t = copy.deepcopy(cfg)
-            parsed_t = parse_t_bin_from_string(rundir.root.name)
+            configured_t = cfg.dataset.get_t_bin_bounds(rundir.root.name)
+            parsed_t = configured_t or parse_t_bin_from_string(rundir.root.name)
             if parsed_t:
                 cfg_t.dataset.t_bin = rundir.root.name
                 t_lo_val, t_hi_val = parsed_t
@@ -632,7 +617,7 @@ def cmd_compile(args: argparse.Namespace) -> int:
     up_to_date, reason = is_aclic_updated()
     if up_to_date and not force:
         print(f"[ACLiC] Status: UP-TO-DATE ({reason})")
-        print("[ACLiC] All shared libraries in src/ are already built. Use 'pixi run compile --force' (or -f) to recompile.")
+        print("[ACLiC] All shared libraries in src/ are already built. Use 'pixi run mom2amp compile --force' (or -f) to recompile.")
         return 0
 
     try:
@@ -641,6 +626,43 @@ def cmd_compile(args: argparse.Namespace) -> int:
     except Exception as e:
         print(f"[ERROR] Compilation failed: {e}")
         return 1
+
+
+def cmd_setup(args: argparse.Namespace) -> int:
+    """Guided setup for ROOT 6.36, BruFit, Moments (`py39`), `.deps/` symlinks, and `.env`."""
+    from .installer import SetupOptions, run_setup
+
+    cuda_opt: Optional[bool] = None
+    if getattr(args, "cuda", False):
+        cuda_opt = True
+    elif getattr(args, "no_cuda", False):
+        cuda_opt = False
+
+    opts = SetupOptions(
+        root_dir=getattr(args, "root_dir", None),
+        brufit_dir=getattr(args, "brufit_dir", None),
+        moments_dir=getattr(args, "moments_dir", None),
+        root_tag=getattr(args, "root_tag", None),
+        brufit_repo=getattr(args, "brufit_repo", None) or "https://github.com/dglazier/brufit.git",
+        brufit_branch=getattr(args, "brufit_branch", None) or "master",
+        moments_repo=getattr(args, "moments_repo", None) or "https://github.com/bgrube/Moments.git",
+        moments_branch=getattr(args, "moments_branch", None) or "main",
+        simd=getattr(args, "simd", "avx2"),
+        cuda=cuda_opt,
+        build_missing=getattr(args, "build_missing", False),
+        skip_compile=getattr(args, "skip_compile", False),
+        skip_doctor=getattr(args, "skip_doctor", False),
+        jobs=getattr(args, "jobs", None),
+        yes=getattr(args, "yes", False),
+    )
+    return run_setup(opts)
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    """Validate local ROOT 6.36, BruFit, ACLiC, Pixi `py39`, and `Moments` readiness."""
+    from .installer import run_doctor
+
+    return run_doctor()
 
 
 def cmd_momentfit(args: argparse.Namespace) -> int:
@@ -677,11 +699,17 @@ def cmd_momentfit(args: argparse.Namespace) -> int:
         elif "collect" not in stages:
             stages.append("collect")
 
-    if getattr(args, "plot", False) or getattr(args, "plot_traces", False) or getattr(args, "plot_posteriors", False):
+    if getattr(args, "plot", False):
         if stages is None:
             stages = ["plot"]
         elif "plot" not in stages and "4" not in stages:
             stages.append("plot")
+
+    if getattr(args, "plot_traces", False) or getattr(args, "plot_posteriors", False):
+        if stages is None:
+            stages = ["monitor"]
+        elif "monitor" not in stages:
+            stages.append("monitor")
 
     if getattr(args, "plot_cov", False) or getattr(args, "plot_covariance", False):
         if stages is None:
@@ -852,6 +880,28 @@ def main():
     p_comp.add_argument("--force", "-f", action="store_true", help="Force unconditional recompilation")
     p_comp.add_argument("--check", action="store_true", help="Only check if libraries are up-to-date without compiling")
 
+    # Setup
+    p_setup = subparsers.add_parser("setup", help="Guided installer for ROOT 6.36, BruFit, Moments (`py39`), `.deps/` softlinks, and `.env`")
+    p_setup.add_argument("--root-dir", type=str, default=None, help="Existing ROOT 6.36+ installation directory to softlink")
+    p_setup.add_argument("--brufit-dir", type=str, default=None, help="Existing BruFit directory to softlink")
+    p_setup.add_argument("--moments-dir", type=str, default=None, help="Existing Moments directory to softlink")
+    p_setup.add_argument("--root-tag", type=str, default=None, help="Explicit ROOT 6.36 git tag/branch (default: latest stable v6-36-XX)")
+    p_setup.add_argument("--brufit-repo", type=str, default="https://github.com/dglazier/brufit.git", help="BruFit git repository URL")
+    p_setup.add_argument("--brufit-branch", type=str, default="master", help="BruFit git branch (default: master)")
+    p_setup.add_argument("--moments-repo", type=str, default="https://github.com/bgrube/Moments.git", help="Moments git repository URL")
+    p_setup.add_argument("--moments-branch", type=str, default="main", help="Moments git branch (default: main)")
+    p_setup.add_argument("--simd", choices=["avx2", "native", "none"], default="avx2", help="SIMD compiler flag for ROOT 6.36 & BruFit builds (default: avx2)")
+    p_setup.add_argument("--cuda", action="store_true", help="Enable -Dcuda=ON when building ROOT 6.36 from source")
+    p_setup.add_argument("--no-cuda", action="store_true", help="Disable CUDA when building ROOT 6.36 from source")
+    p_setup.add_argument("--build-missing", action="store_true", help="Automatically build/clone missing components without prompting")
+    p_setup.add_argument("--skip-compile", action="store_true", help="Skip ACLiC C++ compilation at the end of setup")
+    p_setup.add_argument("--skip-doctor", action="store_true", help="Skip final `mom2amp doctor` check")
+    p_setup.add_argument("--jobs", "-j", type=int, default=None, help="Parallel build jobs for ROOT/BruFit compilation")
+    p_setup.add_argument("--yes", "-y", action="store_true", help="Non-interactive mode using auto-detected paths or defaults")
+
+    # Doctor
+    subparsers.add_parser("doctor", help="Check Python, ROOT 6.36, BruFit, ACLiC, Pixi py39, and Moments readiness")
+
     # MomentFit Pipeline
     p_mfit = subparsers.add_parser(
         "momentfit",
@@ -932,6 +982,10 @@ def main():
 
     if args.command == "compile":
         sys.exit(cmd_compile(args))
+    elif args.command == "setup":
+        sys.exit(cmd_setup(args))
+    elif args.command == "doctor":
+        sys.exit(cmd_doctor(args))
     elif args.command in ("momentfit", "pipeline"):
         sys.exit(cmd_momentfit(args))
     elif args.command == "validate":

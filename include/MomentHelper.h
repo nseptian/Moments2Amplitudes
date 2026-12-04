@@ -164,12 +164,15 @@ public:
    * @param BruFitResult Flag to load BruFit results (default: 1)
    * @param MCMCResult Flag to load MCMC results (default: 1)
    */
-  void Set(const TString& filepath, const TString& filename, const Int_t BruFitResult = 1, const Int_t MCMCResult = 1) {
+  void Set(const TString& filepath, const TString& filename, const Int_t BruFitResult = 1,
+           const Int_t MCMCResult = 1, const TString& MCMCTreeName = "MCMCTree",
+           const TString& YieldBranch = "Yld_Moments",
+           const TString& ChainWeightBranch = "weight") {
     _filepath = filepath;
     if (!BruFitResult) return;
     
     if (MCMCResult) {
-      LoadMCMCResults(_filepath + "/" + filename);
+      LoadMCMCResults(_filepath + "/" + filename, MCMCTreeName, YieldBranch, ChainWeightBranch);
     } else {
       LoadDirectResults(_filepath + "/" + filename);
     }
@@ -594,20 +597,22 @@ private:
    * @brief Load MCMC results from file
    * @param filename Path to the result file
    */
-  void LoadMCMCResults(const TString& filename) {
+  void LoadMCMCResults(const TString& filename, const TString& MCMCTreeName = "MCMCTree",
+                       const TString& YieldBranch = "Yld_Moments",
+                       const TString& ChainWeightBranch = "weight") {
     auto file = std::unique_ptr<TFile>(TFile::Open(filename));
     if (!file || file->IsZombie()) {
       std::cerr << "Error: Cannot open file " << filename << std::endl;
       return;
     }
     
-    auto MCMC_tree = file->Get<TTree>("MCMCTree");
+    auto MCMC_tree = file->Get<TTree>(MCMCTreeName);
     if (!MCMC_tree) {
-      std::cerr << "Error: MCMCTree not found in file " << filename << std::endl;
+      std::cerr << "Error: " << MCMCTreeName << " not found in file " << filename << std::endl;
       return;
     }
     
-    ProcessMCMCTree(MCMC_tree);
+    ProcessMCMCTree(MCMC_tree, YieldBranch, ChainWeightBranch);
     
     // Set the normalization moment
     _moments["H_0_0_0"] = 2.0;
@@ -671,14 +676,20 @@ private:
    * @brief Process MCMC tree to extract moments
    * @param MCMC_tree Pointer to the MCMC tree
    */
-  void ProcessMCMCTree(TTree* MCMC_tree) {
-    Double_t Yld_Moments = 0.0;
-    MCMC_tree->SetBranchAddress("Yld_Moments", &Yld_Moments);
+  void ProcessMCMCTree(TTree* MCMC_tree, const TString& YieldBranch,
+                       const TString& ChainWeightBranch) {
+    if (!MCMC_tree->GetBranch(YieldBranch)) {
+      std::cerr << "Error: " << YieldBranch << " not found in MCMC tree." << std::endl;
+      return;
+    }
+
+    Double_t yield = 0.0;
+    MCMC_tree->SetBranchAddress(YieldBranch, &yield);
 
     Double_t weight = 1.0;
-    bool hasWeight = (MCMC_tree->GetBranch("weight") != nullptr);
+    bool hasWeight = (MCMC_tree->GetBranch(ChainWeightBranch) != nullptr);
     if (hasWeight) {
-      MCMC_tree->SetBranchAddress("weight", &weight);
+      MCMC_tree->SetBranchAddress(ChainWeightBranch, &weight);
     }
 
     const Int_t nBranches = MCMC_tree->GetListOfBranches()->GetEntries();
@@ -689,14 +700,14 @@ private:
       TString var_name = var->GetName();
       
       if (var_name.BeginsWith("H_") && var_name != "H_0_0_0") {
-        ProcessMomentBranch(MCMC_tree, var_name, Yld_Moments, hasWeight, &weight);
+        ProcessMomentBranch(MCMC_tree, var_name, yield, hasWeight, &weight);
         hBranches.push_back(var_name);
       } else if (var_name.BeginsWith("Yld_")) {
         ProcessYieldBranch(MCMC_tree, var_name, hasWeight, &weight);
       }
     }
 
-    ComputeMCMCCovariance(MCMC_tree, hBranches);
+    ComputeMCMCCovariance(MCMC_tree, hBranches, YieldBranch, ChainWeightBranch);
   }
 
   /**
@@ -704,20 +715,21 @@ private:
    * @param tree Pointer to MCMCTree
    * @param hBranches List of H_ branch names
    */
-  void ComputeMCMCCovariance(TTree* tree, const std::vector<TString>& hBranches) {
+  void ComputeMCMCCovariance(TTree* tree, const std::vector<TString>& hBranches,
+                             const TString& YieldBranch, const TString& ChainWeightBranch) {
     const Long64_t nEntries = tree->GetEntries();
     if (nEntries <= 1) return;
 
     tree->ResetBranchAddresses();
 
     Double_t yld = 0.0;
-    if (tree->GetBranch("Yld_Moments") == nullptr) return;
-    tree->SetBranchAddress("Yld_Moments", &yld);
+    if (tree->GetBranch(YieldBranch) == nullptr) return;
+    tree->SetBranchAddress(YieldBranch, &yld);
 
     Double_t weight = 1.0;
-    bool hasWeight = (tree->GetBranch("weight") != nullptr);
+    bool hasWeight = (tree->GetBranch(ChainWeightBranch) != nullptr);
     if (hasWeight) {
-      tree->SetBranchAddress("weight", &weight);
+      tree->SetBranchAddress(ChainWeightBranch, &weight);
     }
 
     Double_t acceptance = GetAcceptance();

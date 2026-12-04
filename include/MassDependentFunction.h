@@ -36,10 +36,13 @@ namespace m2pw{
             _PolyOrder(PolyOrder),
             _L(L) {}
 
-        void SetCustomFormula(CustomFormulaFunc func, const string& formulaStr = "", int nParams = 0) {
+        void SetCustomFormula(CustomFormulaFunc func, const string& formulaStr = "", int nParams = 0,
+                              double phaseSpaceMass1 = 0.547853, double phaseSpaceMass2 = 0.1349768) {
             _customFormula = func;
             _formulaString = formulaStr;
             _nCustomParams = nParams;
+            _phaseSpaceMass1 = phaseSpaceMass1;
+            _phaseSpaceMass2 = phaseSpaceMass2;
             _isCustom = true;
         }
 
@@ -231,8 +234,35 @@ namespace m2pw{
         int _L = 2;          // Wave orbital angular momentum for barrier factors
         bool _isCustom = false;
         int _nCustomParams = 0;
+        double _phaseSpaceMass1 = 0.547853;
+        double _phaseSpaceMass2 = 0.1349768;
         string _formulaString = "";
         CustomFormulaFunc _customFormula = nullptr;
+
+        bool HasPhaseSpacePrefactor(const string& rhoName) const {
+            string compactFormula;
+            compactFormula.reserve(_formulaString.size());
+            for (char c : _formulaString) {
+                if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
+                    compactFormula += c;
+                }
+            }
+            return compactFormula.find("sqrt(" + rhoName + ")") != string::npos;
+        }
+
+        bool HasPhaseSpacePrefactor() const {
+            return HasPhaseSpacePrefactor("rho_etapi") || HasPhaseSpacePrefactor("rho_system");
+        }
+
+        double GetPhaseSpacePrefactor(double mass) const {
+            if (HasPhaseSpacePrefactor("rho_system")) {
+                return std::sqrt(PhaseSpaceFactor(mass, _phaseSpaceMass1, _phaseSpaceMass2));
+            }
+            if (HasPhaseSpacePrefactor("rho_etapi")) {
+                return std::sqrt(PhaseSpaceFactor(mass, 0.547853, 0.13957));
+            }
+            return 1.0;
+        }
 
         // Core amplitude calculation
         complex<double> ComputeAmplitude(double mass, const vector<double>& params, bool include_globalphase) const {
@@ -280,6 +310,9 @@ namespace m2pw{
                     double m_expansion = params[baseReq + 1];
                     std::vector<double> polyParams(params.begin() + baseReq + 2, params.begin() + baseReq + polyBlockSize);
                     std::complex<double> polyAmp = GetConformalPolynomialAmplitude(mass, polyParams, m_threshold, m_expansion);
+                    if (HasPhaseSpacePrefactor()) {
+                        polyAmp *= GetPhaseSpacePrefactor(mass);
+                    }
 
                     return resAmp + polyAmp;
                 } else {

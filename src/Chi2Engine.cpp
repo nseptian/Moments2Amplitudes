@@ -116,7 +116,7 @@ namespace m2pw {
         
         if (!massBins_.empty()) {
             const double mass_bin = massBins_[0];
-            const TString mass_bin_str = TString::Format("%1.2f", mass_bin);
+            const TString mass_bin_str = TString::Format("%1.6f", mass_bin);
             auto& pars_first = pars_.at(mass_bin);
             const auto planCacheIt = parameterEvalPlanCache_.find(mass_bin);
             const auto massIndepBinIt = massIndepPars.find(mass_bin_str);
@@ -192,7 +192,7 @@ namespace m2pw {
         
         auto evaluateBin = [&](size_t i) -> double {
             const double mass_bin = massBins_[i];
-            const TString mass_bin_str = TString::Format("%1.2f", mass_bin);
+            const TString mass_bin_str = TString::Format("%1.6f", mass_bin);
             auto& pars = pars_.at(mass_bin);
             const auto planCacheIt = parameterEvalPlanCache_.find(mass_bin);
             const auto massIndepBinIt = massIndepPars.find(mass_bin_str);
@@ -460,7 +460,7 @@ namespace m2pw {
                 int thirdUnderscore = parName.Index("_", secondUnderscore + 1);
                 if (firstUnderscore > 0 && secondUnderscore > 0 && thirdUnderscore > 0) {
                     TString parKey = parName(firstUnderscore + 1, thirdUnderscore + 2 - firstUnderscore);
-                    TString massBinStr = parName(3, firstUnderscore - 7);
+                    TString massBinStr = parName(3, firstUnderscore - 3);
                     massIndepParIndices[massBinStr][parKey].push_back(static_cast<int>(i));
                 }
             } else if (parName.BeginsWith("MD_")) {
@@ -606,7 +606,7 @@ namespace m2pw {
 
         for (size_t b = 0; b < fitter_.massBins_.size(); ++b) {
             const double mass_bin = fitter_.massBins_[b];
-            const TString mass_bin_str = TString::Format("%1.2f", mass_bin);
+            const TString mass_bin_str = TString::Format("%1.6f", mass_bin);
             const auto& pars = *fitter_.parsVec_[b];
             const auto planCacheIt = fitter_.parameterEvalPlanCache_.find(mass_bin);
 
@@ -829,7 +829,7 @@ namespace m2pw {
         int thirdUnderscore = parName.Index("_", secondUnderscore + 1);
         
         TString parKey = parName(firstUnderscore + 1, thirdUnderscore + 2 - firstUnderscore);
-        TString massBinStr = parName(3, firstUnderscore - 7);
+        TString massBinStr = parName(3, firstUnderscore - 3);
         
         massIndepPars_[massBinStr][parKey].push_back(value);
     }

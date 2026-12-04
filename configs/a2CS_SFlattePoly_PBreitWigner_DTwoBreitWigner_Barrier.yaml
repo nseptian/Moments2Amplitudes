@@ -10,6 +10,16 @@ project:
   tag: "s_flatte_poly_p_bw_d_two_bw_barrier"
   description: "S-wave (a0(980) Flatté + poly order 2 for non-resonant S-wave physics) + P-wave (pi1(1600) Barrier Breit-Wigner L=1) + D-wave (a2(1320) + a2(1700) Two Barrier Breit-Wigners L=2)"
 
+system:
+  name: "EtaPi0"
+  mass_variable: "Mpi0eta"
+  t_variable: "t"
+  daughters:
+    - name: "Eta"
+      mass: 0.547853
+    - name: "Pi0"
+      mass: 0.1349768
+
 dataset:
   moments_dir: "/d/grid17/septian/EtaPi0Analysis/run/MomentFit_m080200_FixedCov_Lmax4_InitValueScale1.0_step0.8"
   tbins: ["t010020", "t020032", "t032050", "t050075", "t075100"]  # Runnable in parallel across t-bins

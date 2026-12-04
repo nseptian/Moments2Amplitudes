@@ -1,10 +1,20 @@
 # Moments2Amplitudes Configuration: Two D-wave Resonances with Kinematic Factor
-# Model: Coherent sum of two D-wave resonances: a2(1320) + a2(1700) with kinematic factor sqrt(rho_etapi)
+# Model: Coherent sum of two D-wave resonances: a2(1320) + a2(1700) with kinematic factor sqrt(rho_system)
 # Reference: V. Mathieu et al. (JPAC Collaboration), Phys. Rev. D 100, 054017 (2019), Table I and Eq. (10)-(11).
 
 project:
   name: "a2CS_DTwoBreitWigner_Kinematic"
-  description: "Fit two coherent D-wave Breit-Wigner states: a2(1320) + a2(1700) with kinematic factor sqrt(rho_etapi) (JPAC PRD 100, 054017)"
+  description: "Fit two coherent D-wave Breit-Wigner states: a2(1320) + a2(1700) with kinematic factor sqrt(rho_system) (JPAC PRD 100, 054017)"
+
+system:
+  name: "EtaPi0"
+  mass_variable: "Mpi0eta"
+  t_variable: "t"
+  daughters:
+    - name: "Eta"
+      mass: 0.547853
+    - name: "Pi0"
+      mass: 0.1349768
 
 dataset:
   moments_dir: "/d/grid17/septian/EtaPi0Analysis/run/MomentFit_m080200_FixedCov_Lmax4_InitValueScale1.0_step0.8"
@@ -23,12 +33,12 @@ chi2:
   max_l: 4
 
 waves:
-  # L = 2: Two Breit-Wigners (a2_1320 + a2_1700) with kinematic factor sqrt(rho_etapi)
+  # L = 2: Two Breit-Wigners (a2_1320 + a2_1700) with kinematic factor sqrt(rho_system)
   - l: 2
     name: "D-wave"
     type: "mass_dependent"
     model: "two_breit_wigner"
-    formula: "sqrt(rho_etapi) * (k1 / (Mass1^2 - s - i * Mass1 * Width1) + (k2 / (Mass2^2 - s - i * Mass2 * Width2)) * exp(i * phase))"
+    formula: "sqrt(rho_system) * (k1 / (Mass1^2 - s - i * Mass1 * Width1) + (k2 / (Mass2^2 - s - i * Mass2 * Width2)) * exp(i * phase))"
     parameters: ["k1", "Mass1", "Width1", "k2", "Mass2", "Width2", "phase"]
     poly_order: -1
     resonances:

@@ -4,6 +4,7 @@ Tests for mathematical formula translation into C++ expressions.
 
 import unittest
 from moments2amplitudes.driver import translate_formula_to_cpp
+from moments2amplitudes.schema import SystemConfig, SystemParticleConfig
 
 
 class TestFormula(unittest.TestCase):
@@ -44,6 +45,26 @@ class TestFormula(unittest.TestCase):
         param_lines, expr = translate_formula_to_cpp(formula, params)
         self.assertIn("std::sqrt(m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.13957))", expr)
         self.assertIn("k / std::complex<double>((M * M) - s, -M * width)", expr)
+
+    def test_translate_system_phase_space_factor(self):
+        system = SystemConfig(
+            name="Pi0Pi0",
+            mass_variable="Pi0Pi0_M",
+            t_variable="tDist",
+            daughters=[
+                SystemParticleConfig("Pi0", 0.1349768),
+                SystemParticleConfig("Pi0", 0.1349768),
+            ],
+        )
+        _, expr = translate_formula_to_cpp(
+            "sqrt(rho_system) * k / (M^2 - s - i * M * width)",
+            ["k", "M", "width"],
+            system,
+        )
+        self.assertIn(
+            "std::sqrt(m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.1349768, 0.1349768))",
+            expr,
+        )
 
     def test_translate_breit_wigner_with_kinematic_factor_parentheses(self):
         formula = "sqrt(rho_etapi) * (k / (M^2 - s - i * M * width))"
