@@ -62,7 +62,7 @@ waves:
     name: "D-wave"
     type: "mass_dependent"
     model: "two_breit_wigner"
-    formula: "(k1 / (Mass1^2 - s - i * Mass1 * Width1)) * exp(i * phase1) + (k2 / (Mass2^2 - s - i * Mass2 * Width2)) * exp(i * phase2)"
+    formula: "sqrt(rho_system) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + peak_const_barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
     parameters: ["k1", "Mass1", "Width1", "phase1", "k2", "Mass2", "Width2", "phase2"]
     poly_order: -1
     resonances:
@@ -74,11 +74,14 @@ waves:
         mass_limits: [1.20, 1.45]
         width_limits: [0.05, 0.25]
         phase: 0.0
-        phase_fixed: true      # General phase set to 0.0 to fix as reference
-        shared_phase: true     # Shared phase among waves in the same reflectivity
+        phase_fixed: false      # General phase set to 0.0 to fix as reference
+        shared_phase: false     # Shared phase among waves in the same reflectivity
+        gaussian_constraints:
+          mass: [1.3182, 0.0006]  # PDG 2022: 1.3183 +- 0.0006 GeV
+          width: [0.1111, 0.0306] # PDG 2022: 0.107 +- 0.005 GeV
       - name: "a2_1700"
-        mass: 1.706
-        width: 0.380
+        mass: 1.698
+        width: 0.265
         mass_fixed: true
         width_fixed: true
         mass_limits: [1.55, 1.85]

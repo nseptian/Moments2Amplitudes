@@ -1,0 +1,167 @@
+# Comparison configuration: same model as the constrained S-Flatte fit, but
+# g_KK is allowed to float without its Gaussian constraint.
+
+project:
+  name: "SFlattePolyOrder2_FreeGKK_DTwoBreitWigner_FitA21700_FromL4"
+  tag: "sflattepolyorder2_freegkk_dtwobreitwigner_fita21700_froml4"
+  description: "Comparison fit: S-wave a0(980) Flatte + order-2 conformal polynomial with unconstrained g_KK, zero P-wave, and D-wave a2(1320)+a2(1700) seeded from the L=4 fit"
+
+system:
+  name: "EtaPi0"
+  mass_variable: "Mpi0eta"
+  t_variable: "t"
+  daughters:
+    - name: "Eta"
+      mass: 0.547853
+    - name: "Pi0"
+      mass: 0.1349768
+
+dataset:
+  moments_dir: "/d/grid17/septian/EtaPi0Analysis/run/MomentFit_m080200_FixedCov_Lmax4_InitValueScale1.0_step0.8"
+  tbins: ["t010020", "t020032", "t032050", "t050075", "t075100"]  # Runnable in parallel across t-bins
+  results_filename: "ResultsBruMcmcFixedCovariance.root"
+  bin_prefix: "Mpi0eta"
+  var_bin_prefix: ""
+  mass_bins:
+    min: 0.86
+    max: 1.94
+    step: 0.04
+  use_covariance: true
+
+chi2:
+  included_L: [0, 2, 4]
+  max_l: 4
+
+waves:
+  - l: 0
+    name: "S-wave"
+    type: "mass_dependent"
+    model: "flatte"
+    formula: "sqrt(rho_system) * k / (Mass^2 - s - i * (g_etapi^2 * rho_etapi + g_KK^2 * rho_KK + g_etaprimepi^2 * rho_etaprimepi)) * exp(i * phase)"
+    parameters: ["k", "Mass", "g_etapi", "g_KK", "g_etaprimepi", "phase"]
+    poly_order: 2
+    resonances:
+      - name: "a0_980"
+        mass: 1.1 # Starting value from narrow mass range fit without polynomial
+        mass_fixed: false
+        mass_limits: [0.90, 1.2]
+        g_etapi: 0.25
+        g_etapi_fixed: false
+        g_etapi_limits: [0.1, 0.5]
+        g_KK: 0.85  # Starting value from narrow mass range fit without polynomial
+        g_KK_fixed: false
+        g_KK_limits: [0.0, 2.0]
+        g_etaprimepi: 0.0
+        g_etaprimepi_fixed: true
+        g_etaprimepi_limits: [0.0, 2.0]
+        gaussian_constraints:
+          mass: [1.1, 0.05]
+          g_etapi: [0.25, 0.005]
+          g_KK: [0.85, 0.2]
+          # g_etaprimepi: [0.356, 0.020] # CBAR/Bugg (PRD 78, 074023)
+        phase: 0.0
+        phase_fixed: false
+        shared_phase: true
+    init:
+      strategy: "random"
+      coupling:
+        strategy: "random"
+        min: -100.0
+        max: 100.0
+      phase:
+        strategy: "random"
+        fixed: false
+      poly_scale: 10.0
+      poly_growth: 1.0
+
+  - l: 1
+    name: "P-wave"
+    type: "piecewise"
+    init:
+      fixed_zero: true
+
+  - l: 2
+    name: "D-wave"
+    type: "mass_dependent"
+    model: "barrier_two_breit_wigner"
+    barrier_l: 2
+    barrier_radius: 5.0677
+    formula: "sqrt(rho_system) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + peak_const_barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
+    parameters: ["k1", "Mass1", "Width1", "phase1", "k2", "Mass2", "Width2", "phase2"]
+    poly_order: -1
+    resonances:
+      - name: "a2_1320"
+        mass: 1.318
+        width: 0.107
+        mass_fixed: false
+        width_fixed: false
+        mass_limits: [1.20, 1.50]
+        width_limits: [0.05, 0.25]
+        phase: 0.0
+        phase_fixed: true
+        shared_phase: true
+      - name: "a2_1700"
+        mass: 1.706
+        width: 0.380
+        mass_fixed: false
+        width_fixed: false
+        mass_limits: [1.45, 1.95]
+        width_limits: [0.10, 0.80]
+        gaussian_constraints:
+          mass: [1.706, 0.014]
+          width: [0.380, 0.055]
+        phase: 0.0
+        phase_fixed: false
+        shared_phase: true
+    init:
+      strategy: "from_file"
+      file_path: "logs_DTwoBreitWigner_FitA21700/{tbin}/fit/nominal_best.root"
+      spread: 0.25
+
+minimizer:
+  algorithm: "Minuit2"
+  strategy: 1
+  tolerance: 1.0e-3
+  max_calls: 1000000
+  print_level: 0
+
+multi_start:
+  enabled: true
+  n_starts: 10000
+  skip_existing: true
+  n_threads: 50
+  n_tbin_workers: 5
+  output_dir: "logs_SFlattePolyOrder2_FitGEtaPi_FitGKK_DTwoBreitWigner_FitA21700_FromL4"
+  plateau_delta_chi2: 0.1
+  seed_offset: 1
+
+mcmc_propagation:
+  enabled: false
+  burn_in: 0
+  target_entries: 200
+  n_workers: 8
+  n_tbin_workers: 5
+  output_file: "mcmc_propagation_sflattepolyorder2_fitgetapi_fitgkk_dtwobreitwigner_fita21700_froml4_results.root"
+  log_dir: "logs_SFlattePolyOrder2_FitGEtaPi_FitGKK_DTwoBreitWigner_FitA21700_FromL4/mcmc_fits"
+
+plotting:
+  enabled: true
+  style: "default"
+  moments_vs_t: true
+  moments_vs_t_sharey: false
+  amplitudes_vs_t: true
+  amplitudes_vs_t_sharey: false
+  distributions: true
+
+cross_section:
+  enabled: false
+  resonance: "a2_1320"
+  branching_ratio: 0.0565
+  luminosity: 257.4
+  luminosity_unit: "pb^-1"
+  mass_limits: [0.86, 1.94]
+  has_barrier: true
+  barrier_l: 2
+  barrier_radius: 5.0677
+  phase1_comparison: true
+  propagate_mcmc: true

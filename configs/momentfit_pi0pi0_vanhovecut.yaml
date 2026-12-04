@@ -25,8 +25,8 @@ analysis:
 
 moment_fit:
   acceptance_mode: "aggregate_results"
-  acceptance_source_dir: "/d/grid17/septian/ForNizar/CutData"
-  acceptance_output_file: "/d/grid17/septian/ForNizar/CutData/acceptance.root"
+  acceptance_source_dir: "/d/grid17/septian/ForNizar/data_sectorCut/"
+  acceptance_output_file: "/d/grid17/septian/ForNizar/data_sectorCut/acceptance.root"
   calculate_acceptance: "/d/grid17/septian/Moments2Amplitudes/macros/CalculateAcceptance.C"
 
 plotting:
@@ -34,7 +34,7 @@ plotting:
   plot_linear_algebra: false
   plot_mcmc: true
   plot_overlay: false
-  mcmc_results_dir: "/d/grid17/septian/ForNizar/CutData"
+  mcmc_results_dir: "/d/grid17/septian/ForNizar/data_sectorCut/"
   mcmc_results_layout: "flat_mass_t"
   mcmc_results_filename: "ResultsBruMcmcCovariance.root"
   mcmc_tree_name: "MCMCTree"

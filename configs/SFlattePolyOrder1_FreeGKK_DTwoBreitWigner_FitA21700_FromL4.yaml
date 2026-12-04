@@ -42,22 +42,22 @@ waves:
     poly_order: 1
     resonances:
       - name: "a0_980"
-        mass: 0.987
+        mass: 1.1 # Starting value from narrow mass range fit without polynomial
         mass_fixed: false
-        mass_limits: [0.90, 1.15]
-        g_etapi: 0.405
+        mass_limits: [0.90, 1.2]
+        g_etapi: 0.25
         g_etapi_fixed: false
-        g_etapi_limits: [0.1, 1.5]
-        g_KK: 0.415  # Starting value only; no Gaussian constraint is applied.
+        g_etapi_limits: [0.1, 0.5]
+        g_KK: 0.85  # Starting value from narrow mass range fit without polynomial
         g_KK_fixed: false
         g_KK_limits: [0.0, 2.0]
-        g_etaprimepi: 0.356
-        g_etaprimepi_fixed: false
+        g_etaprimepi: 0.0
+        g_etaprimepi_fixed: true
         g_etaprimepi_limits: [0.0, 2.0]
-        gaussian_constraints:
+        # gaussian_constraints:
           # g_etapi: [0.405, 0.014] # CBAR/Bugg (PRD 78, 074023)
           # g_KK intentionally unconstrained for this comparison fit.
-          g_etaprimepi: [0.356, 0.020] # CBAR/Bugg (PRD 78, 074023)
+          # g_etaprimepi: [0.356, 0.020] # CBAR/Bugg (PRD 78, 074023)
         phase: 0.0
         phase_fixed: false
         shared_phase: true
@@ -70,8 +70,8 @@ waves:
       phase:
         strategy: "random"
         fixed: false
-      poly_scale: 250.0
-      poly_growth: 3.8
+      poly_scale: 10.0
+      poly_growth: 1.0
 
   - l: 1
     name: "P-wave"

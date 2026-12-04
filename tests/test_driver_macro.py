@@ -133,18 +133,17 @@ class TestDriverMacro(unittest.TestCase):
         self.assertIn('paramManager.SetParameterInitialValue("MD_shared_a2_1320_1700_Width1", 0.107);', content)
         self.assertIn('paramManager.SetParameterLimits("MD_shared_a2_1320_1700_Width1", 0.05, 0.25);', content)
 
-        # Check Mass2 and Width2 initialization and fixed parameters
-        self.assertIn('paramManager.SetParameterInitialValue("MD_shared_a2_1320_1700_Mass2", 1.706);', content)
+        # Check Mass2 and Width2 initialization, fixed parameters, and PDG Gaussian constraints
+        self.assertIn('paramManager.SetParameterInitialValue("MD_shared_a2_1320_1700_Mass2", 1.698);', content)
         self.assertIn('paramManager.FixParameter("MD_shared_a2_1320_1700_Mass2");', content)
-        self.assertIn('paramManager.SetParameterInitialValue("MD_shared_a2_1320_1700_Width2", 0.38);', content)
+        self.assertIn('paramManager.SetParameterInitialValue("MD_shared_a2_1320_1700_Width2", 0.265);', content)
         self.assertIn('paramManager.FixParameter("MD_shared_a2_1320_1700_Width2");', content)
+        self.assertIn('paramManager.SetGaussianConstraint("MD_shared_a2_1320_1700_Mass1", 1.3182, 0.0006)', content)
+        self.assertIn('paramManager.SetGaussianConstraint("MD_shared_a2_1320_1700_Width1", 0.1111, 0.0306)', content)
 
-        # Check globalphase1 for resonance 1 (fixed to 0.0 as reference)
-        self.assertIn('"MD_shareda_a2_1320_1700_globalphase1"', content)
-        self.assertIn('"MD_sharedb_a2_1320_1700_globalphase1"', content)
-        self.assertIn('Fixed phase for a2_1320_1700 globalphase1', content)
-
-        # Check globalphase2 for resonance 2 (initial 0.0, floating relative phase)
+        # Check globalphase1 and globalphase2 initialization
+        self.assertIn('"MD_a2_1320_globalphase1"', content)
+        self.assertIn('Initial phase for a2_1320_1700 globalphase1', content)
         self.assertIn('"MD_shareda_a2_1320_1700_globalphase2"', content)
         self.assertIn('"MD_sharedb_a2_1320_1700_globalphase2"', content)
         self.assertIn('Initial phase for a2_1320_1700 globalphase2', content)
