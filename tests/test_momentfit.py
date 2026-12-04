@@ -442,6 +442,79 @@ class TestMomentFit(unittest.TestCase):
         self.assertAlmostEqual(data["H_0_2_0"]["val"][0], 65.0)
         self.assertAlmostEqual(data["H_0_0_0"]["val"][0], 400.0)
 
+    def test_load_mcmc_moments_flat_uproot_error_falls_back_to_pyroot(self):
+        import numpy as np
+        import tempfile
+        import types
+        from unittest.mock import patch, Mock
+        import uproot
+        from moments2amplitudes.momentfit.stage4_plot_moments import load_mcmc_moments
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg = MomentFitConfig()
+            cfg.analysis.t_variable = "tDist"
+            cfg.analysis.mass_binning.variable = "Pi0Pi0_M"
+            cfg.analysis.mass_binning.min = 1.0
+            cfg.analysis.mass_binning.max = 1.1
+            cfg.analysis.mass_binning.n_bins = 1
+            cfg.plotting.mcmc_results_dir = tmpdir
+            cfg.plotting.mcmc_results_layout = "flat_mass_t"
+            cfg.plotting.mcmc_results_filename = "ResultsBruMcmcCovariance.root"
+            cfg.plotting.mcmc_yield_branch = "Yld_PWA"
+            cfg.plotting.mcmc_weight_branch = "weight"
+
+            tbin = "tDist-0.257500"
+            mass_dir = Path(tmpdir) / f"Pi0Pi0_M1.050000_{tbin}_"
+            mass_dir.mkdir()
+            (mass_dir / cfg.plotting.mcmc_results_filename).write_bytes(b"corrupt_for_uproot")
+
+            class FakeBranch:
+                def __init__(self, name):
+                    self._name = name
+
+                def GetName(self):
+                    return self._name
+
+            class FakeTree:
+                def GetListOfBranches(self):
+                    return [FakeBranch(n) for n in ("H_0_2_0", "Yld_PWA", "weight")]
+
+            class FakeFile:
+                def IsZombie(self):
+                    return False
+
+                def Get(self, name):
+                    return FakeTree() if name == "MCMCTree" else None
+
+                def Close(self):
+                    pass
+
+            class FakeRdf:
+                def __init__(self, *_args):
+                    pass
+
+                def AsNumpy(self, _cols):
+                    return {
+                        "Yld_PWA": np.array([100.0, 200.0]),
+                        "weight": np.array([1.0, 1.0]),
+                        "H_0_2_0": np.array([0.2, 0.4]),
+                    }
+
+            fake_root = types.SimpleNamespace(
+                gROOT=types.SimpleNamespace(SetBatch=Mock()),
+                TFile=types.SimpleNamespace(Open=Mock(return_value=FakeFile())),
+                RDataFrame=FakeRdf,
+            )
+
+            with patch.object(uproot, "open", side_effect=ValueError("read length must be non-negative or -1")), \
+                 patch.dict("sys.modules", {"ROOT": fake_root}):
+                data = load_mcmc_moments(Path(tmpdir) / "unused", max_l=2, cfg=cfg, tbin=tbin)
+
+        self.assertIsNotNone(data)
+        self.assertEqual(list(data), ["H_0_0_0", "H_0_2_0"])
+        self.assertAlmostEqual(float(data["H_0_0_0"]["val"][0]), 150.0)
+        self.assertAlmostEqual(float(data["H_0_2_0"]["val"][0]), 25.0)
+
     def test_stage4_exports_flat_mcmc_moments_for_mom2amp(self):
         import tempfile
         from types import SimpleNamespace

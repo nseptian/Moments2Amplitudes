@@ -348,14 +348,148 @@ def load_mcmc_moments(
     return None
 
 
+class _RootSchemaError(ValueError):
+    """Validation error for missing trees or branches (bypasses reader fallback)."""
+
+
+def _select_external_moment_branches(
+    branches: set[str],
+    yield_branch: str,
+    weight_branch: str,
+    max_l: int,
+    root_path: Path,
+) -> Tuple[List[str], List[str]]:
+    if yield_branch not in branches:
+        raise _RootSchemaError(
+            f"Yield branch {yield_branch!r} not found in {root_path}."
+        )
+    current_moments = sorted(
+        name
+        for name in branches
+        if re.fullmatch(r"H_\d+_\d+_\d+", name)
+        and int(name.split("_")[2]) <= max_l
+        and name != "H_0_0_0"
+    )
+    if not current_moments:
+        raise _RootSchemaError(f"No moment branches up to L={max_l} found in {root_path}.")
+    columns = [yield_branch, *current_moments]
+    if weight_branch:
+        if weight_branch not in branches:
+            raise _RootSchemaError(
+                f"Chain-weight branch {weight_branch!r} not found in {root_path}."
+            )
+        columns.append(weight_branch)
+    return current_moments, columns
+
+
+def _read_root_tree_columns(
+    root_path: Path,
+    tree_name: str,
+    columns: List[str],
+) -> Dict[str, np.ndarray]:
+    """Read fixed columns from a ROOT tree via uproot, falling back to PyROOT on reader errors."""
+    import uproot
+
+    try:
+        with uproot.open(root_path) as root_file:
+            if tree_name not in root_file:
+                raise _RootSchemaError(f"Tree {tree_name!r} not found in {root_path}.")
+            tree = root_file[tree_name]
+            missing = set(columns).difference(str(k) for k in tree.keys())
+            if missing:
+                raise _RootSchemaError(
+                    f"Tree {tree_name!r} in {root_path} is missing branches: "
+                    f"{', '.join(sorted(missing))}."
+                )
+            return tree.arrays(columns, library="np")
+    except _RootSchemaError:
+        raise
+    except Exception as uproot_err:
+        try:
+            import ROOT
+        except ImportError:
+            raise uproot_err
+
+        ROOT.gROOT.SetBatch(True)
+        tfile = ROOT.TFile.Open(str(root_path), "READ")
+        if not tfile or tfile.IsZombie():
+            if tfile:
+                tfile.Close()
+            raise uproot_err
+        try:
+            ttree = tfile.Get(tree_name)
+            if not ttree:
+                raise _RootSchemaError(f"Tree {tree_name!r} not found in {root_path}.")
+            branches = {br.GetName() for br in ttree.GetListOfBranches()}
+            missing = set(columns).difference(branches)
+            if missing:
+                raise _RootSchemaError(
+                    f"Tree {tree_name!r} in {root_path} is missing branches: "
+                    f"{', '.join(sorted(missing))}."
+                )
+        finally:
+            tfile.Close()
+        return ROOT.RDataFrame(tree_name, str(root_path)).AsNumpy(columns)
+
+
+def _read_external_mcmc_tree(
+    root_path: Path,
+    tree_name: str,
+    yield_branch: str,
+    weight_branch: str,
+    max_l: int,
+) -> Tuple[List[str], Dict[str, np.ndarray]]:
+    """Read MCMC moment branches from an external ROOT file via uproot with PyROOT fallback."""
+    import uproot
+
+    try:
+        with uproot.open(root_path) as root_file:
+            if tree_name not in root_file:
+                raise _RootSchemaError(
+                    f"Tree {tree_name!r} not found in {root_path}."
+                )
+            tree = root_file[tree_name]
+            branches = {str(name) for name in tree.keys()}
+            current_moments, columns = _select_external_moment_branches(
+                branches, yield_branch, weight_branch, max_l, root_path
+            )
+            return current_moments, tree.arrays(columns, library="np")
+    except _RootSchemaError:
+        raise
+    except Exception as uproot_err:
+        try:
+            import ROOT
+        except ImportError:
+            raise uproot_err
+
+        ROOT.gROOT.SetBatch(True)
+        tfile = ROOT.TFile.Open(str(root_path), "READ")
+        if not tfile or tfile.IsZombie():
+            if tfile:
+                tfile.Close()
+            raise uproot_err
+        try:
+            ttree = tfile.Get(tree_name)
+            if not ttree:
+                raise _RootSchemaError(
+                    f"Tree {tree_name!r} not found in {root_path}."
+                )
+            branches = {br.GetName() for br in ttree.GetListOfBranches()}
+        finally:
+            tfile.Close()
+
+        current_moments, columns = _select_external_moment_branches(
+            branches, yield_branch, weight_branch, max_l, root_path
+        )
+        return current_moments, ROOT.RDataFrame(tree_name, str(root_path)).AsNumpy(columns)
+
+
 def _load_external_mcmc_moments(
     cfg: MomentFitConfig,
     tbin: str,
     max_l: int,
 ) -> Optional[Dict[str, Dict[str, np.ndarray]]]:
     """Load unnormalized moments from configured per-mass BruFit result files."""
-    import uproot
-
     p_cfg = cfg.plotting
     results_dir = Path(p_cfg.mcmc_results_dir)
     if p_cfg.mcmc_results_layout not in ("nested", "flat_mass_t"):
@@ -395,30 +529,31 @@ def _load_external_mcmc_moments(
         else results_dir / "acceptance.root"
     )
     if acceptance_path.is_file():
-        with uproot.open(acceptance_path) as root_file:
-            if "acceptance" not in root_file:
-                raise ValueError(f"Acceptance tree not found in {acceptance_path}.")
-            acceptance_tree = root_file["acceptance"]
-            required = {"mass", "t", "acceptance"}
-            missing = required.difference(acceptance_tree.keys())
-            if missing:
+        required = sorted({"mass", "t", "acceptance"})
+        try:
+            acceptance_data = _read_root_tree_columns(acceptance_path, "acceptance", required)
+        except _RootSchemaError as exc:
+            msg = str(exc)
+            if "Tree 'acceptance' not found" in msg:
+                raise ValueError(f"Acceptance tree not found in {acceptance_path}.") from exc
+            if "missing branches:" in msg:
+                missing_part = msg.split("missing branches:", 1)[1].strip().rstrip(".")
                 raise ValueError(
-                    f"Acceptance tree in {acceptance_path} is missing branches: "
-                    f"{', '.join(sorted(missing))}."
+                    f"Acceptance tree in {acceptance_path} is missing branches: {missing_part}."
+                ) from exc
+            raise
+        acceptance_values = {}
+        for mass, t_val, acceptance in zip(
+            acceptance_data["mass"],
+            acceptance_data["t"],
+            acceptance_data["acceptance"],
+        ):
+            key = (round(float(mass), 6), round(float(t_val), 6))
+            if key in acceptance_values:
+                raise ValueError(
+                    f"Duplicate acceptance entry for mass={key[0]:.6f}, t={key[1]:.6f}."
                 )
-            acceptance_data = acceptance_tree.arrays(sorted(required), library="np")
-            acceptance_values = {}
-            for mass, t_val, acceptance in zip(
-                acceptance_data["mass"],
-                acceptance_data["t"],
-                acceptance_data["acceptance"],
-            ):
-                key = (round(float(mass), 6), round(float(t_val), 6))
-                if key in acceptance_values:
-                    raise ValueError(
-                        f"Duplicate acceptance entry for mass={key[0]:.6f}, t={key[1]:.6f}."
-                    )
-                acceptance_values[key] = float(acceptance)
+            acceptance_values[key] = float(acceptance)
     elif p_cfg.mcmc_acceptance_file:
         raise FileNotFoundError(
             f"Configured MCMC acceptance file does not exist: {acceptance_path}"
@@ -439,42 +574,19 @@ def _load_external_mcmc_moments(
             missing_files += 1
             continue
 
-        with uproot.open(root_path) as root_file:
-            if p_cfg.mcmc_tree_name not in root_file:
-                raise ValueError(
-                    f"Tree {p_cfg.mcmc_tree_name!r} not found in {root_path}."
-                )
-            tree = root_file[p_cfg.mcmc_tree_name]
-            branches = {str(name) for name in tree.keys()}
-            if p_cfg.mcmc_yield_branch not in branches:
-                raise ValueError(
-                    f"Yield branch {p_cfg.mcmc_yield_branch!r} not found in {root_path}."
-                )
-
-            current_moments = sorted(
-                name
-                for name in branches
-                if re.fullmatch(r"H_\d+_\d+_\d+", name)
-                and int(name.split("_")[2]) <= max_l
-                and name != "H_0_0_0"
+        current_moments, arrays = _read_external_mcmc_tree(
+            root_path=root_path,
+            tree_name=p_cfg.mcmc_tree_name,
+            yield_branch=p_cfg.mcmc_yield_branch,
+            weight_branch=p_cfg.mcmc_weight_branch,
+            max_l=max_l,
+        )
+        if moment_branches is None:
+            moment_branches = current_moments
+        elif current_moments != moment_branches:
+            raise ValueError(
+                f"Moment branches differ between mass bins; inconsistent file: {root_path}."
             )
-            if not current_moments:
-                raise ValueError(f"No moment branches up to L={max_l} found in {root_path}.")
-            if moment_branches is None:
-                moment_branches = current_moments
-            elif current_moments != moment_branches:
-                raise ValueError(
-                    f"Moment branches differ between mass bins; inconsistent file: {root_path}."
-                )
-
-            columns = [p_cfg.mcmc_yield_branch, *current_moments]
-            if p_cfg.mcmc_weight_branch:
-                if p_cfg.mcmc_weight_branch not in branches:
-                    raise ValueError(
-                        f"Chain-weight branch {p_cfg.mcmc_weight_branch!r} not found in {root_path}."
-                    )
-                columns.append(p_cfg.mcmc_weight_branch)
-            arrays = tree.arrays(columns, library="np")
 
         yields = np.asarray(arrays[p_cfg.mcmc_yield_branch], dtype=np.float64)
         weights = (
