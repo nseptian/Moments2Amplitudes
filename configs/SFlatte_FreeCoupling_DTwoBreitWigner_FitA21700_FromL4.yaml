@@ -52,7 +52,8 @@ waves:
         g_etaprimepi: 0.356
         g_etaprimepi_fixed: false
         g_etaprimepi_limits: [0.0, 2.0]
-        # gaussian_constraints:
+        gaussian_constraints:
+          Mass: [0.987, 0.05]
           # g_etapi: [0.405, 0.014] # CBAR/Bugg (PRD 78, 074023)
           # g_KK intentionally unconstrained for this comparison fit.
           # g_etaprimepi: [0.356, 0.020] # CBAR/Bugg (PRD 78, 074023)

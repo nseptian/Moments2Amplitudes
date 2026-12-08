@@ -1,7 +1,7 @@
 # Moments2Amplitudes Configuration: Published Model Fit
 # Model: Piecewise S-wave + D-wave two Breit-Wigners (a2(1320) + fixed a2(1700))
 # Mass range: 1.04 - 1.72 GeV
-# Standard Breit-Wigner without kinematics term, a2(1320) as phase reference
+# Barrier Breit-Wigner with phase-space factor sqrt(rho_system), a2(1320) as phase reference
 
 project:
   name: "a2CS_SPiecewise_DTwoBreitWigner_published_model"
@@ -61,7 +61,10 @@ waves:
   - l: 2
     name: "D-wave"
     type: "mass_dependent"
-    model: "two_breit_wigner"
+    model: "barrier_two_breit_wigner"
+    barrier: true
+    barrier_l: 2
+    barrier_radius: 5.0677
     formula: "sqrt(rho_system) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + peak_const_barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
     parameters: ["k1", "Mass1", "Width1", "phase1", "k2", "Mass2", "Width2", "phase2"]
     poly_order: -1
@@ -133,3 +136,7 @@ cross_section:
   luminosity_unit: "pb^-1"
   mass_limits: [0.8, 2.0]
   phase1_comparison: true
+  has_kinematic: true
+  has_barrier: true
+  barrier_l: 2
+  barrier_radius: 5.0677

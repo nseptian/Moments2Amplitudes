@@ -165,7 +165,6 @@ mcmc_propagation:
 plotting:
   enabled: true
   style: "default"
-  reference_amplitude: "a_2_2"
   moments_vs_t: true
   moments_vs_t_sharey: false
   amplitudes_vs_t: true
