@@ -6,114 +6,82 @@ The **`mom2amp`** framework provides a declarative, YAML-driven system for mass-
 
 ---
 
-## 1. Quick Start with Pixi
+## 1. CLI Commands
 
-### Installation
-Clone the repository and run the official guided installer (sets up Pixi `default` + `py39`, validates/softlinks local `ROOT 6.36`, `BruFit`, and `Moments` into `.deps/`, or guides building missing components from source):
-```bash
-git clone https://github.com/nseptian/Moments2Amplitudes.git
-cd Moments2Amplitudes
-./install.sh
-```
-
-Or run step-by-step via Pixi:
-```bash
-pixi install
-pixi install -e py39
-pixi run setup     # Interactive softlinking / source build + `.env` + ACLiC compile
-pixi run doctor    # Pre-flight verification of Python, ROOT 6.36, BruFit, ACLiC, py39, and Moments
-```
-
-### Configuring BruFit, ROOT, and Moments
-Path resolution follows this precedence:
-
-1. **YAML `environment:` override** (optional)
-2. **`.env` file** (`ROOTSYS`, `BRUFIT`, `MOMENTS_MAIN` — generated automatically by `pixi run setup`, or copy [`.env.example`](../.env.example))
-3. **Canonical `.deps/` softlinks** (`.deps/root`, `.deps/brufit`, `.deps/moments` created by `pixi run setup`)
-4. **Shell environment or [`set_env.sh`](../set_env.sh)** (`source set_env.sh`)
-
-> [!NOTE]
-> An explicit `environment:` block in YAML config files is optional. Paths resolve automatically from `.env`, `.deps/`, or active shell environment variables.
-
----
-
-## 2. CLI Commands & Pixi Usage
-
-All `mom2amp` subcommands run via the `mom2amp` task in [`pixi.toml`](../pixi.toml) (or directly via `mom2amp` when installed):
+All `mom2amp` subcommands run via the `mom2amp` task in [`pixi.toml`](../pixi.toml) (or directly via `mom2amp` when installed). The walkthrough below uses [`configs/a2CS_SPiecewise_DBreitWigner.yaml`](../configs/a2CS_SPiecewise_DBreitWigner.yaml) as the end-to-end example (which initializes its $D$-wave from Stage 1 [`configs/a2CS_D_BreitWigner.yaml`](../configs/a2CS_D_BreitWigner.yaml)):
 
 ### 1. Validate a Configuration
 Check YAML syntax, file paths, wave definitions, and mass binning without running fits:
 ```bash
-pixi run mom2amp validate configs/d_breit_wigner.yaml
+pixi run mom2amp validate configs/a2CS_SPiecewise_DBreitWigner.yaml
 ```
 
 ### 2. Multi-Start Global Minimum Fit
-Run randomized starts in parallel to find the central global minimum:
+First run Stage 1 (if not already run) to extract pure $D$-wave $a_2(1320)$ parameters into `logs_a2CS_dbw/`, then run Stage 2 multi-start global minimization across $t$-bins:
 ```bash
-pixi run mom2amp fit configs/d_breit_wigner.yaml
+pixi run mom2amp fit configs/a2CS_D_BreitWigner.yaml
+pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml
 ```
 Optional CLI overrides:
 ```bash
-pixi run mom2amp fit configs/d_breit_wigner.yaml --n-starts 50 --n-threads 12 --output-dir my_run
+pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --t-bin t010020 --n-starts 50 --n-threads 12 --output-dir my_run
 
 # Parallel execution across all or specific t-bins:
-pixi run mom2amp fit configs/a2CS_D_BreitWigner.yaml --tbins all
-pixi run mom2amp fit configs/a2CS_D_BreitWigner.yaml --tbins t010020 t020032 t032050 --tbin-workers 3
+pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --tbins all
+pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --tbins t010020 t020032 t032050 --tbin-workers 3
 ```
 
 ### 3. Display Physics Summary Report
 Format and print a physics summary table (separated by resonance parameters, couplings, piecewise waves, and fit statistics) and write reports to `<output_dir>/reports/fit_summary.txt` and `<output_dir>/reports/fit_summary.md`:
 ```bash
-pixi run mom2amp summary configs/d_breit_wigner.yaml
+pixi run mom2amp summary configs/a2CS_SPiecewise_DBreitWigner.yaml
 ```
 Optional t-bin / run directory overrides:
 ```bash
-pixi run mom2amp summary configs/a2CS_D_BreitWigner.yaml --t-bin t010020
-pixi run mom2amp summary configs/d_breit_wigner.yaml --run-dir logs_dbw
+pixi run mom2amp summary configs/a2CS_SPiecewise_DBreitWigner.yaml --t-bin t010020
+pixi run mom2amp summary configs/a2CS_SPiecewise_DBreitWigner.yaml --t-bin t010020 --run-dir logs_a2CS_spiecewise_dbw/t010020
 ```
 
 ### 4. Generate Diagnostic Plots & Moment Comparison
 Plot the $\chi^2$ distribution landscape, fitted amplitude magnitudes/phases, and overlay mass-dependent fit moments against experimental unnormalized MCMC moments:
 ```bash
-pixi run mom2amp plot configs/d_breit_wigner.yaml
+pixi run mom2amp plot configs/a2CS_SPiecewise_DBreitWigner.yaml
 ```
 Optional CLI overrides:
 ```bash
-pixi run mom2amp plot configs/s_piecewise_d_bw.yaml --n-lowest-chi2 10 --moments L=2
+pixi run mom2amp plot configs/a2CS_SPiecewise_DBreitWigner.yaml --n-lowest-chi2 10 --moments L=2
 ```
 Saves publication-ready PNG and PDF figures in `<output_dir>/plots/` and individual moments in `<output_dir>/plots/moments/`.
 
 ### 5. Calculate Reflectivity-Separated Cross-Section
 Calculate acceptance-corrected yields and differential cross section $\frac{d\sigma}{dt}$ separated by reflectivity for a fitted resonance (e.g. $a_2(1320)$):
 ```bash
-pixi run mom2amp cs configs/s_piecewise_d_bw.yaml
+pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --tbins all
 ```
 Optional CLI overrides:
 ```bash
-pixi run mom2amp cs configs/s_piecewise_d_bw.yaml --resonance a2_1320 --t-min 0.1 --t-max 0.2 --luminosity 257.4
+pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --t-bin t010020 --resonance a2_1320 --t-min 0.1 --t-max 0.2 --luminosity 257.4
 ```
-For multi-$t$-bin analysis:
+Or pass explicit run directories:
 ```bash
-pixi run mom2amp cs configs/a2CS_SPD_Kinematic_Barrier.yaml --tbins all
-# Or pass explicit run directories:
-pixi run mom2amp cs configs/s_piecewise_d_bw.yaml --runs logs_t010020 logs_t020032 logs_t032050 logs_t050075
+pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --runs logs_a2CS_spiecewise_dbw/t010020 logs_a2CS_spiecewise_dbw/t020032
 ```
 Saves reports to `<output_dir>/reports/cross_section_{resonance}.txt`, `.md`, `.json`, and publication plots `<output_dir>/plots/{resonance}_CrossSection_vs_t.{png,pdf}`.
 
 ### 6. MCMC Posterior Uncertainty Propagation
 Propagate experimental uncertainty across MCMC posterior samples using the global minimum best parameters:
 ```bash
-pixi run mom2amp propagate configs/s_piecewise_d_bw.yaml
+pixi run mom2amp propagate configs/a2CS_SPiecewise_DBreitWigner.yaml
 ```
 Optional CLI overrides:
 ```bash
-pixi run mom2amp propagate configs/s_piecewise_d_bw.yaml --n-workers 8 --max-entries 200 --plot
+pixi run mom2amp propagate configs/a2CS_SPiecewise_DBreitWigner.yaml --n-workers 8 --max-entries 200 --plot
 ```
 
 ### 7. End-to-End Fit + Propagation
 Run multi-start fitting followed directly by MCMC propagation:
 ```bash
-pixi run mom2amp run configs/s_piecewise_d_bw.yaml --propagate
+pixi run mom2amp run configs/a2CS_SPiecewise_DBreitWigner.yaml --propagate
 ```
 
 ### 8. Precompile ACLiC C++ Libraries
@@ -124,7 +92,7 @@ pixi run mom2amp compile --force
 
 ---
 
-## 3. Standard Run Directory Layout
+## 2. Standard Run Directory Layout
 
 All outputs from fits, reports, plots, and MCMC propagation are organized into a predictable hierarchy managed by `rundir.py`:
 
@@ -155,66 +123,71 @@ All outputs from fits, reports, plots, and MCMC propagation are organized into a
 
 ---
 
-## 4. Two-Stage Fitting Workflow
+## 3. Two-Stage Fitting Workflow
 
 In photoproduction of two pseudoscalar mesons (e.g. $\gamma p \to \eta\pi^0 p$), higher moments like $H_4$ are purely dominated by spin $J \ge 2$ amplitudes ($D$-wave), with zero contribution from $S$-wave ($J=0$) or $P$-wave ($J=1$). This enables a robust, decoupled **Two-Stage Analysis**:
 
 ```text
- ┌────────────────────────────────────────────────────────┐
- │ Stage 1: Fit Pure D-wave Breit-Wigner to H4            │
- │ • Config: configs/d_breit_wigner.yaml                  │
- │ • Extract clean resonance parameters: M(a2), Gamma(a2) │
- │ • Output: logs_dbw/fit/nominal_best.root               │
- └──────────────────────────┬─────────────────────────────┘
-                            │
-                            │ Initialize D-wave (init.strategy: "from_file")
-                            ▼
- ┌────────────────────────────────────────────────────────┐
- │ Stage 2: Fit S-wave Piecewise + D-wave to H0, H2, H4   │
- │ • Config: configs/s_piecewise_d_bw.yaml                │
- │ • S-wave: Mass-independent magnitude/phase per bin     │
- │ • D-wave: Initialized or fixed from Stage 1 best fit   │
- │ • Output: logs_spiecewise/fit/nominal_best.root        │
- └────────────────────────────────────────────────────────┘
+ ┌────────────────────────────────────────────────────────────────────┐
+ │ Stage 1: Fit Pure D-wave Breit-Wigner to H4 across t-bins          │
+ │ • Config: configs/a2CS_D_BreitWigner.yaml                          │
+ │ • Extract clean resonance parameters: M(a2), Gamma(a2)             │
+ │ • Output: logs_a2CS_dbw/{tbin}/fit/nominal_best.root               │
+ └──────────────────────────────────┬─────────────────────────────────┘
+                                    │
+                                    │ Initialize D-wave (init.strategy: "from_file")
+                                    ▼
+ ┌────────────────────────────────────────────────────────────────────┐
+ │ Stage 2: Fit S-wave Piecewise + D-wave to H0, H2, H4               │
+ │ • Config: configs/a2CS_SPiecewise_DBreitWigner.yaml                │
+ │ • S-wave: Mass-independent magnitude/phase per bin                 │
+ │ • D-wave: Initialized/fixed from Stage 1 best fit                  │
+ │ • Output: logs_a2CS_spiecewise_dbw/{tbin}/fit/nominal_best.root    │
+ └────────────────────────────────────────────────────────────────────┘
 ```
 
-### Stage 1: D-Wave Breit-Wigner Fit (`configs/d_breit_wigner.yaml`)
-Fits only $H_4$ moments (`included_L: [4]`) with $L=2$ Breit-Wigner and `poly_order: -1` (disabling polynomial background):
+### Stage 1: D-Wave Breit-Wigner Fit (`configs/a2CS_D_BreitWigner.yaml`)
+Fits only $H_4$ moments (`included_L: [4]`) with $L=2$ barrier Breit-Wigner and `poly_order: -1` (disabling polynomial background):
 ```bash
-pixi run mom2amp fit configs/d_breit_wigner.yaml
+pixi run mom2amp fit configs/a2CS_D_BreitWigner.yaml
 ```
 
-### Stage 2: S-Piecewise + D-Breit-Wigner Fit (`configs/s_piecewise_d_bw.yaml`)
+### Stage 2: S-Piecewise + D-Breit-Wigner Fit (`configs/a2CS_SPiecewise_DBreitWigner.yaml`)
 Fits $H_0, H_2, H_4$ moments (`included_L: [0, 2, 4]`). The $D$-wave resonance parameters are initialized directly from Stage 1:
 ```yaml
   - l: 2
     name: "D-wave"
     type: "mass_dependent"
-    model: "breit_wigner"
-    formula: "k / (M^2 - s - i * M * width)"
+    model: "barrier_breit_wigner"
+    barrier: true
+    barrier_l: 2
+    barrier_radius: 5.0677
+    formula: "sqrt(rho_system) * barrier_bw_etapi(k, M, width, 2)"
     parameters: ["k", "M", "width"]
     poly_order: -1
     resonances:
       - name: "a2_1320"
         mass: 1.318
-        width: 0.105
-        mass_fixed: false
-        width_fixed: false
+        width: 0.107
+        mass_fixed: true
+        width_fixed: true
         mass_limits: [1.20, 1.45]
         width_limits: [0.05, 0.25]
+        phase: 0.0
+        phase_fixed: true
+        shared_phase: true
     init:
       strategy: "from_file"
-      file_path: "logs_dbw/fit/nominal_best.root"
-      option: 0
+      file_path: "logs_a2CS_dbw/{tbin}/fit/nominal_best.root"
 ```
 Run Stage 2 with:
 ```bash
-pixi run mom2amp fit configs/s_piecewise_d_bw.yaml
+pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml
 ```
 
 ---
 
-## 5. Configuration File Reference (`config.yaml`)
+## 4. Configuration File Reference (`config.yaml`)
 
 ### Example: Piecewise S-waves + D-wave Breit-Wigner
 ```yaml
@@ -281,6 +254,9 @@ waves:
         width_fixed: false
         mass_limits: [1.20, 1.45]
         width_limits: [0.05, 0.25]
+        phase: 0.0
+        phase_fixed: true
+        shared_phase: true    # true / "reflectivity" (2), "l" (1), or false (0 = no globalphase)
     init:
       strategy: "from_file"
       file_path: "logs_dbw/fit/nominal_best.root"
@@ -289,7 +265,6 @@ waves:
         strategy: "random"   # Defaults for random/missing couplings: [-80, 80] (or poly_scale/poly_growth)
         min: -80.0
         max: 80.0
-      option: 0
 
 # Numerical Minimizer Settings (Minuit2)
 minimizer:
@@ -310,6 +285,7 @@ multi_start:
   seed_end: 100              # Or specify ending seed (inclusive)
   skip_existing: false       # Skip seeds whose fit output already exists in fit/starts/
   n_threads: 8
+  n_tbin_workers: 3          # Concurrent t-bins during multi-t-bin runs (optional)
   output_dir: "logs_spiecewise"
   plateau_delta_chi2: 0.05
   seed_offset: 1
@@ -318,17 +294,23 @@ multi_start:
 # Moment & Amplitude Plotting Settings
 plotting:
   enabled: true
+  style: "default"           # "default", "LHCb1", "LHCb2", "ROOT", "ATLAS", "CMS", "ALICE", or "DUNE"
   n_lowest_chi2: 10          # Number of lowest chi2 fit curves to draw
   draw_best_fits: true       # Overlay best fit curves on data moments
   unnormalized_moments_file: "/path/to/UnnormalizedMoments_vs_Mass.root" # (optional, auto-detected)
+  reference_amplitude: "a_2_2" # Optional anchor amplitude for relative phase plots (alias: anchor_amplitude)
   moments: ["all"]           # "all", "L=2", "L=4", or list: ["H_0_0_0", "H_0_2_0"]
   formats: ["png", "pdf"]
   moments_vs_t: true         # Side-by-side 1 x N_tbins moment comparison plots
   moments_vs_t_sharey: false
   amplitudes_vs_t: true      # Side-by-side 1 x N_tbins partial wave intensity & phase comparison plots
   amplitudes_vs_t_sharey: false
+  show_grid: false           # Enable/disable background axis grids
+  show_phase_ambiguity: true # Overlay reflected (pi - delta) phase branch
+  posterior_density_bands: true # Draw layered MCMC credible density bands
   distributions: true        # 1D posterior distributions of MCMC parameters and yields
   distribution_bins: 50      # Histogram bins for 1D MCMC posterior distributions
+  overview_bins: 35          # Histogram bins for overview panels
   chi2_landscape_bins: 60    # Histogram bins for multi-start Chi2 landscape plots
 
 # Reflectivity-Separated Resonance Cross-Section Settings
@@ -340,8 +322,17 @@ cross_section:
   luminosity_unit: "pb^-1"  # "pb^-1" (factor 1e6 to mub^-1), "mub^-1", or "nb^-1"
   t_min: 0.1                # Minimum -t in GeV^2 (auto-detected from run directory if omitted)
   t_max: 0.2                # Maximum -t in GeV^2
+  delta_t: 0.1              # Optional explicit bin width Delta t in GeV^2
   mass_limits: [0.8, 2.0]   # Integration limits [m_min, m_max] in GeV
+  mass_bin_width: 0.04      # Optional explicit mass bin width (auto-detected if omitted)
+  has_kinematic: true       # Include channel rho_system(m) factor in |A(m)|^2 integral
+  has_barrier: true         # Include Blatt-Weisskopf barrier & width model
+  barrier_l: 2              # Orbital angular momentum L for barrier factor
+  barrier_radius: 5.0677    # Barrier radius R in GeV^-1 (~1 fm)
+  theory_band_file: null    # Optional theory prediction band file for multi-t plots
   phase1_comparison: true   # Overlay published Phase-1 PWA values
+  mcmc_file: null           # Optional explicit MCMC propagated ROOT file
+  propagate_mcmc: true      # Propagate MCMC parameter posteriors into cross section
 
 # MCMC Uncertainty Propagation
 mcmc_propagation:
@@ -401,7 +392,7 @@ pre-fit check.
 
 ---
 
-## 6. Covariance Matrix Extraction, Inversion, & Robust Singular Fallback
+## 5. Covariance Matrix Extraction, Inversion, & Robust Singular Fallback
 
 ### Moment Covariance Calculation from MCMC Trees
 Covariance matrices are computed directly from the BruFit `MCMCTree` saved in `ResultsBruMcmcCovariance.root` / `ResultsBruMcmcFixedCovariance.root` using `m2pw::MomentHelper::ComputeMCMCCovariance`:
@@ -429,7 +420,7 @@ When fitting a subset of angular moments (such as fitting only $H_4$ in Stage 1 
 
 ---
 
-## 7. Polynomial Background Deactivation (`poly_order: -1`)
+## 6. Polynomial Background Deactivation (`poly_order: -1`)
 
 For clean resonance parameter extraction (e.g., measuring pure $a_2(1320)$ mass and width in Stage 1), an empirical polynomial background is unnecessary and can introduce artificial parameter correlations.
 
@@ -440,7 +431,7 @@ Setting `poly_order: -1` in the YAML configuration deactivates the polynomial co
 
 ---
 
-## 8. Explicit & Custom Mass-Dependent Model Formulas
+## 7. Explicit & Custom Mass-Dependent Model Formulas
 
 The framework compiles explicit mathematical formulas declared in YAML directly into fast C++ lambdas evaluated during `Minuit2` minimization.
 
@@ -452,28 +443,28 @@ The framework compiles explicit mathematical formulas declared in YAML directly 
   parameters: ["k", "M", "width"]
   ```
 * **Realistic Breit-Wigner with Kinematic Phase-Space Factor** (JPAC PRD 100, 054017):
-  Multiplies the Breit-Wigner lineshape by $\sqrt{\rho_{\eta\pi}(m)}$ so the physical amplitude vanishes smoothly at the $\eta\pi$ reaction threshold:
+  Multiplies the Breit-Wigner lineshape by $\sqrt{\rho_{\text{system}}(m)}$ (using `system.daughters` masses) or $\sqrt{\rho_{\eta\pi}(m)}$ so the physical amplitude vanishes smoothly at the reaction threshold:
   ```yaml
   model: "breit_wigner"
-  formula: "sqrt(rho_etapi) * k / (M^2 - s - i * M * width)"
+  formula: "sqrt(rho_system) * k / (M^2 - s - i * M * width)"
   parameters: ["k", "M", "width"]
   ```
-  *(See `configs/a2CS_D_BreitWigner_Kinematic.yaml` and `configs/a2CS_SPiecewise_DBreitWigner_Kinematic.yaml`.)*
+  *(See `configs/a2CS_D_TwoBreitWigner_Kinematic.yaml` for kinematic phase-space usage without barrier factors.)*
 * **Relativistic Blatt-Weisskopf Breit-Wigner with Centrifugal Barrier Factors**:
-  Incorporates the Blatt-Weisskopf centrifugal barrier ratio $B_L(q, R)/B_L(q_0, R)$ in the numerator and the energy-dependent dynamic width $\Gamma_L(m) = \Gamma_0 (M_0/m)(q/q_0)[B_L(q, R)/B_L(q_0, R)]^2$ in the denominator:
+  Incorporates the Blatt-Weisskopf centrifugal barrier ratio $B_L(q, R)/B_L(q_0, R)$ in the numerator and either the energy-dependent dynamic width $\Gamma_L(m) = \Gamma_0 (M_0/m)(q/q_0)[B_L(q, R)/B_L(q_0, R)]^2$ or constant width $\Gamma_0$ in the denominator (default $R = 5.0677\ \text{GeV}^{-1} \approx 1\ \text{fm}$):
   ```yaml
   model: "barrier_breit_wigner"
   barrier: true
   barrier_l: 2
   barrier_radius: 5.0677
-  formula: "sqrt(rho_etapi) * barrier_bw_etapi(k, M, width, 2)"
+  formula: "sqrt(rho_system) * barrier_bw_etapi(k, M, width, 2)"
   parameters: ["k", "M", "width"]
   ```
-  *(See `configs/a2CS_D_BreitWigner_Barrier.yaml`.)*
+  *(See `configs/a2CS_D_BreitWigner.yaml` and `configs/a2CS_SPiecewise_DBreitWigner.yaml`; `barrier_bw(...)` is an alias for `barrier_bw_etapi(...)`.)*
   Additional barrier BW helper variants supported inside `formula`:
   - `peak_barrier_bw_etapi(k, M, width, L)`: multiplies numerator by $M_0 \Gamma_0$ (peak-normalized, dynamic $\eta\pi$ width).
-  - `const_barrier_bw_etapi(k, M, width, L)`: uses constant total width $\Gamma_0$ in the denominator while keeping the $\eta\pi$ barrier ratio $B_L(q)/B_L(q_0)$ in the numerator.
-  - `peak_const_barrier_bw_etapi(k, M, width, L)`: combines peak normalization ($M_0 \Gamma_0$ in numerator) with constant total width $\Gamma_0$ in the denominator and $\eta\pi$ barrier ratio $B_L(q)/B_L(q_0)$ in the numerator (used for broad multi-channel states like $a_2(1700)$ in `configs/SPiecewise_DTwoBreitWigner_FitA21700.yaml`).
+  - `const_barrier_bw_etapi(k, M, width, L)`: uses constant total width $\Gamma_0$ in the denominator while keeping $B_L(q, R)/B_L(q_0, R)$ in the numerator.
+  - `peak_const_barrier_bw_etapi(k, M, width, L)`: combines peak normalization ($M_0 \Gamma_0$ in numerator) with constant total width $\Gamma_0$ in the denominator and $B_L(q, R)/B_L(q_0, R)$ in the numerator (used for broad multi-channel states such as $a_2(1700)$ and $\pi_1(1600)/\pi_1(1400)$ in `configs/SPiecewise_DTwoBreitWigner_FitA21700.yaml`, `configs/SFlattePolyOrder2_FitGEtaPi_FitGKK_PPi11600_DTwoBreitWigner_FitA21700_FromL4.yaml`, and `configs/SFlattePolyOrder2_FitGEtaPi_FitGKK_PPi11400_DTwoBreitWigner_FitA21700_FromL4.yaml`).
 * **Coherent Sum of Two Barrier Breit-Wigners** ($a_2(1320) + a_2(1700)$):
   ```yaml
   model: "barrier_two_breit_wigner"
@@ -483,7 +474,7 @@ The framework compiles explicit mathematical formulas declared in YAML directly 
   formula: "sqrt(rho_etapi) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
   parameters: ["k1", "Mass1", "Width1", "phase1", "k2", "Mass2", "Width2", "phase2"]
   ```
-  *(See `configs/a2CS_published_model_Barrier.yaml`.)*
+  *(See `configs/a2CS_published_model.yaml` and `configs/a2CS_SFlattePoly_PBreitWigner_DTwoBreitWigner.yaml`.)*
 * **Coherent Sum of Two Breit-Wigners**:
   *(See `configs/d_two_breit_wigner.yaml` and `configs/a2CS_D_TwoBreitWigner_Kinematic.yaml`.)*
   ```yaml
@@ -553,12 +544,12 @@ Supported keys in `gaussian_constraints`:
 
 ---
 
-## 9. Physics Summary Reports & Diagnostic Plotting
+## 8. Physics Summary Reports & Diagnostic Plotting
 
 ### Formatted Physics Summary Table (`mom2amp summary`)
 Inspects `<output_dir>/fit/nominal_best.root`, extracts Minuit parameters and goodness-of-fit statistics, and generates plain text and Markdown reports:
 ```bash
-pixi run mom2amp summary configs/d_breit_wigner.yaml
+pixi run mom2amp summary configs/a2CS_SPiecewise_DBreitWigner.yaml
 ```
 Reports include:
 1. **Fit Quality Overview**: Total $\chi^2$, NDF, reduced $\chi^2 / \text{NDF}$, Minuit status, EDM, and convergence state.
@@ -569,7 +560,7 @@ Reports include:
 ### Diagnostic Plots & Moment Comparison (`mom2amp plot`)
 Evaluates the nominal best fit, randomized starts in `<output_dir>/fit/starts/`, and experimental MCMC moments:
 ```bash
-pixi run mom2amp plot configs/s_piecewise_d_bw.yaml
+pixi run mom2amp plot configs/a2CS_SPiecewise_DBreitWigner.yaml
 ```
 Common options:
 - `--n-lowest-chi2 <N>`: Overlay the top $N$ lowest $\chi^2$ fit curves (Rank 1 solid red, ranks 2..N semi-transparent red).
@@ -579,25 +570,27 @@ Common options:
 - `--reference-amplitude <name>`: Reference/anchor amplitude for relative phase plotting (e.g. `a_2_1`, `a_2_2`).
 
 Generated Figures:
-1. **Multi-Start $\chi^2$ Landscape**: `<output_dir>/plots/multistart_chi2_landscape.{png,pdf}` highlighting starts within `plateau_delta_chi2` of the global minimum.
+1. **Multi-Start $\chi^2$ Landscape**: `<output_dir>/plots/multistart_chi2_landscape.{png,pdf}` (and `multistart_chi2_landscape_all_tbins.{png,pdf}` with `--chi2-landscape`) highlighting starts within `plateau_delta_chi2` of the global minimum.
 2. **Individual & Overview Moment Comparisons**: `<output_dir>/plots/moments/{moment}.{png,pdf}` and `moments_overview.{png,pdf}`.
-3. **Fitted Amplitude Intensities & Phases**: `amplitudes_magnitude_vs_mass.{png,pdf}`, `amplitudes_intensity_vs_mass.{png,pdf}`, `amplitudes_phase_vs_mass.{png,pdf}`, and per-wave panels under `plots/amplitudes/individual/`.
+3. **Fitted Amplitude Intensities, Phases & Components**: `amplitudes_magnitude_vs_mass.{png,pdf}`, `amplitudes_intensity_vs_mass.{png,pdf}`, `amplitudes_phase_vs_mass.{png,pdf}`, and per-wave panels under `plots/amplitudes/individual/` (`<wave>_{magnitude,squared,intensity_and_phase,phase,components}.{png,pdf}`).
 4. **Grouped Wave Overviews**: `plots/amplitudes/overview_{D_waves_positive,D_waves_negative,S_waves,all_waves}.{png,pdf}` and `amplitudes_overview_vs_mass.{png,pdf}` with shared y-axes and aligned phase panels.
-5. **Multi-$t$ Resonance Parameters & $S,P,D$ Intensities** *(under `<base_dir>/plots/amplitudes_vs_t/`)*:
+5. **Multi-$t$ Resonance Parameters, Component Decompositions & $S,P,D$ Intensities** *(under `<base_dir>/plots/amplitudes_vs_t/`)*:
    - `spd_waves_refl_separated_vs_mass_all_tbins.{png,pdf}`: Natural ($\epsilon = +1$) vs unnatural ($\epsilon = -1$) parity mass spectra overlaid with $H_0(0,0)$ data and Total $\sum |V|^2$.
    - `spd_waves_refl_separated_vs_t.{png,pdf}` and `spd_waves_total_reflectivity_vs_t.{png,pdf}`: Integrated reflectivity-separated and total $S,P,D$ yields vs $-t$.
    - `spd_waves_vs_mass_all_tbins.{png,pdf}`: Total-reflectivity $S,P,D$ mass spectra across all $-t$ bins.
+   - `individual/<wave>_components_vs_t.{png,pdf}`, `<L>_wave_components_vs_t.{png,pdf}` / `<L>_waves_components_vs_t.{png,pdf}`, and `<L>_waves_components_refl_separated_vs_t.{png,pdf}`: Component decompositions (individual resonances, conformal polynomial continuum, interference terms, and total intensity) with top-mounted legends and reflectivity-separated rows.
    - `resonance_parameters_vs_t.{png,pdf}`, `resonance_<name>_params_vs_t.{png,pdf}`, and `parameters_vs_t/<param>_vs_t.{png,pdf}`.
 
 ---
 
-## 10. Reflectivity-Separated Resonance Cross-Section Calculation
+## 9. Reflectivity-Separated Resonance Cross-Section Calculation
 
 Extracts acceptance-corrected yields and differential cross section $\frac{d\sigma}{dt}$ separated by natural parity exchange ($\epsilon = +1$) and unnatural parity exchange ($\epsilon = -1$) from the fitted mass-dependent resonance parameters.
 
 ### Mathematical Formalism
 1. **Acceptance-Corrected Resonance Yield per Wave**:
-   $$Y_w = \frac{1}{\Delta m} \int_{m_{\text{min}}}^{m_{\text{max}}} \frac{k_w^2}{(m^2 - M^2)^2 + (M \Gamma)^2} \, dm, \quad \sigma(Y_w) = 2 \frac{Y_w}{|k_w|} \sigma(k_w)$$
+   $$Y_w = \frac{1}{\Delta m} \int_{m_{\text{min}}}^{m_{\text{max}}} |A_w(m)|^2 \, dm, \quad A_w(m) = \sqrt{\rho_{\text{system}}(m)}^p \, k_w \, \frac{N_0 \, B_L(q,R)/B_L(q_0,R)}{M^2 - m^2 - i M \Gamma(m)}$$
+   where $p \in \{0, 1\}$ (`has_kinematic`), $N_0 = M\Gamma_0$ when `peak_normalized` (else $1$), and $B_L$ / dynamic $\Gamma_L(m)$ apply when `has_barrier` is active (reducing to standard Breit-Wigner when disabled). Minuit uncertainty propagates linearly as $\sigma(Y_w) = 2 \frac{Y_w}{|k_w|} \sigma(k_w)$ (while MCMC propagation evaluates the full non-linear integral per posterior sample).
 2. **Reflectivity Sums**:
    $$Y^{(\pm)} = \sum_{w \in \text{Pos/NegRefl}} Y_w, \quad Y^{(\text{tot})} = Y^{(+)} + Y^{(-)}$$
 3. **Differential Cross Section ($\mu\text{b}/\text{GeV}^2$)**:
@@ -611,26 +604,26 @@ Extracts acceptance-corrected yields and differential cross section $\frac{d\sig
 ### CLI Execution & Multi-$t$-bin Evaluation
 ```bash
 # Single fit (auto-detects MCMC propagated file if present)
-pixi run mom2amp cs configs/s_piecewise_d_bw.yaml
+pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --t-bin t010020
 
 # Explicit MCMC file or Minuit-only errors
-pixi run mom2amp cs configs/s_piecewise_d_bw.yaml --mcmc-file mcmc_propagation_spiecewise_results.root
-pixi run mom2amp cs configs/s_piecewise_d_bw.yaml --no-mcmc
+pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --mcmc-file mcmc_propagation_spiecewise_results.root
+pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --no-mcmc
 
 # Multi-t-bin evaluation with Phase-1 benchmarks & theory bands
-pixi run mom2amp cs configs/a2CS_SPD_Kinematic_Barrier.yaml --tbins all
+pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --tbins all
 ```
 
 ---
 
-## 11. Multi-Start Execution & MCMC Error Propagation
+## 10. Multi-Start Execution & MCMC Error Propagation
 
 ### Motivation
 Because the bilinear relations linking angular moments to partial-wave amplitudes produce a non-convex $\chi^2$ landscape with multiple local minima:
 1. **Multi-Start Global Minimum Search (`mom2amp fit`)**: Launches randomized starts across CPU cores (`--n-threads`), saving isolated per-seed outputs to `<output_dir>/fit/starts/MassDependentResults_<seed>.root` and logs to `fit_seed_<seed>.log`. Finding a broad lowest-$\chi^2$ plateau within `plateau_delta_chi2` (e.g. $\Delta\chi^2 \le 0.05$) verifies global minimum discovery and writes `<output_dir>/fit/nominal_best.root`.
 2. **Continuation Fits & Seed Ranges**: Sample additional seeds without rerunning completed trials:
    ```bash
-   pixi run mom2amp fit configs/s_piecewise_d_bw.yaml --seed-range 5001:10000 --skip-existing
+   pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --seed-range 5001:10000 --skip-existing
    ```
    Post-fit analysis aggregates all completed seeds (`1..10000`) automatically.
 3. **MCMC Posterior Propagation (`mom2amp propagate`)**: Initializes each sampled posterior entry in the BruFit `MCMCTree` at the central global minimum (`nominal_best_params.root`), runs isolated worker processes (`mcmc_fits/worker_*.root` avoiding `TFormula`/`RooWorkspace` contention), and merges into an output ROOT file containing:
@@ -649,17 +642,19 @@ Because the bilinear relations linking angular moments to partial-wave amplitude
 
 ---
 
-## 12. Modular C++ Architecture & Optimization
+## 11. Modular C++ Architecture & Optimization
 
 | Component | Files | Role |
 |---|---|---|
-| **Chi2Engine** | [`include/Chi2Engine.h`](../include/Chi2Engine.h), [`src/Chi2Engine.cpp`](../src/Chi2Engine.cpp) | Pre-compiles flat parameter routing arrays, manages the contiguous $O(1)$ covariance cache, performs LU matrix inversion with singular fallback, and evaluates $\chi^2$. |
-| **ParameterManager** | [`include/ParameterManager.h`](../include/ParameterManager.h), [`src/ParameterManager.cpp`](../src/ParameterManager.cpp) | Registers Minuit parameters, applies `WaveInitRule` strategies, handles bounds/steps, and serializes results to ROOT trees. |
-| **MCMCFitter** | [`include/MCMCFitter.h`](../include/MCMCFitter.h), [`src/MCMCFitter.cpp`](../src/MCMCFitter.cpp) | Multi-threaded worker pool orchestrator for evaluating MCMC posterior chains and propagating uncertainties. |
+| **Chi2Engine** | [`include/MassDependentFitter.h`](../include/MassDependentFitter.h), [`src/Chi2Engine.cpp`](../src/Chi2Engine.cpp) | Pre-compiles flat parameter routing arrays, manages the contiguous $O(1)$ covariance cache, performs LU matrix inversion with singular fallback, and evaluates $\chi^2$. |
+| **MassDependentFunction** | [`include/MassDependentFunction.h`](../include/MassDependentFunction.h) | Evaluates Breit-Wigner, Blatt-Weisskopf barrier BW variants, Flatté, conformal polynomial, and JIT-registered custom formulas. |
+| **ParameterManager** | [`include/MassDependentFitter.h`](../include/MassDependentFitter.h), [`include/FitInternalUtils.h`](../include/FitInternalUtils.h), [`src/ParameterManager.cpp`](../src/ParameterManager.cpp) | Registers Minuit parameters, applies `WaveInitRule` strategies, handles bounds/steps, and serializes results to ROOT trees. |
+| **MCMCFitter** | [`include/MassDependentFitter.h`](../include/MassDependentFitter.h), [`src/MCMCFitter.cpp`](../src/MCMCFitter.cpp) | Multi-threaded worker pool orchestrator for evaluating MCMC posterior chains and propagating uncertainties. |
 | **MassDependentFitter** | [`include/MassDependentFitter.h`](../include/MassDependentFitter.h), [`src/MassDependentFitter.cpp`](../src/MassDependentFitter.cpp) | High-level coordinator interfacing with `ROOT::Math::Minimizer` (Minuit2), managing datasets, and controlling fit execution. |
 
 ### Parameter Conventions & Performance
 - **Piecewise parameters**: `MI_<mass_bin>_<wave>` (e.g. `MI_1.320000_a_0_0`, `MI_1.320000_aphi_0_0`).
 - **Shared resonance parameters**: `MD_shared_<resonance>_<param>` (e.g. `MD_shared_a2_1320_Mass`, `MD_shared_a2_1320_Width`).
+- **Shared global phases** *(when `shared_phase` is `true` / `"l"`)*: `MD_shared{a,b}_<wave>_globalphase*` (per reflectivity) or `MD_<wave>_globalphase*` (per $L$). When `shared_phase: false` (`option == 0`), no `globalphase` parameters are created and production phases stay fixed at $0$.
 - **Wave couplings**: `MD_<wave>_<resonance>_<param>` (e.g. `MD_a_2_1_a2_1320_k`).
 - **Inner-loop optimizations**: Pre-compiled integer routing arrays eliminate inner-loop string/map lookups; contiguous `BinCovarianceCache` vectors allow zero-allocation $\chi^2$ evaluation; resonance parameters are pre-buffered once per Minuit step.

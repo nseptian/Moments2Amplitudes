@@ -2,13 +2,13 @@
 
 > Downstream partial-wave amplitude extraction (`mom2amp`) is documented in [`MOM2AMP.md`](MOM2AMP.md).
 
-An automated, YAML-configured 3-stage analysis workflow connecting linear algebra moments calculation, covariance regularization, and BruFit MCMC fitting.
+An automated, YAML-configured 4-stage analysis workflow connecting linear algebra moments calculation, covariance regularization, BruFit MCMC fitting, and Stage 4 moment/angular plotting & diagnostics.
 
 ---
 
 ## 1. Workflow Overview
 
-The MomentFit workflow executes three consecutive stages in order:
+The MomentFit workflow executes four stages in order (followed optionally by downstream `mom2amp` amplitude extraction):
 
 ```mermaid
 flowchart LR
@@ -28,15 +28,16 @@ flowchart LR
         BF --> RES["ResultsBruMcmcFixedCovariance.root\nPosterior MCMC Chains"]
     end
 
-    subgraph S4 ["Stage 4: Amplitudes Fit"]
-        RES --> M2A["pixi mom2amp\n(Multi-start Chi2 Fit &\nMCMC Propagation)"]
+    subgraph S4 ["Stage 4: Moment & Angular Plots"]
+        RES --> PLT["stage4_plot_moments.py\n(Moments vs Mass & Angular\nData vs Fit + Pull)"]
     end
 
-    S1 --> S2 --> S3 -.-> S4
+    RES -.-> M2A["pixi run mom2amp\n(Multi-start Chi2 Fit &\nMCMC Propagation)"]
+    S1 --> S2 --> S3 --> S4
 ```
 
 1. **Stage 1 (`linear_algebra`)**:
-   - Calculates acceptance integral matrices and unnormalized physics moments using the upstream linear algebra library (`/d/grid17/septian/Moments-dev/Moments.Main/`).
+   - Calculates acceptance integral matrices and unnormalized physics moments using the upstream linear algebra library (`Moments` / `Moments.Main`, resolved via `environment.moments_main_dir` or `.deps/moments`).
    - Automatically adapts input branches:
      - `theta = std::acos(cosTheta_eta_gj)`
      - `phi = phi_eta_gj`
@@ -58,12 +59,13 @@ flowchart LR
    - Supports parallel t-bin fitting, real-time log monitoring (`macros/MonitorMomentFit.py`, including automated BruFit binner restoration via `CrossSectionUtils.C` / `CalculateAcceptance.C` and `MomentFit.C(..., run_fit_flag=false)`), bounded-memory 2D-FFT ESS/autocorrelation diagnostics, and targeted single-bin retry script generation (`macros/MomentFitCollector.py`).
 
 4. **Stage 4 (`plot`)**:
-   - Generates publication-quality unnormalized moments vs mass plots:
-     - **Linear algebra individually**: unnormalized moments vs mass from `Moments.Main`.
-     - **MCMC individually**: unnormalized moments vs mass from `BruFit MCMC`.
-     - **Overlay (on top of each other)**: direct visual comparison between Linear Algebra and MCMC moments with error bars.
+   - Generates publication-quality moment and angular distribution plots:
+     - **Linear algebra individually (`linear_algebra`)**: unnormalized moments vs mass from `Moments.Main`.
+     - **MCMC individually (`mcmc`)**: unnormalized moments vs mass from `BruFit MCMC`.
+     - **Overlay (`overlay`)**: direct visual comparison between Linear Algebra and MCMC moments with error bars.
      - **Multi-panel overview grids**: complete multipole grids for $H_0$, $H_1$, and $H_2$.
-   - Can also read existing MCMC result files from an external directory. Set `plotting.mcmc_results_dir`, `mcmc_results_layout`, `mcmc_results_filename`, `mcmc_tree_name`, `mcmc_yield_branch`, and `mcmc_weight_branch` in the YAML. For `flat_mass_t`, files are read from `<dir>/<mass-variable><mass>_<t-bin>_/<filename>`. If `<dir>/acceptance.root` exists, the plotted unnormalized moments are divided by its matching acceptance values.
+     - **Angular distributions (`angular` / `plot_angular`)**: Data vs BruFit fit comparisons (with $\chi^2/\text{NDF}$ and pull panels, clean no-grid axes) saved as `angular_integrated.{png,pdf}`, `angular_<var>_grid.{png,pdf}` ($\cos\theta, \phi, \Phi$), and per-mass-bin `bins/angular_m<mass>.{png,pdf}` (`plot_angular_bins`).
+   - Can also read existing MCMC result files from an external directory. Set `plotting.mcmc_results_dir`, `mcmc_results_layout`, `mcmc_results_filename`, `mcmc_tree_name`, `mcmc_yield_branch`, `mcmc_weight_branch`, and optional `mcmc_acceptance_file` in the YAML. For `flat_mass_t`, files are read from `<dir>/<mass-variable><mass>_<t-bin>_/<filename>`. If `mcmc_acceptance_file` or `<dir>/acceptance.root` exists, the plotted unnormalized moments are divided by its matching acceptance values.
    - When external MCMC results are configured, Stage 4 also exports `TGraphErrors` files as `<dir>/UnnormalizedMoments_vs_Mass_<t-bin>_maxL_<L>.root` for `flat_mass_t` (and under `<dir>/<t-bin>/` for nested results). These files are consumable by `mom2amp plot`.
 
 ---
@@ -132,6 +134,7 @@ pixi run momentfit configs/momentfit_nominal.yaml --stage 4 --tbin t010020 --max
 pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type overlay
 pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type linear_algebra
 pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type mcmc
+pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type angular
 # Filter specific moments:
 pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-moments H_0_0_0 H_0_2_0
 
@@ -157,8 +160,13 @@ acceptance values and does not recalculate them from Monte Carlo.
 | :--- | :---: | :---: | :--- |
 | `--config` | `-c` | `configs/momentfit_nominal.yaml` | Path to MomentFit YAML config. |
 | `--stage` | `-s` | From YAML | Stages to execute (`1`, `2`, `3`, `4`, `monitor`, `calculate_acceptance`, `collect`, `retry`, `plot`, `plot_covariance`, `all`, or names). |
-| `--monitor` | | `False` | Run post-fit monitoring (`MonitorMomentFit.py`) and acceptance checks. |
-| `--collect` | | `False` | Run diagnostic collection and retry script generation (`MomentFitCollector.py`). |
+| `--monitor`, `--status` | | `False` | Run post-fit monitoring (`MonitorMomentFit.py`) and acceptance checks. |
+| `--watch` | `-w` | `False` | Continuously monitor and refresh progress until interrupted (`Ctrl+C`). |
+| `--interval` | | `10.0` | Refresh interval in seconds when `--watch` is enabled. |
+| `--progress-only` | | `False` | Display status and progress tables only; skip generating PDF plots. |
+| `--cancel`, `--stop` | | `False` | Cancel running MomentFit jobs for the specified t-bin(s) or run directory. |
+| `--force` | `-f` | `False` | Force immediate `SIGKILL` termination when used with `--cancel`. |
+| `--collect`, `--diagnose` | | `False` | Run diagnostic collection and retry script generation (`MomentFitCollector.py`). |
 | `--retry` (or subcommand `retry`) | | `False` | Run bounded diagnostic-collection + `RunMomentFit_retry.sh` execution rounds (`diagnostics.max_retries`). |
 | `--auto-retry` | | `False` | Automatically execute targeted single-bin retry script after collector generation. |
 | `--max-retries` | | From YAML (`2`) | Override maximum targeted retry rounds for `--retry`. |
@@ -168,10 +176,14 @@ acceptance values and does not recalculate them from Monte Carlo.
 | `--ess-threshold` | | From YAML | Primary ESS threshold for convergence (`mean` or `min`). |
 | `--ess-metric` | | From YAML | ESS aggregation metric (`mean` or `min`). |
 | `--min-ess-threshold` | | From YAML | Safety floor on worst-moment ESS even when `--ess-metric mean` (`<= 0` disables). |
+| `--plot-traces` | | `False` | Generate MCMC trace plots across all moments via `MonitorMomentFit`. |
+| `--plot-posteriors` | | `False` | Generate 1D posterior distributions across all moments via `MonitorMomentFit`. |
+| `--downsample-trace` | | `300` | Downsample MCMC trace plots to `N` points per moment when enabled. |
+| `--replot-from-root` | | `False` | Re-render monitor PDF plots directly from saved ROOT files without re-reading MCMC trees. |
 | `--plot-cov`, `--plot-covariance` | | `False` | Plot proposal covariance & correlation comparison before and after SPD alignment. |
 | `--plot-cov-bins` | | `None` | Filter specific mass bin labels or centers for covariance plotting (default: all). |
 | `--plot` | | `False` | Run Stage 4 plotting unnormalized moments vs mass. |
-| `--plot-type` | | `all` | Plot mode: `linear_algebra`, `mcmc`, `overlay`, or `all`. |
+| `--plot-type` | | `all` | Plot mode: `linear_algebra`, `mcmc`, `overlay`, `angular`, or `all`. |
 | `--plot-moments` | | `all` | Specific moments to plot (e.g. `H_0_0_0 H_0_2_0`). |
 | `--tbin` | `-t` | From YAML | Filter t-bins (e.g. `t010020`, `0 1`, or `all`). |
 | `--max-l` | `-l` | From YAML | Filter multipoles (e.g. `4`, `4 6`). |
@@ -258,6 +270,9 @@ moment_fit:
   monitor_script: "/d/home/septian/Moments2Amplitudes/macros/MonitorMomentFit.py"
   collector_script: "/d/home/septian/Moments2Amplitudes/macros/MomentFitCollector.py"
   calculate_acceptance: "/d/home/septian/Moments2Amplitudes/macros/CalculateAcceptance.C"
+  acceptance_mode: "calculate"    # "calculate" (default) or "aggregate_results" (flat mass x t)
+  acceptance_source_dir: null     # Optional source directory when acceptance_mode == "aggregate_results"
+  acceptance_output_file: null    # Optional output acceptance.root path
   skip_acceptance: false
   force_acceptance: false
   output_dir_template: "/d/home/septian/Moments2Amplitudes/run/MomentFit_m{tag_min:03d}{tag_max:03d}_FixedCov_Lmax{maxL}_InitValueScale{init_scale:.1f}_step{step:.1f}/"
@@ -322,10 +337,20 @@ plotting:
   plot_linear_algebra: true       # Plot unnormalized moments vs mass for linear algebra
   plot_mcmc: true                 # Plot unnormalized moments vs mass for BruFit MCMC
   plot_overlay: true              # Overlay linear algebra and MCMC on top of each other
+  plot_angular: true              # Plot angular distributions (cosTheta, phi, Phi) Data vs Fit
+  plot_angular_bins: true         # Also save per-mass-bin 3-angle Data vs Fit + Pull figures
+  mcmc_results_dir: null          # Optional external MCMC results directory (supports "flat_mass_t" / "nested")
+  mcmc_results_layout: "nested"   # "nested" or "flat_mass_t"
+  mcmc_results_filename: "ResultsBruMcmcFixedCovariance.root"
+  mcmc_tree_name: "MCMCTree"
+  mcmc_yield_branch: "Yld_Moments"
+  mcmc_weight_branch: "weight"
+  mcmc_acceptance_file: null      # Optional acceptance.root override for external MCMC results
   moments: ["all"]                # ["all"] or list of moment names
   output_dir: "/d/home/septian/Moments2Amplitudes/plots/momentfit"
   formats: ["pdf", "png"]
   grid: true                      # Generate multi-panel overview grids (H0, H1, H2)
+  max_parallel_workers: 20        # Parallel t-bin / maxL plotting workers
   style: "default"
 ```
 
