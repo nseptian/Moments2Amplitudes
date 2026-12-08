@@ -55,6 +55,7 @@ scratch/
 
 # Jupyter notebooks
 *.ipynb
+notebook/
 .ipynb_checkpoints/
 
 # OS files
