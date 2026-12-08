@@ -26,6 +26,7 @@ from moments2amplitudes.plotter import (
     plot_resonance_parameters_vs_t,
     plot_spd_total_intensity_vs_t,
     load_or_export_amplitude_data,
+    plot_multistart_landscape,
     plot_multistart_landscape_all_tbins,
     _get_hist_bins,
     _get_chi2_landscape_bins,
@@ -310,8 +311,8 @@ class TestPlotter(unittest.TestCase):
 
     def test_apply_plot_style_options(self):
         from moments2amplitudes.plotter import apply_plot_style
-        # Should cleanly apply without raising exceptions
-        for st in ["LHCb", "LHCb2", "ROOT", "ATLAS", "CMS", "ALICE", "default"]:
+        # Should cleanly apply without raising exceptions or mplhep deprecation warnings
+        for st in ["LHCb1", "LHCb2", "ROOT", "ATLAS", "CMS", "ALICE", "DUNE", "default"]:
             apply_plot_style(st)
 
     def test_resolve_unnormalized_moments_and_h0_overlay(self):
@@ -582,6 +583,23 @@ class TestPlotter(unittest.TestCase):
         self.assertTrue((out_dir / "H_0_0_0.png").is_file())
         self.assertTrue((out_dir / "H_0_2_0.png").is_file())
         self.assertTrue((out_dir / "moments_overview_all_tbins.png").is_file())
+
+    def test_plot_multistart_landscape(self):
+        out_dir = self.test_dir / "ms_single"
+        results = [
+            {"chi2": 834.5, "status": 0, "is_valid": True},
+            {"chi2": 840.1, "status": 0, "is_valid": True},
+            {"chi2": 850.3, "status": 0, "is_valid": True},
+        ]
+        generated = plot_multistart_landscape(
+            results,
+            output_dir=out_dir,
+            project_name="TestProject",
+            plateau_delta=10.0,
+            formats=("png",),
+        )
+        self.assertEqual(len(generated), 1)
+        self.assertTrue((out_dir / "multistart_chi2_landscape.png").is_file())
 
     def test_plot_multistart_landscape_all_tbins(self):
         out_dir = self.test_dir / "ms_plots"
@@ -1600,9 +1618,15 @@ class TestPlotter(unittest.TestCase):
 
         self.assertIn(single_out / "amplitudes" / "individual" / "a_0_0_components.png", single_plots)
         self.assertIn(single_out / "amplitudes" / "individual" / "b_0_0_components.png", single_plots)
+        self.assertIn(single_out / "amplitudes" / "S_wave_components.png", single_plots)
+        self.assertIn(single_out / "amplitudes" / "S_wave_components_refl_separated.png", single_plots)
         self.assertTrue((single_out / "amplitudes" / "individual" / "a_0_0_components.png").is_file())
         self.assertTrue((single_out / "amplitudes" / "individual" / "b_0_0_components.png").is_file())
+        self.assertTrue((single_out / "amplitudes" / "S_wave_components.png").is_file())
+        self.assertTrue((single_out / "amplitudes" / "S_wave_components_refl_separated.png").is_file())
+        self.assertGreater((single_out / "amplitudes" / "S_wave_components_refl_separated.png").stat().st_size, 1000)
         self.assertFalse((single_out / "amplitudes" / "individual" / "a_2_1_components.png").exists())
+        self.assertFalse((single_out / "amplitudes" / "D_waves_components_refl_separated.png").exists())
 
         for idx_t, t_name in enumerate(["t010020", "t020032"]):
             c_dir = self.test_dir / "multi_comp" / t_name / ".cache"
@@ -1621,8 +1645,95 @@ class TestPlotter(unittest.TestCase):
         self.assertTrue((multi_out / "individual" / "a_0_0_components_vs_t.png").is_file())
         self.assertTrue((multi_out / "individual" / "b_0_0_components_vs_t.png").is_file())
         self.assertTrue((multi_out / "S_wave_components_vs_t.png").is_file())
+        self.assertTrue((multi_out / "S_wave_components_refl_separated_vs_t.png").is_file())
+        self.assertGreater((multi_out / "S_wave_components_refl_separated_vs_t.png").stat().st_size, 1000)
         self.assertIn(multi_out / "S_wave_components_vs_t.png", multi_plots)
+        self.assertIn(multi_out / "S_wave_components_refl_separated_vs_t.png", multi_plots)
         self.assertFalse((multi_out / "individual" / "a_2_1_components_vs_t.png").exists())
+        self.assertFalse((multi_out / "D_waves_components_refl_separated_vs_t.png").exists())
+
+    def test_mass_xlabels_follow_configured_system(self):
+        """Amplitude and moment plots vs mass should use configured system particle labels."""
+        from matplotlib.axes import Axes
+        from moments2amplitudes.schema import (
+            DatasetConfig,
+            MassBinsConfig,
+            ProjectConfig,
+            SystemConfig,
+            SystemParticleConfig,
+        )
+        from moments2amplitudes.plotter import (
+            plot_amplitudes_and_bands,
+            plot_moments_comparison,
+        )
+
+        cfg = FitConfig(
+            project=ProjectConfig(name="TestPi0Pi0"),
+            system=SystemConfig(
+                name="Pi0Pi0",
+                mass_variable="Pi0Pi0_M",
+                t_variable="tDist",
+                daughters=[
+                    SystemParticleConfig("Pi0", 0.1349768),
+                    SystemParticleConfig("Pi0", 0.1349768),
+                ],
+            ),
+            dataset=DatasetConfig(
+                moments_dir=str(self.test_dir),
+                mass_bins=MassBinsConfig(min=1.0, max=1.08, step=0.04),
+                t_bin="tDist-0.092500",
+            ),
+            waves=[
+                WaveConfig(
+                    l=2,
+                    name="d2_pos",
+                    type=WaveType.MASS_DEPENDENT,
+                    model=ModelType.BREIT_WIGNER,
+                    resonances=[ResonanceConfig(name="f2_1270", mass=1.275, width=0.185)],
+                )
+            ],
+        )
+        masses = [1.02, 1.06]
+        amp_data = {
+            "masses": masses,
+            "nominal": {"a_2_2": [10.0, 12.0]},
+            "nominal_params": {"MD_shared_f2_1270_Mass": 1.275, "MD_shared_f2_1270_Width": 0.185},
+            "mcmc": {},
+            "mcmc_weights": {},
+            "mcmc_params": {},
+            "h0_data": None,
+        }
+        rdir = RunDirectory(self.test_dir / "rundir_pi0pi0").ensure_directories()
+        dummy_nom = rdir.nominal_best_root
+        dummy_nom.touch()
+
+        captured_xlabels = []
+        orig_set_xlabel = Axes.set_xlabel
+
+        def _capture_xlabel(ax_self, xlabel, *args, **kwargs):
+            if xlabel:
+                captured_xlabels.append(xlabel)
+            return orig_set_xlabel(ax_self, xlabel, *args, **kwargs)
+
+        mom_data = {
+            "H_0_0_0": {"mass": masses, "val": [100.0, 120.0], "err": [10.0, 12.0]},
+            "H_0_2_0": {"mass": masses, "val": [10.0, 15.0], "err": [2.0, 3.0]},
+        }
+        mom_fits = [{"seed": 1, "chi2": 1.5, "status": 0, "is_valid": True, "moments": mom_data}]
+
+        with patch.object(Axes, "set_xlabel", _capture_xlabel), patch(
+            "moments2amplitudes.plotter.load_or_export_amplitude_data", return_value=amp_data
+        ), patch(
+            "moments2amplitudes.plotter.load_or_export_moment_comparison_data",
+            return_value={"data": mom_data, "fits": mom_fits},
+        ):
+            plot_amplitudes_and_bands(dummy_nom, None, rdir.plots_dir, cfg, formats=("png",), only_amplitudes=True)
+            plot_moments_comparison(cfg, rdir, formats=("png",))
+
+        expected = r"$M(\pi^0\pi^0)\ [\mathrm{GeV}/c^2]$"
+        self.assertGreater(len(captured_xlabels), 0)
+        self.assertIn(expected, captured_xlabels)
+        self.assertFalse(any(r"\eta\pi^0" in lbl for lbl in captured_xlabels))
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ import numpy as np
 # Ensure matplotlib has a writable config directory
 os.environ.setdefault("MPLCONFIGDIR", "/tmp")
 
-from .schema import FitConfig, WaveType, ModelType
+from .schema import FitConfig, WaveType, ModelType, format_system_mass_label
 from .rundir import RunDirectory
 from .environment import (
     get_root_binary,
@@ -139,7 +139,7 @@ def apply_plot_style(style: Optional[str] = "default") -> None:
     """
     Apply high-energy physics plotting style using mplhep, or clean publication physics style.
     Defaults to 'default' (publication-quality physics style).
-    Supports LHCb, LHCb1, LHCb2, ROOT, ATLAS, CMS, ALICE, DUNE, or 'default'.
+    Supports LHCb1, LHCb2, ROOT, ATLAS, ATLAS1, ATLAS2, CMS, ALICE, DUNE, or 'default'.
     Falls back gracefully if mplhep or style is unavailable.
     """
     import matplotlib
@@ -147,14 +147,13 @@ def apply_plot_style(style: Optional[str] = "default") -> None:
     import matplotlib.pyplot as plt
 
     chosen = (style or "default").strip()
-    if chosen.lower() in ("default", "none", "matplotlib", "standard", ""):
+    if chosen.lower() in ("default", "none", "matplotlib", "standard", "", "lhcb"):
         plt.style.use("default")
         matplotlib.rcParams.update(PHYSICS_RCPARAMS)
     else:
         try:
             import mplhep as hep
             style_map = {
-                "lhcb": hep.style.LHCb,
                 "lhcb1": hep.style.LHCb1,
                 "lhcb2": hep.style.LHCb2,
                 "root": hep.style.ROOT,
@@ -2634,6 +2633,88 @@ def _nominal_decomposition_matches(
     return max_rel <= tol
 
 
+def _aggregate_component_decompositions(
+    decomp_list: List[Dict[str, Any]],
+    mcmc_decomp_list: Optional[List[Dict[str, Any]]] = None,
+) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+    """Sum coherent component intensities, interference, and totals across subwaves."""
+    ref_d = decomp_list[0]
+    sum_total = np.sum([d["total"] for d in decomp_list], axis=0)
+    sum_interf = np.sum([d["interference"] for d in decomp_list], axis=0)
+    sum_comps = []
+    for c_idx, (c_lbl, _) in enumerate(ref_d["components"]):
+        c_sum = np.sum([d["components"][c_idx][1] for d in decomp_list], axis=0)
+        sum_comps.append((c_lbl, c_sum))
+    agg_nom = {
+        "masses": ref_d["masses"],
+        "components": sum_comps,
+        "interference": sum_interf,
+        "total": sum_total,
+    }
+
+    agg_mc = None
+    if mcmc_decomp_list and len(mcmc_decomp_list) == len(decomp_list) and all(d is not None for d in mcmc_decomp_list):
+        n_s = min(d["total"].shape[0] for d in mcmc_decomp_list)
+        if n_s > 0:
+            mc_total = np.sum([d["total"][:n_s] for d in mcmc_decomp_list], axis=0)
+            mc_interf = np.sum([d["interference"][:n_s] for d in mcmc_decomp_list], axis=0)
+            mc_comps = []
+            for c_idx, (c_lbl, _) in enumerate(ref_d["components"]):
+                c_mc_sum = np.sum([d["components"][c_idx][1][:n_s] for d in mcmc_decomp_list], axis=0)
+                mc_comps.append((c_lbl, c_mc_sum))
+            agg_mc = {
+                "masses": ref_d["masses"],
+                "components": mc_comps,
+                "interference": mc_interf,
+                "total": mc_total,
+            }
+
+    return agg_nom, agg_mc
+
+
+def _format_refl_wave_intensity_label(l_val: int, l_sym: str, refl_sign: Optional[str] = None) -> str:
+    """Return formatted LaTeX label for summed L-wave or reflectivity-separated wave intensity."""
+    if refl_sign is None:
+        return rf"${l_sym}$-Wave" if l_val == 0 else rf"${l_sym}$-Wave ($\sum |{l_sym}|^2$)"
+    if l_val == 0:
+        return rf"${l_sym}^{{{refl_sign}}}$ ($|{l_sym}^{{{refl_sign}}}_0|^2$)"
+    return rf"${l_sym}^{{{refl_sign}}}$-Wave ($\sum_m |{l_sym}^{{{refl_sign}}}_m|^2$)"
+
+
+def _apply_top_component_legend(
+    ax: Any,
+    ncol: int = 2,
+    fontsize: float = 6.5,
+    title: Optional[str] = None,
+    title_fontsize: float = 10.5,
+    y_anchor: float = 1.02,
+) -> int:
+    """Place component decomposition legend outside above the plot panel to prevent curve overlap."""
+    handles, labels = ax.get_legend_handles_labels()
+    n_rows = 0
+    if handles:
+        eff_ncol = max(1, min(ncol, len(handles)))
+        n_rows = int(math.ceil(len(handles) / float(eff_ncol)))
+        ax.legend(
+            handles,
+            labels,
+            loc="lower center",
+            bbox_to_anchor=(0.5, y_anchor),
+            ncol=eff_ncol,
+            frameon=True,
+            fontsize=fontsize,
+            columnspacing=0.8,
+            handletextpad=0.4,
+            handlelength=1.4,
+            borderpad=0.35,
+            labelspacing=0.3,
+        )
+    if title is not None:
+        title_pad = (10 + int(round((fontsize + 5.2) * n_rows))) if n_rows > 0 else 6
+        ax.set_title(title, fontsize=title_fontsize, pad=title_pad)
+    return n_rows
+
+
 def _draw_component_decomposition_panel(
     ax: Any,
     masses_grid: np.ndarray,
@@ -2721,6 +2802,7 @@ def plot_amplitudes_and_bands(
 
     effective_style = style or (getattr(config.plotting, "style", "default") if getattr(config, "plotting", None) else "default")
     apply_plot_style(effective_style)
+    mass_xlabel = format_system_mass_label(config)
 
     # Load amplitude data from cache, uproot, or ExportAmplitudes.C
     amp_data = load_or_export_amplitude_data(
@@ -2947,7 +3029,7 @@ def plot_amplitudes_and_bands(
 
             configure_phase_axis(ax_phase)
             ax_phase.axhline(0, color="gray", linestyle="--", linewidth=0.8, alpha=0.6)
-            ax_phase.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=11.5)
+            ax_phase.set_xlabel(mass_xlabel, fontsize=11.5)
             ref_text = format_reference_partial_wave_label(ref_info, phases=phases)
             ax_phase.set_ylabel(rf"Relative Phase $\Delta\Phi$ (Ref Partial-Wave: {ref_text}) [rad]", fontsize=10.5)
             if drew_phase:
@@ -2966,7 +3048,7 @@ def plot_amplitudes_and_bands(
             ax.tick_params(labelbottom=False)
             ax.set_xlabel("")
         else:
-            ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=11.5)
+            ax.set_xlabel(mass_xlabel, fontsize=11.5)
 
         for fmt in formats:
             p = out_dir / f"amplitudes_magnitude_vs_mass.{fmt}"
@@ -3025,7 +3107,7 @@ def plot_amplitudes_and_bands(
 
         configure_phase_axis(ax)
         ax.set_xlim(masses[0] - fit_step * 0.6, masses[-1] + fit_step * 0.6)
-        ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=11.5)
+        ax.set_xlabel(mass_xlabel, fontsize=11.5)
         ref_text = format_reference_partial_wave_label(ref_info, phases=phases)
         ax.set_ylabel(rf"Relative Phase $\Delta\Phi$ (Reference Partial-Wave: {ref_text}) [rad]", fontsize=11.0)
         ax.set_title(f"{config.project.name} - Fitted Relative Phases $\\Delta\\Phi$ (Reference Partial-Wave: {ref_text}, $\\pm$ Sign Ambiguity)", fontsize=11.5, pad=8)
@@ -3050,6 +3132,9 @@ def plot_amplitudes_and_bands(
     dist_dir.mkdir(parents=True, exist_ok=True)
 
     if not only_distributions:
+        decomp_nom_by_k: Dict[str, Dict[str, Any]] = {}
+        decomp_mcmc_by_k: Dict[str, Optional[Dict[str, Any]]] = {}
+
         # --- 3. Individual Amplitude Magnitude & Squared Intensity Plots ---
         for k in sorted(magnitudes):
             y_nom = nominal_amps[k]
@@ -3120,7 +3205,7 @@ def plot_amplitudes_and_bands(
                         ax.fill_between(x_step, lo_68s, hi_68s, color=c_wave, alpha=0.32, label="MCMC 68% CI", zorder=3)
 
             ax.set_xlim(masses[0] - fit_step * 0.6, masses[-1] + fit_step * 0.6)
-            ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=11)
+            ax.set_xlabel(mass_xlabel, fontsize=11)
             ax.set_ylabel(f"Magnitude {label}", fontsize=11)
             ax.set_title(f"{config.project.name} - Amplitude {label}", fontsize=12, pad=8)
             if density_bands and k in mcmc_samples:
@@ -3202,7 +3287,7 @@ def plot_amplitudes_and_bands(
                         ax.fill_between(x_step, lo_68s, hi_68s, color=c_wave, alpha=0.32, label="MCMC 68% CI", zorder=3)
 
             ax.set_xlim(masses[0] - fit_step * 0.6, masses[-1] + fit_step * 0.6)
-            ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=11)
+            ax.set_xlabel(mass_xlabel, fontsize=11)
             ax.set_ylabel(f"Intensity {sqr_label}", fontsize=11)
             ax.set_title(f"{config.project.name} - Intensity {sqr_label}", fontsize=12, pad=8)
             if density_bands and k in mcmc_samples:
@@ -3352,7 +3437,7 @@ def plot_amplitudes_and_bands(
 
                 configure_phase_axis(ax_bot)
                 ax_bot.axhline(0, color="gray", linestyle="--", linewidth=0.8, alpha=0.6)
-                ax_bot.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=11)
+                ax_bot.set_xlabel(mass_xlabel, fontsize=11)
                 ax_bot.set_ylabel(f"Relative Phase {phi_label}\n(Ref Partial-Wave: {ref_lbl_refl}) [rad]", fontsize=10.0)
                 ax_bot.legend(frameon=True, fontsize=8, loc="best", title=f"Ref Partial-Wave: {ref_lbl_refl}", title_fontsize=8.0)
                 if should_show_grid(config):
@@ -3376,6 +3461,8 @@ def plot_amplitudes_and_bands(
                         if mcmc_params
                         else None
                     )
+                    decomp_nom_by_k[k] = decomp_nom
+                    decomp_mcmc_by_k[k] = decomp_mcmc
                     fig, ax = plt.subplots(
                         figsize=(7.2, 4.9), dpi=300,
                         gridspec_kw={"top": 0.91, "bottom": 0.12, "left": 0.13, "right": 0.96},
@@ -3389,10 +3476,15 @@ def plot_amplitudes_and_bands(
                         show_fractions_in_legend=True,
                     )
                     ax.set_xlim(masses[0] - fit_step * 0.6, masses[-1] + fit_step * 0.6)
-                    ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=11)
+                    ax.set_xlabel(mass_xlabel, fontsize=11)
                     ax.set_ylabel(f"Intensity {sqr_label}", fontsize=11)
-                    ax.set_title(f"{config.project.name} - {label} Component Decomposition", fontsize=11.5, pad=8)
-                    ax.legend(frameon=True, fontsize=8.5, loc="best")
+                    _apply_top_component_legend(
+                        ax,
+                        ncol=2,
+                        fontsize=8.2,
+                        title=f"{config.project.name} - {label} Component Decomposition",
+                        title_fontsize=11.5,
+                    )
                     if should_show_grid(config):
                         ax.grid(True, linestyle=":", alpha=0.45)
                     for fmt in formats:
@@ -3400,6 +3492,102 @@ def plot_amplitudes_and_bands(
                         fig.savefig(p_comp, bbox_inches="tight")
                         generated.append(p_comp)
                     plt.close(fig)
+
+        # 3e. Per-L Summed and Reflectivity-Separated Component Decomposition
+        by_l_decomposed_single: Dict[int, List[str]] = {}
+        for k in decomp_nom_by_k:
+            l_val = extract_amplitude_l(k)
+            if l_val is not None:
+                by_l_decomposed_single.setdefault(l_val, []).append(k)
+
+        for l_val, subwaves in sorted(by_l_decomposed_single.items()):
+            l_sym = L_SPECTROSCOPIC.get(l_val, f"L{l_val}")
+            out_wave_name = f"{l_sym}_wave_components" if l_val == 0 else f"{l_sym}_waves_components"
+
+            if len(subwaves) >= 2:
+                agg_nom, agg_mc = _aggregate_component_decompositions(
+                    [decomp_nom_by_k[sw] for sw in subwaves],
+                    [decomp_mcmc_by_k.get(sw) for sw in subwaves],
+                )
+                fig, ax = plt.subplots(
+                    figsize=(7.2, 5.2), dpi=300,
+                    gridspec_kw={"top": 0.80, "bottom": 0.12, "left": 0.13, "right": 0.96},
+                )
+                _draw_component_decomposition_panel(
+                    ax,
+                    agg_nom["masses"],
+                    agg_nom,
+                    mcmc_decomp=agg_mc,
+                    total_label=rf"Total ${l_sym}$-Wave",
+                    show_fractions_in_legend=True,
+                )
+                ax.set_xlim(masses[0] - fit_step * 0.6, masses[-1] + fit_step * 0.6)
+                ax.set_xlabel(mass_xlabel, fontsize=11)
+                ax.set_ylabel(rf"Intensity ${l_sym}$-Wave $\sum |{l_sym}|^2$", fontsize=11)
+                _apply_top_component_legend(
+                    ax,
+                    ncol=2,
+                    fontsize=8.2,
+                    title=f"{config.project.name} - ${l_sym}$-Wave Component Decomposition",
+                    title_fontsize=11.5,
+                )
+                if should_show_grid(config):
+                    ax.grid(True, linestyle=":", alpha=0.45)
+                for fmt in formats:
+                    p_sum_comp = amp_dir / f"{out_wave_name}.{fmt}"
+                    fig.savefig(p_sum_comp, bbox_inches="tight")
+                    generated.append(p_sum_comp)
+                plt.close(fig)
+
+            a_sub = [sw for sw in subwaves if sw.startswith("a_")]
+            b_sub = [sw for sw in subwaves if sw.startswith("b_")]
+            if a_sub and b_sub:
+                refl_panels = [
+                    ("+", r"Positive Reflectivity ($\epsilon = +1$)", a_sub),
+                    ("-", r"Negative Reflectivity ($\epsilon = -1$)", b_sub),
+                ]
+                fig, axes_r = plt.subplots(
+                    1, 2, figsize=(12.6, 5.4), sharex=True, dpi=300,
+                    gridspec_kw={"top": 0.77, "bottom": 0.12, "left": 0.08, "right": 0.98, "wspace": 0.18},
+                )
+                axes_r_list = np.atleast_1d(axes_r)
+                for r_idx, (refl_sign, refl_desc, r_sub) in enumerate(refl_panels):
+                    ax = axes_r_list[r_idx]
+                    agg_r_nom, agg_r_mc = _aggregate_component_decompositions(
+                        [decomp_nom_by_k[sw] for sw in r_sub],
+                        [decomp_mcmc_by_k.get(sw) for sw in r_sub],
+                    )
+                    wave_lbl = _format_refl_wave_intensity_label(l_val, l_sym, refl_sign)
+                    _draw_component_decomposition_panel(
+                        ax,
+                        agg_r_nom["masses"],
+                        agg_r_nom,
+                        mcmc_decomp=agg_r_mc,
+                        total_label=wave_lbl,
+                        show_fractions_in_legend=True,
+                    )
+                    ax.set_xlim(masses[0] - fit_step * 0.6, masses[-1] + fit_step * 0.6)
+                    ax.set_xlabel(mass_xlabel, fontsize=11)
+                    if r_idx == 0:
+                        ax.set_ylabel(rf"Intensity ${l_sym}$-Wave", fontsize=11)
+                    _apply_top_component_legend(
+                        ax,
+                        ncol=2,
+                        fontsize=7.6,
+                        title=refl_desc,
+                        title_fontsize=11.0,
+                    )
+                    if should_show_grid(config):
+                        ax.grid(True, linestyle=":", alpha=0.45)
+                fig.suptitle(
+                    f"{config.project.name} - ${l_sym}$-Wave Component Decomposition by Reflectivity",
+                    fontsize=12, y=0.98,
+                )
+                for fmt in formats:
+                    p_refl_comp = amp_dir / f"{out_wave_name}_refl_separated.{fmt}"
+                    fig.savefig(p_refl_comp, bbox_inches="tight")
+                    generated.append(p_refl_comp)
+                plt.close(fig)
 
         # --- 4. Individual Phase Plots ---
         for k in sorted(phases):
@@ -3452,7 +3640,7 @@ def plot_amplitudes_and_bands(
 
             configure_phase_axis(ax)
             ax.set_xlim(masses[0] - fit_step * 0.6, masses[-1] + fit_step * 0.6)
-            ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=11)
+            ax.set_xlabel(mass_xlabel, fontsize=11)
             ax.set_ylabel(f"Relative Phase {label}\n(Reference Partial-Wave: {ref_lbl_refl}) [rad]", fontsize=10.5)
             ax.set_title(f"{config.project.name} - Relative Phase {label} (Reference Partial-Wave: {ref_lbl_refl}, $\\pm$ Sign Ambiguity)", fontsize=11.5, pad=8)
             ax.axhline(0, color="gray", linestyle="--", linewidth=0.8, alpha=0.6)
@@ -3611,7 +3799,7 @@ def plot_amplitudes_and_bands(
                         if has_phases and ax_phi is not None:
                             ax_int.tick_params(labelbottom=False)
                             ax_int.set_xlabel("")
-                            ax_phi.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=9.5)
+                            ax_phi.set_xlabel(mass_xlabel, fontsize=9.5)
                             ax_phi.tick_params(labelbottom=True)
 
                             # Phase plotting in bottom panel (relative to phase anchor / reference resonance)
@@ -3663,7 +3851,7 @@ def plot_amplitudes_and_bands(
                             if should_show_grid(config):
                                 ax_phi.grid(True, linestyle=":", alpha=0.45)
                         else:
-                            ax_int.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=9.5)
+                            ax_int.set_xlabel(mass_xlabel, fontsize=9.5)
                             ax_int.tick_params(labelbottom=True)
                     else:
                         ax_int = fig.add_subplot(gs_inner[0, c])
@@ -4048,6 +4236,7 @@ def plot_moments_comparison(
 
     effective_style = style or (getattr(config.plotting, "style", "default") if getattr(config, "plotting", None) else "default")
     apply_plot_style(effective_style)
+    mass_xlabel = format_system_mass_label(config)
 
     # Resolve number of lowest chi2 results to draw
     n_lowest = n_lowest_chi2
@@ -4216,7 +4405,7 @@ def plot_moments_comparison(
             pad = fit_mass_step * 0.6
             ax.set_xlim(fit_mass_min - pad, fit_mass_max + pad)
 
-        ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=11.5)
+        ax.set_xlabel(mass_xlabel, fontsize=11.5)
         ax.set_ylabel("Unnormalized Moment", fontsize=11.5)
         ax.set_title(f"{config.project.name} - ${latex_title}$", fontsize=12.5, pad=8)
         ax.legend(frameon=True, fontsize=9.5, loc="best")
@@ -4300,7 +4489,7 @@ def plot_moments_comparison(
                 ax.grid(True, linestyle=":", alpha=0.4)
             ax.tick_params(axis="both", which="major", labelsize=8)
             if (idx + ncols >= K) or (idx >= (nrows - 1) * ncols):
-                ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=9)
+                ax.set_xlabel(mass_xlabel, fontsize=9)
 
         for idx in range(K, len(axes_flat)):
             axes_flat[idx].set_visible(False)
@@ -4390,9 +4579,12 @@ def _draw_overview_grid_cells(
     fit_mass_step: float,
     draw_fits: bool,
     show_grid: bool = False,
+    mass_xlabel: Optional[str] = None,
 ) -> None:
     """Populate grid cells for multi-t-bin moments overview matrix."""
     import numpy as np
+    if not mass_xlabel:
+        mass_xlabel = format_system_mass_label()
     n_r = len(moments_subset)
     n_c = len(sorted_tbins)
     pad = fit_mass_step * 0.6 if (fit_mass_min is not None and fit_mass_max is not None) else 0.024
@@ -4488,7 +4680,7 @@ def _draw_overview_grid_cells(
             if c_idx == 0:
                 ax.set_ylabel(f"${latex_mom}$", fontsize=10.5)
             if r_idx == n_r - 1:
-                ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=8.5)
+                ax.set_xlabel(mass_xlabel, fontsize=8.5)
 
 
 def plot_moments_across_tbins(
@@ -4529,6 +4721,7 @@ def plot_moments_across_tbins(
 
     effective_style = style or (getattr(config.plotting, "style", "default") if getattr(config, "plotting", None) else "default")
     apply_plot_style(effective_style)
+    mass_xlabel = format_system_mass_label(config)
 
     from .cross_section import parse_t_bin_from_string
     from .rundir import get_run_directory
@@ -4790,7 +4983,7 @@ def plot_moments_across_tbins(
             ax.set_title(f"{t_lbl}{chi2_str}", fontsize=9.8, pad=5)
             if should_show_grid(config):
                 ax.grid(True, linestyle=":", alpha=0.45)
-            ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=10)
+            ax.set_xlabel(mass_xlabel, fontsize=10)
             ax.tick_params(axis="both", which="major", labelsize=9)
 
             if idx == 0:
@@ -4843,7 +5036,8 @@ def plot_moments_across_tbins(
                     _draw_overview_grid_cells(
                         axes_p, page_moms, sorted_tbins, t_data,
                         fit_mass_min, fit_mass_max, fit_mass_step, draw_fits,
-                        show_grid=should_show_grid(config)
+                        show_grid=should_show_grid(config),
+                        mass_xlabel=mass_xlabel,
                     )
                     page_num = (page_idx // moms_per_page) + 1
                     fig_p.suptitle(
@@ -4868,7 +5062,8 @@ def plot_moments_across_tbins(
             _draw_overview_grid_cells(
                 axes_full, overview_moments, sorted_tbins, t_data,
                 fit_mass_min, fit_mass_max, fit_mass_step, draw_fits,
-                show_grid=should_show_grid(config)
+                show_grid=should_show_grid(config),
+                mass_xlabel=mass_xlabel,
             )
             fig_full.suptitle(
                 f"{config.project.name} - Moments vs Mass Across All $-t$ Bins",
@@ -5530,6 +5725,7 @@ def plot_spd_total_intensity_vs_t(
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
     show_grid = should_show_grid(config)
+    mass_xlabel = format_system_mass_label(config)
 
     l_vals = sorted(set(extract_amplitude_l(k) for k in magnitudes if extract_amplitude_l(k) is not None))
     if not l_vals:
@@ -5956,7 +6152,7 @@ def plot_spd_total_intensity_vs_t(
             )
 
         ax.set_xlim(masses[0] - fit_mass_step * 0.6, masses[-1] + fit_mass_step * 0.6)
-        ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=10.5)
+        ax.set_xlabel(mass_xlabel, fontsize=10.5)
         ax.set_title(t_lbl, fontsize=11, pad=6)
         if idx == 0:
             ax.set_ylabel("Intensity $|V|^2$ (Total Reflectivity)", fontsize=10.5)
@@ -6076,7 +6272,7 @@ def plot_spd_total_intensity_vs_t(
                 if r_idx == 0:
                     ax.set_title(t_lbl, fontsize=11.0, pad=6)
                 if r_idx == n_r - 1:
-                    ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=10.5)
+                    ax.set_xlabel(mass_xlabel, fontsize=10.5)
                 if c_idx == 0:
                     ax.set_ylabel(f"Intensity $|V|^2$\n{refl_desc}", fontsize=10.0)
                     ax.ticklabel_format(axis="y", style="sci", scilimits=(-3, 4), useMathText=True)
@@ -6290,6 +6486,7 @@ def plot_amplitudes_across_tbins(
 
     effective_style = style or (getattr(config.plotting, "style", "default") if getattr(config, "plotting", None) else "default")
     apply_plot_style(effective_style)
+    mass_xlabel = format_system_mass_label(config)
 
     from .cross_section import parse_t_bin_from_string
     from .rundir import get_run_directory
@@ -6488,7 +6685,7 @@ def plot_amplitudes_across_tbins(
                         ax.fill_between(x_step, lo_68s, hi_68s, color="black", alpha=0.32, label="MCMC 68% CI", zorder=3)
 
             ax.set_xlim(masses[0] - fit_mass_step * 0.6, masses[-1] + fit_mass_step * 0.6)
-            ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=10.5)
+            ax.set_xlabel(mass_xlabel, fontsize=10.5)
             ax.set_title(t_lbl, fontsize=11, pad=6)
             if idx == 0:
                 ax.set_ylabel(f"Intensity {sqr_label}", fontsize=11)
@@ -6584,7 +6781,7 @@ def plot_amplitudes_across_tbins(
             configure_phase_axis(ax)
             ax.axhline(0, color="gray", linestyle="--", linewidth=0.8, alpha=0.6)
             ax.set_xlim(masses[0] - fit_mass_step * 0.6, masses[-1] + fit_mass_step * 0.6)
-            ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=10.5)
+            ax.set_xlabel(mass_xlabel, fontsize=10.5)
             ax.set_title(t_lbl, fontsize=11, pad=6)
             if idx == 0:
                 ax.set_ylabel(f"Relative Phase {phi_label}\n(Reference Partial-Wave: {ref_lbl_str}) [rad]", fontsize=10.0)
@@ -6709,7 +6906,7 @@ def plot_amplitudes_across_tbins(
                         ax.fill_between(x_step, lo_68s, hi_68s, color="black", alpha=0.32, label="MCMC 68% CI", zorder=3)
 
             ax.set_xlim(masses[0] - fit_mass_step * 0.6, masses[-1] + fit_mass_step * 0.6)
-            ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=10.5)
+            ax.set_xlabel(mass_xlabel, fontsize=10.5)
             ax.set_title(t_lbl, fontsize=11, pad=6)
             if idx == 0:
                 ax.set_ylabel(f"Intensity {title_name}", fontsize=11)
@@ -6807,7 +7004,7 @@ def plot_amplitudes_across_tbins(
                     ax.step(masses, y_w, where="mid", linestyle=ls, linewidth=1.6, color="black", label=sqr_label, zorder=4)
 
         ax.set_xlim(masses[0] - fit_mass_step * 0.6, masses[-1] + fit_mass_step * 0.6)
-        ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=10.5)
+        ax.set_xlabel(mass_xlabel, fontsize=10.5)
         ax.set_title(t_lbl, fontsize=11, pad=6)
         if idx == 0:
             ax.set_ylabel("Intensity $|V|^2$", fontsize=11)
@@ -6910,7 +7107,10 @@ def plot_amplitudes_across_tbins(
         for k in decomposable_keys:
             sqr_label = format_amplitude_squared_label(k)
             label = format_amplitude_label(k)
-            fig, axes = plt.subplots(1, n_cols, figsize=(fig_width, fig_height), sharey=sharey, dpi=300)
+            fig, axes = plt.subplots(
+                1, n_cols, figsize=(fig_width, fig_height + 0.95), sharey=sharey, dpi=300,
+                gridspec_kw={"top": 0.72, "bottom": 0.12, "left": 0.06, "right": 0.99, "wspace": 0.16},
+            )
             axes_list = np.atleast_1d(axes)
             for idx, t_name in enumerate(sorted_tbins):
                 ax = axes_list[idx]
@@ -6928,17 +7128,21 @@ def plot_amplitudes_across_tbins(
                         total_label=f"Total {sqr_label}",
                         show_fractions_in_legend=True,
                     )
-                    ax.legend(frameon=True, fontsize=7.2, loc="best")
+                _apply_top_component_legend(
+                    ax,
+                    ncol=2,
+                    fontsize=6.3,
+                    title=t_lbl,
+                    title_fontsize=10.5,
+                )
                 ax.set_xlim(masses_t[0] - fit_mass_step * 0.6, masses_t[-1] + fit_mass_step * 0.6)
-                ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=10.5)
-                ax.set_title(t_lbl, fontsize=11, pad=6)
+                ax.set_xlabel(mass_xlabel, fontsize=10.5)
                 if idx == 0:
                     ax.set_ylabel(f"Intensity {sqr_label}", fontsize=11)
                 if should_show_grid(config):
                     ax.grid(True, linestyle=":", alpha=0.45)
 
             fig.suptitle(f"{config.project.name} - {label} Component Decomposition vs $-t$", fontsize=12, y=0.98)
-            fig.tight_layout(rect=[0, 0, 1, 0.95])
             for fmt in formats:
                 p_comp_t = indiv_dir / f"{k}_components_vs_t.{fmt}"
                 fig.savefig(p_comp_t, bbox_inches="tight")
@@ -6953,81 +7157,133 @@ def plot_amplitudes_across_tbins(
                 by_l_decomposed.setdefault(l_val, []).append(k)
 
         for l_val, subwaves in sorted(by_l_decomposed.items()):
-            if len(subwaves) < 2:
-                continue
             l_sym = L_SPECTROSCOPIC.get(l_val, f"L{l_val}")
-            fig, axes = plt.subplots(1, n_cols, figsize=(fig_width, fig_height), sharey=sharey, dpi=300)
-            axes_list = np.atleast_1d(axes)
-            for idx, t_name in enumerate(sorted_tbins):
-                ax = axes_list[idx]
-                t_info = t_data[t_name]
-                t_lbl = t_info.get("label", t_info.get("name", t_name))
-                masses_t = t_info["masses"]
-                avail_sub = [sw for sw in subwaves if t_name in comp_evals_by_t_k[sw]]
-                if avail_sub:
-                    ref_d = comp_evals_by_t_k[avail_sub[0]][t_name]
-                    sum_total = np.sum([comp_evals_by_t_k[sw][t_name]["total"] for sw in avail_sub], axis=0)
-                    sum_interf = np.sum([comp_evals_by_t_k[sw][t_name]["interference"] for sw in avail_sub], axis=0)
-                    sum_comps = []
-                    for c_idx, (c_lbl, _) in enumerate(ref_d["components"]):
-                        c_sum = np.sum(
-                            [comp_evals_by_t_k[sw][t_name]["components"][c_idx][1] for sw in avail_sub],
-                            axis=0,
+            out_wave_name = f"{l_sym}_wave_components" if l_val == 0 else f"{l_sym}_waves_components"
+
+            if len(subwaves) >= 2:
+                fig, axes = plt.subplots(
+                    1, n_cols, figsize=(fig_width, fig_height + 0.95), sharey=sharey, dpi=300,
+                    gridspec_kw={"top": 0.72, "bottom": 0.12, "left": 0.06, "right": 0.99, "wspace": 0.16},
+                )
+                axes_list = np.atleast_1d(axes)
+                for idx, t_name in enumerate(sorted_tbins):
+                    ax = axes_list[idx]
+                    t_info = t_data[t_name]
+                    t_lbl = t_info.get("label", t_info.get("name", t_name))
+                    masses_t = t_info["masses"]
+                    avail_sub = [sw for sw in subwaves if t_name in comp_evals_by_t_k[sw]]
+                    if avail_sub:
+                        avail_mc = [sw for sw in avail_sub if t_name in comp_mcmc_by_t_k[sw]]
+                        mcmc_list = (
+                            [comp_mcmc_by_t_k[sw][t_name] for sw in avail_sub]
+                            if len(avail_mc) == len(avail_sub)
+                            else None
                         )
-                        sum_comps.append((c_lbl, c_sum))
-                    agg_nom = {
-                        "masses": ref_d["masses"],
-                        "components": sum_comps,
-                        "interference": sum_interf,
-                        "total": sum_total,
-                    }
-
-                    agg_mc = None
-                    avail_mc = [sw for sw in avail_sub if t_name in comp_mcmc_by_t_k[sw]]
-                    if len(avail_mc) == len(avail_sub):
-                        n_s = min(comp_mcmc_by_t_k[sw][t_name]["total"].shape[0] for sw in avail_sub)
-                        if n_s > 0:
-                            mc_total = np.sum([comp_mcmc_by_t_k[sw][t_name]["total"][:n_s] for sw in avail_sub], axis=0)
-                            mc_interf = np.sum([comp_mcmc_by_t_k[sw][t_name]["interference"][:n_s] for sw in avail_sub], axis=0)
-                            mc_comps = []
-                            for c_idx, (c_lbl, _) in enumerate(ref_d["components"]):
-                                c_mc_sum = np.sum(
-                                    [comp_mcmc_by_t_k[sw][t_name]["components"][c_idx][1][:n_s] for sw in avail_sub],
-                                    axis=0,
-                                )
-                                mc_comps.append((c_lbl, c_mc_sum))
-                            agg_mc = {
-                                "masses": ref_d["masses"],
-                                "components": mc_comps,
-                                "interference": mc_interf,
-                                "total": mc_total,
-                            }
-
-                    _draw_component_decomposition_panel(
+                        agg_nom, agg_mc = _aggregate_component_decompositions(
+                            [comp_evals_by_t_k[sw][t_name] for sw in avail_sub],
+                            mcmc_list,
+                        )
+                        _draw_component_decomposition_panel(
+                            ax,
+                            agg_nom["masses"],
+                            agg_nom,
+                            mcmc_decomp=agg_mc,
+                            total_label=rf"Total ${l_sym}$-Wave",
+                            show_fractions_in_legend=True,
+                        )
+                    _apply_top_component_legend(
                         ax,
-                        agg_nom["masses"],
-                        agg_nom,
-                        mcmc_decomp=agg_mc,
-                        total_label=rf"Total ${l_sym}$-Wave",
-                        show_fractions_in_legend=True,
+                        ncol=2,
+                        fontsize=6.3,
+                        title=t_lbl,
+                        title_fontsize=10.5,
                     )
-                    ax.legend(frameon=True, fontsize=7.2, loc="best")
-                ax.set_xlim(masses_t[0] - fit_mass_step * 0.6, masses_t[-1] + fit_mass_step * 0.6)
-                ax.set_xlabel(r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$", fontsize=10.5)
-                ax.set_title(t_lbl, fontsize=11, pad=6)
-                if idx == 0:
-                    ax.set_ylabel(rf"Intensity ${l_sym}$-Wave $\sum |{l_sym}|^2$", fontsize=11)
-                if should_show_grid(config):
-                    ax.grid(True, linestyle=":", alpha=0.45)
+                    ax.set_xlim(masses_t[0] - fit_mass_step * 0.6, masses_t[-1] + fit_mass_step * 0.6)
+                    ax.set_xlabel(mass_xlabel, fontsize=10.5)
+                    if idx == 0:
+                        ax.set_ylabel(rf"Intensity ${l_sym}$-Wave $\sum |{l_sym}|^2$", fontsize=11)
+                    if should_show_grid(config):
+                        ax.grid(True, linestyle=":", alpha=0.45)
 
-            fig.suptitle(f"{config.project.name} - ${l_sym}$-Wave Component Decomposition vs $-t$", fontsize=12, y=0.98)
-            fig.tight_layout(rect=[0, 0, 1, 0.95])
-            out_wave_name = f"{l_sym}_wave_components_vs_t" if l_val == 0 else f"{l_sym}_waves_components_vs_t"
-            for fmt in formats:
-                p_wave_comp = out_dir / f"{out_wave_name}.{fmt}"
-                fig.savefig(p_wave_comp, bbox_inches="tight")
-                generated.append(p_wave_comp)
-            plt.close(fig)
+                fig.suptitle(f"{config.project.name} - ${l_sym}$-Wave Component Decomposition vs $-t$", fontsize=12, y=0.98)
+                for fmt in formats:
+                    p_wave_comp = out_dir / f"{out_wave_name}_vs_t.{fmt}"
+                    fig.savefig(p_wave_comp, bbox_inches="tight")
+                    generated.append(p_wave_comp)
+                plt.close(fig)
+
+            # 7c. Reflectivity-separated component decomposition per L (2 x N_tbins: epsilon = +1 top, epsilon = -1 bottom)
+            a_sub = [sw for sw in subwaves if sw.startswith("a_")]
+            b_sub = [sw for sw in subwaves if sw.startswith("b_")]
+            refl_rows: List[Tuple[str, str, List[str]]] = []
+            if a_sub:
+                refl_rows.append(("+", r"Positive Reflectivity ($\epsilon = +1$)", a_sub))
+            if b_sub:
+                refl_rows.append(("-", r"Negative Reflectivity ($\epsilon = -1$)", b_sub))
+
+            if len(refl_rows) >= 2:
+                n_r = len(refl_rows)
+                fig_r, axes_r = plt.subplots(
+                    n_r, n_cols,
+                    figsize=(fig_width, max(fig_height * 2.05, 8.2)),
+                    sharex=True, sharey=sharey, dpi=300,
+                    gridspec_kw={"top": 0.81, "bottom": 0.08, "left": 0.06, "right": 0.99, "hspace": 0.40, "wspace": 0.16},
+                )
+                axes_r_arr = np.atleast_2d(axes_r)
+                if axes_r_arr.shape != (n_r, n_cols):
+                    axes_r_arr = axes_r_arr.reshape(n_r, n_cols)
+
+                for r_idx, (refl_sign, refl_desc, r_sub) in enumerate(refl_rows):
+                    wave_lbl = _format_refl_wave_intensity_label(l_val, l_sym, refl_sign)
+                    for idx, t_name in enumerate(sorted_tbins):
+                        ax = axes_r_arr[r_idx, idx]
+                        t_info = t_data[t_name]
+                        t_lbl = t_info.get("label", t_info.get("name", t_name))
+                        masses_t = t_info["masses"]
+                        avail_r = [sw for sw in r_sub if t_name in comp_evals_by_t_k[sw]]
+                        if avail_r:
+                            avail_r_mc = [sw for sw in avail_r if t_name in comp_mcmc_by_t_k[sw]]
+                            mcmc_r_list = (
+                                [comp_mcmc_by_t_k[sw][t_name] for sw in avail_r]
+                                if len(avail_r_mc) == len(avail_r)
+                                else None
+                            )
+                            agg_r_nom, agg_r_mc = _aggregate_component_decompositions(
+                                [comp_evals_by_t_k[sw][t_name] for sw in avail_r],
+                                mcmc_r_list,
+                            )
+                            _draw_component_decomposition_panel(
+                                ax,
+                                agg_r_nom["masses"],
+                                agg_r_nom,
+                                mcmc_decomp=agg_r_mc,
+                                total_label=wave_lbl,
+                                show_fractions_in_legend=True,
+                            )
+                        _apply_top_component_legend(
+                            ax,
+                            ncol=2,
+                            fontsize=6.2,
+                            title=t_lbl if r_idx == 0 else None,
+                            title_fontsize=10.5,
+                        )
+                        ax.set_xlim(masses_t[0] - fit_mass_step * 0.6, masses_t[-1] + fit_mass_step * 0.6)
+                        if r_idx == n_r - 1:
+                            ax.set_xlabel(mass_xlabel, fontsize=10.5)
+                        if idx == 0:
+                            ax.set_ylabel(f"{wave_lbl}\n{refl_desc}", fontsize=9.8)
+                        if should_show_grid(config):
+                            ax.grid(True, linestyle=":", alpha=0.45)
+
+                fig_r.suptitle(
+                    f"{config.project.name} - ${l_sym}$-Wave Component Decomposition by Reflectivity vs $-t$",
+                    fontsize=12, y=0.97,
+                )
+                for fmt in formats:
+                    p_refl_comp_t = out_dir / f"{out_wave_name}_refl_separated_vs_t.{fmt}"
+                    fig_r.savefig(p_refl_comp_t, bbox_inches="tight")
+                    generated.append(p_refl_comp_t)
+                plt.close(fig_r)
     except Exception as e:
         print(f"[WARNING] Could not generate component decomposition vs -t plots: {e}")
 

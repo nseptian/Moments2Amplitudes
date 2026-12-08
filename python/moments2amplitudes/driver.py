@@ -1217,6 +1217,16 @@ def execute_root_command(
     return ret_code, log_content
 
 
+def _cleanup_empty_gen_bru_amps(macro_path: Path) -> None:
+    """Remove BruFit's unused empty genBruAmps directory created during macro execution."""
+    gen_dir = macro_path.parent / "genBruAmps"
+    if gen_dir.is_dir():
+        try:
+            gen_dir.rmdir()
+        except OSError:
+            pass
+
+
 def run_multi_start(
     config: FitConfig,
     n_starts: Optional[int] = None,
@@ -1368,25 +1378,28 @@ def run_multi_start(
     start_time = time.time()
     completed = 0
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=threads) as executor:
-        future_map = {executor.submit(run_seed_task, s): s for s in seeds}
-        for future in concurrent.futures.as_completed(future_map):
-            res = future.result()
-            results.append(res)
-            completed += 1
-            if res.get("skipped"):
-                status_tag = "CACHED"
-            elif res.get("at_limit") and not res["is_valid"]:
-                status_tag = "FAIL (AT_LIMIT)"
-            elif res["is_valid"] and res["status"] == 0:
-                status_tag = "CONVERGED"
-            else:
-                status_tag = "FAIL"
-            prefix = f"{tag} " if tag else ""
-            print(
-                f"{prefix}[{completed:3d}/{starts:3d}] Seed {res['seed']:4d} | "
-                f"Chi2: {res['chi2']:10.2f} | Status: {status_tag} ({res['status']})"
-            )
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=threads) as executor:
+            future_map = {executor.submit(run_seed_task, s): s for s in seeds}
+            for future in concurrent.futures.as_completed(future_map):
+                res = future.result()
+                results.append(res)
+                completed += 1
+                if res.get("skipped"):
+                    status_tag = "CACHED"
+                elif res.get("at_limit") and not res["is_valid"]:
+                    status_tag = "FAIL (AT_LIMIT)"
+                elif res["is_valid"] and res["status"] == 0:
+                    status_tag = "CONVERGED"
+                else:
+                    status_tag = "FAIL"
+                prefix = f"{tag} " if tag else ""
+                print(
+                    f"{prefix}[{completed:3d}/{starts:3d}] Seed {res['seed']:4d} | "
+                    f"Chi2: {res['chi2']:10.2f} | Status: {status_tag} ({res['status']})"
+                )
+    finally:
+        _cleanup_empty_gen_bru_amps(macro_path)
 
     elapsed = time.time() - start_time
     current_valid = [r for r in results if r["is_valid"] and not r.get("at_limit", False) and r["status"] == 0 and r["chi2"] < 1e8]
@@ -1819,13 +1832,16 @@ def run_mcmc_propagation(
         return {"worker_id": wid, "ret_code": ret_code, "output_file": out_root, "entries": n_draws}
 
     start_time = time.time()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
-        futures = [executor.submit(run_worker_task, task) for task in worker_tasks]
-        for f in concurrent.futures.as_completed(futures):
-            res = f.result()
-            print(f"{tag}[Worker {res['worker_id']}] Completed {res['entries']} entries (exit {res['ret_code']})")
-            if Path(res["output_file"]).is_file():
-                worker_outputs.append(res["output_file"])
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = [executor.submit(run_worker_task, task) for task in worker_tasks]
+            for f in concurrent.futures.as_completed(futures):
+                res = f.result()
+                print(f"{tag}[Worker {res['worker_id']}] Completed {res['entries']} entries (exit {res['ret_code']})")
+                if Path(res["output_file"]).is_file():
+                    worker_outputs.append(res["output_file"])
+    finally:
+        _cleanup_empty_gen_bru_amps(macro_path)
 
     elapsed = time.time() - start_time
     print(f"\n{tag}[OK] All MCMC workers finished in {elapsed:.1f}s.")

@@ -26,7 +26,6 @@ class TestDriverMacro(unittest.TestCase):
             "configs/s_flatte_d_bw.yaml",
             "configs/s_piecewise_d_bw.yaml",
             "configs/a2CS_SFlattePoly_PBreitWigner_DTwoBreitWigner.yaml",
-            "configs/a2CS_SFlattePoly_PBreitWigner_DTwoBreitWigner_Barrier.yaml",
             "configs/a2CS_SPD_Kinematic_Barrier.yaml",
         ]
 
@@ -155,7 +154,7 @@ class TestDriverMacro(unittest.TestCase):
         self.assertIn("fitter.FitMCMCTree(paramManager, moms, outFile, startEntry, nEntriesToFit, stride, outDir);", content)
 
     def test_macro_generation_barrier_breit_wigner(self):
-        cfg = load_config(Path("configs/a2CS_D_BreitWigner_Kinematic.yaml"))
+        cfg = load_config(Path("configs/a2CS_D_BreitWigner.yaml"))
         d_wave = next(w for w in cfg.waves if w.l == 2)
         d_wave.formula = "sqrt(rho_etapi) * barrier_bw_etapi(k, M, width, 2)"
         macro_path = self.temp_dir / "macro_test_barrier_bw.C"
@@ -338,7 +337,7 @@ class TestDriverMacro(unittest.TestCase):
         self.assertFalse(kwargs["only_propagated"])
 
     def test_macro_generation_gaussian_constraints_single_and_two_bw(self):
-        cfg = load_config(Path("configs/a2CS_SPiecewise_DBreitWigner_Kinematic.yaml"))
+        cfg = load_config(Path("configs/a2CS_SPiecewise_DBreitWigner.yaml"))
         d_wave = next(w for w in cfg.waves if w.l == 2)
         d_wave.resonances[0].gaussian_constraints = {
             "mass": [1.3182, 0.0006],
@@ -516,6 +515,23 @@ waves:
         self.assertIn("mdRule_2.couplingMax = 120.0;", content)
         self.assertIn('paramManager.SetGaussianConstraint("MD_shared_a2_1320_1700_Mass2", 1.706, 0.014)', content)
         self.assertIn('paramManager.SetGaussianConstraint("MD_shared_a2_1320_1700_Width2", 0.38, 0.055)', content)
+
+    def test_cleanup_empty_gen_bru_amps(self):
+        from moments2amplitudes.driver import _cleanup_empty_gen_bru_amps
+
+        macro_path = self.temp_dir / "worker.C"
+        gen_dir = self.temp_dir / "genBruAmps"
+        gen_dir.mkdir()
+        _cleanup_empty_gen_bru_amps(macro_path)
+        self.assertFalse(gen_dir.exists())
+
+        # Non-empty directory must be preserved
+        gen_dir.mkdir()
+        toy_file = gen_dir / "Toy0.root"
+        toy_file.touch()
+        _cleanup_empty_gen_bru_amps(macro_path)
+        self.assertTrue(gen_dir.exists())
+        self.assertTrue(toy_file.exists())
 
 
 if __name__ == "__main__":
