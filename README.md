@@ -78,7 +78,7 @@ pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type overlay
 pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type angular
 ```
 
-You can also invoke the standalone launcher `./run_momentfit.py --config configs/momentfit_nominal.yaml` or run Stage 3 directly via `bash macros/RunMomentFit.sh --config configs/momentfit_nominal.yaml`.
+You can also invoke the standalone launcher `./python/run_momentfit.py --config configs/momentfit_nominal.yaml` or run Stage 3 directly via `bash macros/RunMomentFit.sh --config configs/momentfit_nominal.yaml`.
 
 See **[`docs/MOMENTFIT.md`](docs/MOMENTFIT.md)** for full stage details, covariance regularization parameters, ESS convergence criteria, binner recovery, and CLI options.
 

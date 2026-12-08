@@ -964,7 +964,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
             "A configuration file is required.\n"
             "Usage:\n"
             "  pixi run momentfit <config.yaml> [options]\n"
-            "  python run_momentfit.py <config.yaml> [options]\n"
+            "  python python/run_momentfit.py <config.yaml> [options]\n"
             "Example:\n"
             "  pixi run momentfit configs/momentfit_nominal.yaml"
         )

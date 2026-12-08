@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """
-Top-level executable launcher for the MomentFit Analysis Workflow.
+Executable launcher for the MomentFit Analysis Workflow.
 
 Stages executed in order:
-  1. Linear algebra moments calculation (Moments.Main)
+  1. Linear algebra moments calculation (Moments)
   2. Export moments value and covariance (SPD regularization for BruFit)
   3. MomentFit with BruFit MCMC using fixed covariance from linear algebra
+  4. Stage 4 moment and angular distribution plotting
 
 Can be invoked directly:
-  ./run_momentfit.py --config configs/momentfit_nominal.yaml
+  ./python/run_momentfit.py --config configs/momentfit_nominal.yaml
 or via pixi:
   pixi run momentfit --config configs/momentfit_nominal.yaml
 """
@@ -23,7 +24,7 @@ from pathlib import Path
 
 
 def _is_inside_pixi_or_has_root() -> bool:
-    """Checks if we are already inside a working ROOT / Moments.Main environment."""
+    """Checks if we are already inside a working ROOT / Moments environment."""
     try:
         import ROOT
         # Check that TMatrixDSym is available
@@ -34,8 +35,8 @@ def _is_inside_pixi_or_has_root() -> bool:
 
 
 def main():
-    repo_root = Path(__file__).resolve().parent
-    python_dir = repo_root / "python"
+    python_dir = Path(__file__).resolve().parent
+    repo_root = python_dir.parent
     if str(python_dir) not in sys.path:
         sys.path.insert(0, str(python_dir))
 
