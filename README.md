@@ -43,7 +43,7 @@ cd Moments2Amplitudes
 ./install.sh
 ```
 
-Once installed, commands run via `pixi run mom2amp ...` / `pixi run momentfit ...` (or directly inside `pixi shell`), and paths resolve in order from YAML `environment:` overrides → [`.env`](.env.example) → `.deps/{root,brufit,moments}` softlinks → shell environment (or [`set_env.sh`](set_env.sh)).
+Once installed, commands run via `pixi run mom2amp ...` / `pixi run momentfit ...` (or directly inside `pixi shell`), and paths resolve in order from YAML `environment:` overrides → [`.env`](.env.example) → `.deps/{root,brufit,moments}` softlinks → shell environment.
 
 ---
 

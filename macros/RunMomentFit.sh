@@ -663,13 +663,14 @@ if [ -n "$CONFIG_FILE" ]; then
 fi
 
 if [ -z "$BRUFIT" ]; then
-    CURRENT_DIR="$(pwd)"
-    if [ -f "$SCRIPT_DIR/../set_env.sh" ]; then
-        source "$SCRIPT_DIR/../set_env.sh"
-    elif [ -d "$SCRIPT_DIR/../.deps/brufit" ]; then
+    if [ -f "$SCRIPT_DIR/../.env" ]; then
+        set -a
+        source "$SCRIPT_DIR/../.env"
+        set +a
+    fi
+    if [ -z "$BRUFIT" ] && [ -d "$SCRIPT_DIR/../.deps/brufit" ]; then
         export BRUFIT="$(cd "$SCRIPT_DIR/../.deps/brufit" && pwd)"
     fi
-    cd "$CURRENT_DIR" 2>/dev/null || true
 fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
