@@ -316,6 +316,8 @@ class PlottingConfig:
     plot_linear_algebra: bool = True  # Plot linear algebra unnormalized moments vs mass
     plot_mcmc: bool = True            # Plot BruFit MCMC unnormalized moments vs mass
     plot_overlay: bool = True         # Overlay linear algebra and MCMC on top of each other
+    plot_angular: bool = True         # Plot angular distributions (cosTheta, phi, Phi) comparing Data vs Fit
+    plot_angular_bins: bool = True    # Also save per-mass-bin 3-angle Data vs Fit + Pull figures
     mcmc_results_dir: Optional[str] = None
     mcmc_results_layout: str = "nested"
     mcmc_results_filename: str = "ResultsBruMcmcFixedCovariance.root"

@@ -17,7 +17,15 @@ from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
+from ..schema import format_system_mass_label
 from .config import MomentFitConfig
+
+
+def _resolve_momentfit_mass_axis_label(cfg: MomentFitConfig) -> str:
+    """Resolve matplotlib mass-axis label from the configured analysis system and unit."""
+    mass_cfg = getattr(getattr(cfg, "analysis", None), "mass_binning", None)
+    unit = getattr(mass_cfg, "unit", None) if mass_cfg is not None else None
+    return format_system_mass_label(cfg, symbol="m", style="subscript", unit=unit)
 
 print = functools.partial(print, flush=True)
 
@@ -350,6 +358,632 @@ def load_mcmc_moments(
 
 class _RootSchemaError(ValueError):
     """Validation error for missing trees or branches (bypasses reader fallback)."""
+
+
+class _RootUnavailableError(ImportError):
+    """Raised when PyROOT cannot be imported to inspect ROOT TCanvas objects."""
+
+
+_ANGULAR_VAR_ORDER = ("costheta", "phi", "Phi")
+
+
+def _classify_angular_canvas_name(name: str) -> Optional[str]:
+    """Map a BruFit TCanvas name to 'costheta', 'phi', or 'Phi' (ignoring Pol)."""
+    if not name:
+        return None
+    tail = name.split("__", 1)[-1] if "__" in name else name
+    if re.search(r"(?:^|_)Pol(?:$|_)", tail) or tail.lower() == "pol":
+        return None
+    lower_tail = tail.lower()
+    if "costheta" in lower_tail:
+        return "costheta"
+    if tail == "Phi" or re.search(r"(?:^|_)Phi(?:$|_)", tail):
+        return "Phi"
+    if re.search(r"(?:^|_)phi(?:$|_)", tail) or "phi_" in lower_tail:
+        return "phi"
+    return None
+
+
+def _angular_var_metadata(cfg: MomentFitConfig) -> Dict[str, Dict[str, Any]]:
+    """Return display labels, file stems, and axis limits for the 3 decay/polarization angles."""
+    frame_raw = str(getattr(getattr(cfg, "analysis", None), "frame", "GJ") or "GJ").strip().upper()
+    frame_tag = "HF" if frame_raw in ("HF", "HEL", "HELICITY") else "GJ"
+    return {
+        "costheta": {
+            "stem": "cosTheta",
+            "xlabel": rf"$\cos\theta_{{\mathrm{{{frame_tag}}}}}$",
+            "title": rf"$\cos\theta_{{\mathrm{{{frame_tag}}}}}$",
+            "xlim": (-1.0, 1.0),
+        },
+        "phi": {
+            "stem": "phi",
+            "xlabel": rf"$\phi_{{\mathrm{{{frame_tag}}}}}$ [rad]",
+            "title": rf"$\phi_{{\mathrm{{{frame_tag}}}}}$",
+            "xlim": (-np.pi, np.pi),
+        },
+        "Phi": {
+            "stem": "Phi",
+            "xlabel": r"$\Phi$ [rad]",
+            "title": r"$\Phi$",
+            "xlim": (-np.pi, np.pi),
+        },
+    }
+
+
+def _resolve_mcmc_mass_result_files(
+    cfg: MomentFitConfig,
+    tbin: str,
+    max_l: int,
+) -> List[Tuple[float, Path]]:
+    """Resolve sorted (mass_center, root_file_path) pairs for a (tbin, max_l) fit group."""
+    p_cfg = cfg.plotting
+    mass_cfg = cfg.analysis.mass_binning
+    preferred_fname = getattr(p_cfg, "mcmc_results_filename", "ResultsBruMcmcFixedCovariance.root")
+    ext_dir = getattr(p_cfg, "mcmc_results_dir", None)
+    results: List[Tuple[float, Path]] = []
+
+    if ext_dir:
+        results_dir = Path(ext_dir)
+        layout = getattr(p_cfg, "mcmc_results_layout", "nested")
+        for idx in range(mass_cfg.n_bins):
+            mass = mass_cfg.get_bin_center(idx)
+            if layout == "flat_mass_t":
+                mass_dir = results_dir / f"{mass_cfg.variable}{mass:.6f}_{tbin}_"
+            else:
+                mass_dir = results_dir / tbin / f"{mass_cfg.variable}{mass:.6f}_"
+            cand = mass_dir / preferred_fname
+            if cand.is_file():
+                results.append((float(mass), cand))
+        results.sort(key=lambda item: item[0])
+        return results
+
+    m_min = mass_cfg.min
+    m_max = mass_cfg.max
+    tbin_dir = Path(cfg.moment_fit.get_run_dir(max_l, m_min, m_max)) / tbin
+    if not tbin_dir.is_dir():
+        return results
+
+    mass_var = getattr(mass_cfg, "variable", "Mpi0eta") or "Mpi0eta"
+    dir_pat = re.compile(rf"^(?:{re.escape(mass_var)}|Mpi0eta)([0-9]+(?:\.[0-9]+)?)_?$")
+    cand_names = []
+    for name in (preferred_fname, "ResultsBruMcmcFixedCovariance.root", "ResultsBruMcmcCovariance.root"):
+        if name and name not in cand_names:
+            cand_names.append(name)
+
+    for sub in tbin_dir.iterdir():
+        if not sub.is_dir() or ".bak" in sub.name:
+            continue
+        match = dir_pat.fullmatch(sub.name)
+        if not match:
+            continue
+        mass_val = float(match.group(1))
+        for fname in cand_names:
+            fpath = sub / fname
+            if fpath.is_file():
+                results.append((mass_val, fpath))
+                break
+
+    results.sort(key=lambda item: item[0])
+    return results
+
+
+def _extract_root_primitive_series(obj: Any, ROOT: Any) -> Optional[Dict[str, np.ndarray]]:
+    """Extract x/y arrays (and asymmetric errors when available) from a TGraph/RooHist/RooCurve/TH1."""
+    if isinstance(obj, ROOT.TGraph):
+        n_pts = int(obj.GetN())
+        if n_pts <= 0:
+            return None
+        x_buf = obj.GetX()
+        y_buf = obj.GetY()
+        xs = np.array([float(x_buf[i]) for i in range(n_pts)], dtype=np.float64)
+        ys = np.array([float(y_buf[i]) for i in range(n_pts)], dtype=np.float64)
+        if isinstance(obj, ROOT.TGraphAsymmErrors) or hasattr(obj, "GetErrorYlow"):
+            ey_lo = np.array([max(0.0, float(obj.GetErrorYlow(i))) for i in range(n_pts)], dtype=np.float64)
+            ey_hi = np.array([max(0.0, float(obj.GetErrorYhigh(i))) for i in range(n_pts)], dtype=np.float64)
+            ex_lo = np.array([max(0.0, float(obj.GetErrorXlow(i))) for i in range(n_pts)], dtype=np.float64)
+            ex_hi = np.array([max(0.0, float(obj.GetErrorXhigh(i))) for i in range(n_pts)], dtype=np.float64)
+        elif isinstance(obj, ROOT.TGraphErrors):
+            ey = np.array([max(0.0, float(obj.GetErrorY(i))) for i in range(n_pts)], dtype=np.float64)
+            ex = np.array([max(0.0, float(obj.GetErrorX(i))) for i in range(n_pts)], dtype=np.float64)
+            ey_lo, ey_hi, ex_lo, ex_hi = ey, ey, ex, ex
+        else:
+            zeros = np.zeros(n_pts, dtype=np.float64)
+            ey_lo, ey_hi, ex_lo, ex_hi = zeros, zeros, zeros, zeros
+        return {
+            "x": xs,
+            "y": ys,
+            "ex_lo": ex_lo,
+            "ex_hi": ex_hi,
+            "ey_lo": ey_lo,
+            "ey_hi": ey_hi,
+        }
+
+    if isinstance(obj, ROOT.TH1):
+        nb = int(obj.GetNbinsX())
+        if nb <= 0:
+            return None
+        xs = np.array([float(obj.GetBinCenter(b)) for b in range(1, nb + 1)], dtype=np.float64)
+        ys = np.array([float(obj.GetBinContent(b)) for b in range(1, nb + 1)], dtype=np.float64)
+        ey = np.array([max(0.0, float(obj.GetBinError(b))) for b in range(1, nb + 1)], dtype=np.float64)
+        ex = np.array([0.5 * float(obj.GetBinWidth(b)) for b in range(1, nb + 1)], dtype=np.float64)
+        return {
+            "x": xs,
+            "y": ys,
+            "ex_lo": ex,
+            "ex_hi": ex,
+            "ey_lo": ey,
+            "ey_hi": ey,
+        }
+
+    return None
+
+
+def _collect_pad_primitives(pad: Any, ROOT: Any) -> List[Any]:
+    """Recursively collect leaf primitives inside a ROOT TPad."""
+    items: List[Any] = []
+    if not pad or not hasattr(pad, "GetListOfPrimitives"):
+        return items
+    prims = pad.GetListOfPrimitives()
+    if not prims:
+        return items
+    for i in range(prims.GetSize()):
+        obj = prims.At(i)
+        if not obj:
+            continue
+        if isinstance(obj, ROOT.TPad) and obj is not pad:
+            items.extend(_collect_pad_primitives(obj, ROOT))
+        else:
+            items.append(obj)
+    return items
+
+
+def _extract_angular_canvases_from_root(root_path: Path) -> Dict[str, Dict[str, Any]]:
+    """Read BruFit PlotDataModel angular TCanvas data/fit/pull series via PyROOT."""
+    try:
+        import ROOT
+    except ImportError as exc:
+        raise _RootUnavailableError(str(exc)) from exc
+
+    ROOT.gROOT.SetBatch(True)
+    tfile = ROOT.TFile.Open(str(root_path), "READ")
+    if not tfile or tfile.IsZombie():
+        if tfile:
+            tfile.Close()
+        return {}
+
+    extracted: Dict[str, Dict[str, Any]] = {}
+    try:
+        keys = tfile.GetListOfKeys()
+        if not keys:
+            return extracted
+
+        for key_idx in range(keys.GetSize()):
+            key_obj = keys.At(key_idx)
+            if not key_obj or key_obj.GetClassName() != "TCanvas":
+                continue
+            var_key = _classify_angular_canvas_name(str(key_obj.GetName()))
+            if var_key is None or var_key in extracted:
+                continue
+
+            canvas = key_obj.ReadObj()
+            if not canvas:
+                continue
+
+            pad_main = canvas.GetPad(1) or canvas
+            main_prims = _collect_pad_primitives(pad_main, ROOT)
+
+            data_obj = None
+            fit_obj = None
+            for obj in main_prims:
+                oname = str(obj.GetName())
+                if not (isinstance(obj, ROOT.TGraph) or isinstance(obj, ROOT.TH1)):
+                    continue
+                if "h_Data" in oname and "pull" not in oname.lower() and "resid" not in oname.lower():
+                    data_obj = obj
+                elif "TotalPDF" in oname and "pull" not in oname.lower() and "resid" not in oname.lower():
+                    fit_obj = obj
+
+            if fit_obj is None:
+                for obj in main_prims:
+                    oname = str(obj.GetName())
+                    if (isinstance(obj, ROOT.TGraph) or isinstance(obj, ROOT.TH1)) and (
+                        "PDF" in oname or "Moments" in oname
+                    ) and "h_Data" not in oname and "pull" not in oname.lower() and "resid" not in oname.lower():
+                        fit_obj = obj
+                        break
+
+            data_series = _extract_root_primitive_series(data_obj, ROOT) if data_obj is not None else None
+            fit_series = _extract_root_primitive_series(fit_obj, ROOT) if fit_obj is not None else None
+            if data_series is None or fit_series is None:
+                continue
+
+            # Trim closed polygon return segments if a RooCurve includes envelope loopbacks
+            fx = fit_series["x"]
+            fy = fit_series["y"]
+            if len(fx) >= 2:
+                back_idx = np.where(np.diff(fx) < -1e-9)[0]
+                if len(back_idx) > 0:
+                    cut = int(back_idx[0]) + 1
+                    fx = fx[:cut]
+                    fy = fy[:cut]
+
+            # Optional pull histogram in subpad 2
+            pull_x = data_series["x"]
+            pull_y = None
+            pull_ey = np.ones_like(data_series["x"])
+            pad_pull = canvas.GetPad(2)
+            if pad_pull and pad_pull is not pad_main:
+                for obj in _collect_pad_primitives(pad_pull, ROOT):
+                    oname = str(obj.GetName())
+                    if "pull_" in oname and (isinstance(obj, ROOT.TGraph) or isinstance(obj, ROOT.TH1)):
+                        p_ser = _extract_root_primitive_series(obj, ROOT)
+                        if p_ser is not None and len(p_ser["x"]) > 0:
+                            pull_x = p_ser["x"]
+                            pull_y = p_ser["y"]
+                            pull_ey = np.where(
+                                p_ser["ey_lo"] > 0,
+                                0.5 * (p_ser["ey_lo"] + p_ser["ey_hi"]),
+                                np.ones_like(pull_y),
+                            )
+                            break
+
+            if pull_y is None:
+                fit_at_data = np.interp(data_series["x"], fx, fy)
+                err_sym = 0.5 * (data_series["ey_lo"] + data_series["ey_hi"])
+                pull_y = np.where(err_sym > 0.0, (data_series["y"] - fit_at_data) / err_sym, 0.0)
+
+            extracted[var_key] = {
+                "data_x": data_series["x"],
+                "data_y": data_series["y"],
+                "data_ey_lo": data_series["ey_lo"],
+                "data_ey_hi": data_series["ey_hi"],
+                "fit_x": fx,
+                "fit_y": fy,
+                "pull_x": pull_x,
+                "pull_y": pull_y,
+                "pull_ey": pull_ey,
+            }
+    finally:
+        tfile.Close()
+
+    return extracted
+
+
+def load_angular_distributions(
+    cfg: MomentFitConfig,
+    tbin: str,
+    max_l: int,
+) -> List[Dict[str, Any]]:
+    """Load per-mass-bin angular Data/Fit distributions from BruFit result ROOT files."""
+    mass_files = _resolve_mcmc_mass_result_files(cfg, tbin, max_l)
+    if not mass_files:
+        return []
+
+    records: List[Dict[str, Any]] = []
+    for mass, root_path in mass_files:
+        try:
+            angles = _extract_angular_canvases_from_root(root_path)
+        except _RootUnavailableError:
+            print(
+                "  [Notice] PyROOT is unavailable in this environment; "
+                "skipping angular distribution extraction from BruFit canvases."
+            )
+            return []
+        except Exception as exc:
+            print(f"  [Warning] Failed reading angular canvases from {root_path}: {exc}")
+            continue
+        if angles:
+            records.append({"mass": mass, "root_path": root_path, "angles": angles})
+    return records
+
+
+def _compute_angular_chi2_ndf(rec: Dict[str, np.ndarray]) -> Tuple[float, int]:
+    """Compute diagonal chi2 / ndf between data points and interpolated fit curve."""
+    x = rec["data_x"]
+    y = rec["data_y"]
+    ey = 0.5 * (rec["data_ey_lo"] + rec["data_ey_hi"])
+    y_fit = np.interp(x, rec["fit_x"], rec["fit_y"])
+    mask = ey > 0.0
+    if not np.any(mask):
+        return 0.0, 0
+    chi2 = float(np.sum(((y[mask] - y_fit[mask]) / ey[mask]) ** 2))
+    return chi2, int(np.sum(mask))
+
+
+def _style_angular_data_fit_panel(
+    ax: Any,
+    rec: Dict[str, np.ndarray],
+    show_legend: bool = True,
+    show_chi2: bool = True,
+    marker_size: float = 3.2,
+    linewidth: float = 1.6,
+) -> None:
+    """Plot Data errorbars and BruFit TotalPDF fit curve on a single matplotlib axes."""
+    ax.errorbar(
+        rec["data_x"],
+        rec["data_y"],
+        yerr=[rec["data_ey_lo"], rec["data_ey_hi"]],
+        fmt="o",
+        color="black",
+        ecolor="black",
+        markersize=marker_size,
+        elinewidth=0.9,
+        capsize=1.5,
+        label="Data",
+        zorder=3,
+    )
+    ax.plot(
+        rec["fit_x"],
+        rec["fit_y"],
+        "-",
+        color="#d62728",
+        linewidth=linewidth,
+        label="Moment Fit",
+        zorder=4,
+    )
+    ax.axhline(0.0, color="gray", linestyle="--", linewidth=0.7, alpha=0.5, zorder=1)
+    y_min_val = float(np.min(rec["data_y"] - rec["data_ey_lo"]))
+    y_max_val = float(max(np.max(rec["data_y"] + rec["data_ey_hi"]), np.max(rec["fit_y"])))
+    if y_min_val >= 0.0 and y_max_val > 0.0:
+        ax.set_ylim(0.0, y_max_val * 1.18)
+    elif y_max_val > y_min_val:
+        pad = 0.12 * (y_max_val - y_min_val)
+        ax.set_ylim(y_min_val - pad, y_max_val + pad * 1.4)
+
+    if show_chi2:
+        chi2, ndf = _compute_angular_chi2_ndf(rec)
+        if ndf > 0:
+            ax.text(
+                0.03,
+                0.95,
+                rf"$\chi^2/\mathrm{{bins}} = {chi2:.1f}/{ndf}$",
+                transform=ax.transAxes,
+                ha="left",
+                va="top",
+                fontsize=7.5,
+                bbox=dict(boxstyle="round,pad=0.2", facecolor="white", edgecolor="none", alpha=0.75),
+                zorder=5,
+            )
+    if show_legend:
+        ax.legend(frameon=True, fontsize=7.8, loc="upper right")
+
+
+def _style_angular_pull_panel(ax: Any, rec: Dict[str, np.ndarray]) -> None:
+    """Plot normalized pulls (Data - Fit) / sigma on the bottom subpanel."""
+    ax.axhspan(-3.0, 3.0, color="#d0d7de", alpha=0.35, zorder=0)
+    ax.axhspan(-1.0, 1.0, color="#a8c2dd", alpha=0.35, zorder=0)
+    ax.axhline(0.0, color="black", linestyle="-", linewidth=0.8, zorder=1)
+    ax.axhline(3.0, color="gray", linestyle=":", linewidth=0.7, zorder=1)
+    ax.axhline(-3.0, color="gray", linestyle=":", linewidth=0.7, zorder=1)
+    ax.errorbar(
+        rec["pull_x"],
+        rec["pull_y"],
+        yerr=rec.get("pull_ey"),
+        fmt="o",
+        color="black",
+        ecolor="black",
+        markersize=2.5,
+        elinewidth=0.7,
+        capsize=1.0,
+        zorder=3,
+    )
+    max_abs = float(np.max(np.abs(rec["pull_y"]))) if len(rec["pull_y"]) else 3.5
+    lim = max(3.6, min(8.0, max_abs * 1.15))
+    ax.set_ylim(-lim, lim)
+    ax.set_ylabel("Pull", fontsize=8.5)
+
+
+def _render_three_angle_pull_figure(
+    angle_records: Dict[str, Dict[str, np.ndarray]],
+    avail_angles: List[str],
+    meta_map: Dict[str, Dict[str, Any]],
+    title: str,
+    figsize: Tuple[float, float],
+    output_targets: List[Path],
+    formats: Tuple[str, ...],
+    png_dpi: int = 220,
+) -> List[Path]:
+    """Render a 2 x N_angles Data-vs-Fit + Pull figure and save to requested formats."""
+    import matplotlib.pyplot as plt
+
+    n_ang = len(avail_angles)
+    fig, axes = plt.subplots(
+        2,
+        n_ang,
+        figsize=figsize,
+        sharex="col",
+        dpi=150,
+        gridspec_kw={
+            "height_ratios": [3.0, 1.0],
+            "hspace": 0.08,
+            "wspace": 0.24,
+            "top": 0.89,
+            "bottom": 0.12,
+            "left": 0.08,
+            "right": 0.98,
+        },
+    )
+    axes_arr = np.atleast_2d(axes).reshape(2, n_ang)
+    for c_idx, var_key in enumerate(avail_angles):
+        meta = meta_map[var_key]
+        ax_top = axes_arr[0, c_idx]
+        ax_bot = axes_arr[1, c_idx]
+        ang_rec = angle_records[var_key]
+        _style_angular_data_fit_panel(ax_top, ang_rec, show_legend=(c_idx == 0), show_chi2=True)
+        _style_angular_pull_panel(ax_bot, ang_rec)
+        ax_top.set_title(meta["title"], fontsize=11, pad=5)
+        ax_top.set_xlim(*meta["xlim"])
+        ax_bot.set_xlim(*meta["xlim"])
+        ax_bot.set_xlabel(meta["xlabel"], fontsize=10.5)
+        ax_top.grid(False)
+        ax_bot.grid(False)
+        if c_idx == 0:
+            ax_top.set_ylabel("Weighted Events / Bin", fontsize=10.0)
+        else:
+            ax_bot.set_ylabel("")
+
+    fig.suptitle(title, fontsize=11.8, y=0.97)
+    saved: List[Path] = []
+    for target, fmt in zip(output_targets, formats):
+        fig.savefig(target, dpi=png_dpi if fmt == "png" else None, bbox_inches="tight")
+        saved.append(target)
+    plt.close(fig)
+    return saved
+
+
+def plot_angular_distributions(
+    cfg: MomentFitConfig,
+    tbin: str,
+    max_l: int,
+    out_dir: str,
+    records: List[Dict[str, Any]],
+    formats: Tuple[str, ...] = ("pdf", "png"),
+    plot_bins: bool = True,
+) -> List[Path]:
+    """Plot angular distributions (cosTheta, phi, Phi) comparing BruFit fit results and data."""
+    if not records:
+        return []
+
+    import math
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    saved_paths: List[Path] = []
+    out_path = Path(out_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+    meta_map = _angular_var_metadata(cfg)
+    avail_angles = [v for v in _ANGULAR_VAR_ORDER if any(v in rec["angles"] for rec in records)]
+    if not avail_angles:
+        return saved_paths
+
+    # 1. Mass-integrated 3-panel summary (top: Data vs Fit, bottom: Pull)
+    integrated: Dict[str, Dict[str, np.ndarray]] = {}
+    for var_key in avail_angles:
+        var_recs = [rec["angles"][var_key] for rec in records if var_key in rec["angles"]]
+        if not var_recs:
+            continue
+        # Group by modal bin count so summing stays exact across matching mass bins
+        counts_by_len: Dict[int, List[Dict[str, np.ndarray]]] = {}
+        for vr in var_recs:
+            counts_by_len.setdefault(len(vr["data_x"]), []).append(vr)
+        modal_recs = max(counts_by_len.values(), key=len)
+        ref = modal_recs[0]
+        ref_x = ref["data_x"]
+        ref_fx = ref["fit_x"]
+        sum_y = np.zeros_like(ref_x, dtype=np.float64)
+        sum_var_lo = np.zeros_like(ref_x, dtype=np.float64)
+        sum_var_hi = np.zeros_like(ref_x, dtype=np.float64)
+        sum_fy = np.zeros_like(ref_fx, dtype=np.float64)
+        for vr in modal_recs:
+            sum_y += vr["data_y"]
+            sum_var_lo += vr["data_ey_lo"] ** 2
+            sum_var_hi += vr["data_ey_hi"] ** 2
+            sum_fy += np.interp(ref_fx, vr["fit_x"], vr["fit_y"])
+        ey_lo = np.sqrt(sum_var_lo)
+        ey_hi = np.sqrt(sum_var_hi)
+        err_sym = 0.5 * (ey_lo + ey_hi)
+        fit_at_x = np.interp(ref_x, ref_fx, sum_fy)
+        pull_y = np.where(err_sym > 0.0, (sum_y - fit_at_x) / err_sym, 0.0)
+        integrated[var_key] = {
+            "data_x": ref_x,
+            "data_y": sum_y,
+            "data_ey_lo": ey_lo,
+            "data_ey_hi": ey_hi,
+            "fit_x": ref_fx,
+            "fit_y": sum_fy,
+            "pull_x": ref_x,
+            "pull_y": pull_y,
+            "pull_ey": np.ones_like(ref_x),
+        }
+
+    if integrated:
+        n_ang = len(avail_angles)
+        m_lo = records[0]["mass"]
+        m_hi = records[-1]["mass"]
+        saved_paths.extend(
+            _render_three_angle_pull_figure(
+                angle_records=integrated,
+                avail_angles=avail_angles,
+                meta_map=meta_map,
+                title=rf"{tbin} (Lmax={max_l}) — Mass-Integrated Angular Distributions ({len(records)} bins, $m\in[{m_lo:.2f}, {m_hi:.2f}]$ GeV)",
+                figsize=(4.8 * n_ang, 5.2),
+                output_targets=[out_path / f"angular_integrated.{fmt}" for fmt in formats],
+                formats=formats,
+                png_dpi=250,
+            )
+        )
+
+    # 2. Multi-bin grid per angular variable
+    for var_key in avail_angles:
+        meta = meta_map[var_key]
+        var_records = [rec for rec in records if var_key in rec["angles"]]
+        if not var_records:
+            continue
+        n_panels = len(var_records)
+        ncols = min(6, n_panels)
+        nrows = max(1, int(math.ceil(n_panels / float(ncols))))
+        fig, axes = plt.subplots(
+            nrows, ncols,
+            figsize=(3.0 * ncols, 2.4 * nrows),
+            sharex=True,
+            dpi=150,
+            squeeze=False,
+        )
+        flat_axes = axes.flatten()
+        for idx, rec in enumerate(var_records):
+            ax = flat_axes[idx]
+            ang_rec = rec["angles"][var_key]
+            _style_angular_data_fit_panel(
+                ax, ang_rec, show_legend=(idx == 0), show_chi2=True, marker_size=2.0, linewidth=1.3
+            )
+            ax.set_title(f"m = {rec['mass']:.3f} GeV", fontsize=8.8, pad=3)
+            ax.set_xlim(*meta["xlim"])
+            ax.grid(False)
+            row_idx = idx // ncols
+            col_idx = idx % ncols
+            if row_idx == nrows - 1 or (idx + ncols >= n_panels):
+                ax.set_xlabel(meta["xlabel"], fontsize=8.5)
+            if col_idx == 0:
+                ax.set_ylabel("Events", fontsize=8.5)
+        for j in range(n_panels, len(flat_axes)):
+            flat_axes[j].set_visible(False)
+
+        fig.suptitle(
+            f"{tbin} (Lmax={max_l}) — {meta['title']} Data vs. Moment Fit Across Mass Bins",
+            fontsize=12.0,
+            y=0.995,
+        )
+        fig.tight_layout(rect=[0, 0, 1, 0.96])
+        for fmt in formats:
+            target = out_path / f"angular_{meta['stem']}_grid.{fmt}"
+            fig.savefig(target, dpi=220 if fmt == "png" else None, bbox_inches="tight")
+            saved_paths.append(target)
+        plt.close(fig)
+
+    # 3. Per-mass-bin 3-angle Data vs Fit + Pull figures
+    if plot_bins:
+        bins_dir = out_path / "bins"
+        bins_dir.mkdir(parents=True, exist_ok=True)
+        for rec in records:
+            bin_angles = [v for v in _ANGULAR_VAR_ORDER if v in rec["angles"]]
+            if not bin_angles:
+                continue
+            n_ang = len(bin_angles)
+            saved_paths.extend(
+                _render_three_angle_pull_figure(
+                    angle_records=rec["angles"],
+                    avail_angles=bin_angles,
+                    meta_map=meta_map,
+                    title=f"{tbin} (Lmax={max_l}, m = {rec['mass']:.3f} GeV) — Angular Distributions: Data vs. Fit",
+                    figsize=(4.6 * n_ang, 4.9),
+                    output_targets=[bins_dir / f"angular_m{rec['mass']:.3f}.{fmt}" for fmt in formats],
+                    formats=formats,
+                    png_dpi=220,
+                )
+            )
+
+    return saved_paths
 
 
 def _select_external_moment_branches(
@@ -729,6 +1363,7 @@ def plot_multi_max_l_moment(
     la_by_max_l: Dict[int, Dict[str, np.ndarray]],
     mcmc_by_max_l: Dict[int, Dict[str, np.ndarray]],
     formats: Tuple[str, ...] = ("pdf", "png"),
+    mass_axis_label: Optional[str] = None,
 ) -> List[Path]:
     """Plot Linear Algebra and MCMC results for multiple Lmax values together."""
     import matplotlib
@@ -776,7 +1411,10 @@ def plot_multi_max_l_moment(
         return saved_paths
 
     ax.axhline(0, color="gray", linestyle="--", linewidth=0.8, alpha=0.7)
-    ax.set_xlabel(r"$m_{\eta\pi^0}\ \left[\mathrm{GeV}/c^2\right]$", fontsize=12)
+    ax.set_xlabel(
+        mass_axis_label or format_system_mass_label(symbol="m", style="subscript"),
+        fontsize=12,
+    )
     ax.set_ylabel(_moment_axis_label(moment_name), fontsize=12)
     ax.set_title(
         f"{format_moment_label(moment_name)} — Linear Algebra vs MCMC "
@@ -805,6 +1443,7 @@ def plot_moments_across_tbins(
     la_by_tbin: Dict[str, Dict[int, Dict[str, Dict[str, np.ndarray]]]],
     mcmc_by_tbin: Dict[str, Dict[int, Dict[str, Dict[str, np.ndarray]]]],
     formats: Tuple[str, ...] = ("pdf", "png"),
+    mass_axis_label: Optional[str] = None,
 ) -> List[Path]:
     """Plot each moment with one mass-spectrum panel per t-bin."""
     import matplotlib
@@ -877,7 +1516,10 @@ def plot_moments_across_tbins(
             else:
                 t_label = tbin
             ax.set_title(t_label, fontsize=10)
-            ax.set_xlabel(r"$m_{\eta\pi^0}\ [\mathrm{GeV}/c^2]$", fontsize=10)
+            ax.set_xlabel(
+                mass_axis_label or format_system_mass_label(symbol="m", style="subscript"),
+                fontsize=10,
+            )
             ax.set_ylabel(_moment_axis_label(moment_name), fontsize=10)
             ax.axhline(0, color="gray", linestyle="--", linewidth=0.7, alpha=0.6)
             ax.grid(False, which="both")
@@ -978,7 +1620,7 @@ def plot_single_moment(
     # Styling and Labels
     ax.axhline(0, color="gray", linestyle="--", linewidth=0.8, alpha=0.7, zorder=1)
     ax.set_xlabel(
-        mass_axis_label or r"$m_{\eta\pi^0}\ \left[\mathrm{GeV}/c^2\right]$",
+        mass_axis_label or format_system_mass_label(symbol="m", style="subscript"),
         fontsize=12,
     )
     ax.set_ylabel("Unnormalized Moment Value", fontsize=12)
@@ -1105,7 +1747,7 @@ def plot_overview_grids(
 
             if idx >= (n_rows - 1) * n_cols:
                 ax.set_xlabel(
-                    mass_axis_label or r"$m_{\eta\pi^0}\ [\mathrm{GeV}/c^2]$",
+                    mass_axis_label or format_system_mass_label(symbol="m", style="subscript"),
                     fontsize=10,
                 )
             if idx % n_cols == 0:
@@ -1164,6 +1806,9 @@ def _process_stage4_plot_group(
     print(f"\n--- Processing plots for {tbin} (maxL = {max_l}) ---")
     sub_dir = p_cfg.get_output_dir(tbin, max_l)
 
+    need_moments = any(
+        mode in modes_to_run for mode in ("linear_algebra", "mcmc", "overlay")
+    )
     need_linear_algebra = any(
         mode in modes_to_run for mode in ("linear_algebra", "overlay")
     )
@@ -1188,22 +1833,45 @@ def _process_stage4_plot_group(
     mcmc_root_exists = bool(
         list(Path(mcmc_tbin_dir).glob("UnnormalizedMoments_vs_Mass_*.root"))
     )
-    mcmc_data = load_mcmc_moments(mcmc_tbin_dir, max_l, cfg=cfg, tbin=tbin)
-    if mcmc_data is not None:
-        external_results_dir = getattr(cfg.plotting, "mcmc_results_dir", None)
-        source_dir = external_results_dir or mcmc_tbin_dir
-        print(f"  ✅ Loaded BruFit MCMC moments ({len(mcmc_data)} moments) from {source_dir}")
-        if external_results_dir:
-            graph_dir = Path(external_results_dir)
-            if getattr(cfg.plotting, "mcmc_results_layout", "nested") != "flat_mass_t":
-                graph_dir /= tbin
-            graph_path = graph_dir / (
-                f"UnnormalizedMoments_vs_Mass_{tbin}_maxL_{max_l}.root"
+    mcmc_data = None
+    if need_moments:
+        mcmc_data = load_mcmc_moments(mcmc_tbin_dir, max_l, cfg=cfg, tbin=tbin)
+        if mcmc_data is not None:
+            external_results_dir = getattr(cfg.plotting, "mcmc_results_dir", None)
+            source_dir = external_results_dir or mcmc_tbin_dir
+            print(f"  ✅ Loaded BruFit MCMC moments ({len(mcmc_data)} moments) from {source_dir}")
+            if external_results_dir:
+                graph_dir = Path(external_results_dir)
+                if getattr(cfg.plotting, "mcmc_results_layout", "nested") != "flat_mass_t":
+                    graph_dir /= tbin
+                graph_path = graph_dir / (
+                    f"UnnormalizedMoments_vs_Mass_{tbin}_maxL_{max_l}.root"
+                )
+                _write_mcmc_moment_graphs(mcmc_data, graph_path)
+                print(f"  ✅ Saved mom2amp-compatible moment graphs to {graph_path}")
+        else:
+            print(f"  ⚠️  BruFit MCMC results not found in: {mcmc_tbin_dir}")
+
+    if "angular" in modes_to_run:
+        ang_records = load_angular_distributions(cfg, tbin, max_l)
+        if ang_records:
+            ang_dir = os.path.join(sub_dir, "angular")
+            ang_saved = plot_angular_distributions(
+                cfg=cfg,
+                tbin=tbin,
+                max_l=max_l,
+                out_dir=ang_dir,
+                records=ang_records,
+                formats=tuple(p_cfg.formats),
+                plot_bins=bool(getattr(p_cfg, "plot_angular_bins", True)),
             )
-            _write_mcmc_moment_graphs(mcmc_data, graph_path)
-            print(f"  ✅ Saved mom2amp-compatible moment graphs to {graph_path}")
-    else:
-        print(f"  ⚠️  BruFit MCMC results not found in: {mcmc_tbin_dir}")
+            plot_count += len(ang_saved)
+            print(f"    [OK] Mode 'angular': generated {len(ang_saved)} plot files in {ang_dir}")
+        else:
+            print(f"    [Notice] No angular distribution canvases found for {tbin} maxL={max_l}.")
+
+    if not need_moments:
+        return _Stage4PlotResult(tbin, max_l, la_data, mcmc_data, plot_count)
 
     available_moments = set()
     if la_data:
@@ -1214,12 +1882,7 @@ def _process_stage4_plot_group(
         print(f"  ❌ No moment data available for {tbin} maxL={max_l}. Skipping.")
         return _Stage4PlotResult(tbin, max_l, la_data, mcmc_data, plot_count)
 
-    mass_axis_label = None
-    if cfg.analysis.subsystem != "EtaPi0":
-        mass_axis_label = (
-            f"{cfg.analysis.mass_binning.label} "
-            f"[{cfg.analysis.mass_binning.unit}]"
-        )
+    mass_axis_label = _resolve_momentfit_mass_axis_label(cfg)
 
     target_moments = sorted(
         available_moments
@@ -1229,6 +1892,8 @@ def _process_stage4_plot_group(
     print(f"  Available moments for plotting: {len(target_moments)}")
 
     for mode in modes_to_run:
+        if mode == "angular":
+            continue
         if mode == "mcmc" and mcmc_root_exists:
             print("    [Skip] MCMC-only plots: MonitorMomentFit ROOT/PDF output already exists.")
             continue
@@ -1305,15 +1970,20 @@ def run_stage4(
     if plot_type:
         pt = plot_type.lower().strip()
         if pt in ("all", "both"):
-            modes_to_run = ["linear_algebra", "mcmc", "overlay"]
+            modes_to_run = ["linear_algebra", "mcmc", "overlay", "angular"]
         elif pt in ("la", "linalg", "linear_algebra"):
             modes_to_run = ["linear_algebra"]
         elif pt in ("mcmc", "brufit"):
             modes_to_run = ["mcmc"]
         elif pt in ("overlay", "comparison", "compare"):
             modes_to_run = ["overlay"]
+        elif pt in ("angular", "angles"):
+            modes_to_run = ["angular"]
         else:
-            print(f"❌ Unknown plot-type '{plot_type}'. Expected: all, linear_algebra, mcmc, or overlay.")
+            print(
+                f"❌ Unknown plot-type '{plot_type}'. "
+                "Expected: all, linear_algebra, mcmc, overlay, or angular."
+            )
             return False
     else:
         if p_cfg.plot_linear_algebra:
@@ -1322,6 +1992,8 @@ def run_stage4(
             modes_to_run.append("mcmc")
         if p_cfg.plot_overlay:
             modes_to_run.append("overlay")
+        if getattr(p_cfg, "plot_angular", True):
+            modes_to_run.append("angular")
 
     if not modes_to_run:
         print("ℹ️  No plot types selected in configuration or CLI. Skipping plotting.")
@@ -1382,6 +2054,7 @@ def run_stage4(
         if result.mcmc_data is not None:
             mcmc_by_tbin.setdefault(result.tbin, {})[result.max_l] = result.mcmc_data
 
+    mass_axis_label = _resolve_momentfit_mass_axis_label(cfg)
     for tbin in tbins:
         if "overlay" not in modes_to_run or len(max_ls) <= 1:
             continue
@@ -1410,6 +2083,7 @@ def run_stage4(
                 la_by_max_l=la_by_max_l,
                 mcmc_by_max_l=mcmc_by_max_l,
                 formats=tuple(p_cfg.formats),
+                mass_axis_label=mass_axis_label,
             )
             total_plots_generated += len(saved)
         print(f"    [OK] Combined overlay plots generated in {comparison_dir}")
@@ -1444,6 +2118,7 @@ def run_stage4(
             la_by_tbin=selected_la_by_tbin,
             mcmc_by_tbin=selected_mcmc_by_tbin,
             formats=tuple(p_cfg.formats),
+            mass_axis_label=mass_axis_label,
         )
         total_plots_generated += len(t_plots)
         print(

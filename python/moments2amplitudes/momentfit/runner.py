@@ -715,9 +715,9 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--plot-type",
-        choices=["all", "linear_algebra", "mcmc", "overlay"],
+        choices=["all", "linear_algebra", "mcmc", "overlay", "angular"],
         default=None,
-        help="Which unnormalized moment plots to generate: linear_algebra, mcmc, overlay, or all.",
+        help="Which Stage 4 plots to generate: linear_algebra, mcmc, overlay, angular, or all.",
     )
     parser.add_argument(
         "--plot-moments",

@@ -2153,6 +2153,297 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
         self.assertAlmostEqual(float(out["H_2_2_1"]["val"][0]), 45.0)
         self.assertAlmostEqual(float(out["H_2_2_1"]["err"][0]), 4.0)
 
+    def test_stage4_and_covariance_mass_labels_follow_subsystem(self):
+        """Stage 4 multi-tbin/multi-Lmax plots and covariance summary follow analysis.subsystem."""
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import numpy as np
+        from moments2amplitudes.momentfit.stage4_plot_moments import run_stage4
+        from moments2amplitudes.momentfit.plot_covariance import plot_covariance_summary_across_mass
+        from matplotlib.axes import Axes
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir) / "plots"
+            cfg = SimpleNamespace(
+                analysis=SimpleNamespace(
+                    subsystem="Pi0Pi0",
+                    beam_pol_label="All",
+                    tbins=["tDist-0.092500", "tDist-0.257500"],
+                    max_l=[4, 6],
+                    mass_binning=SimpleNamespace(
+                        min=0.28, max=2.0, label="m(pi0 pi0)", unit="GeV"
+                    ),
+                ),
+                moment_fit=SimpleNamespace(
+                    get_run_dir=lambda *_args: str(Path(tmpdir) / "run"),
+                ),
+                plotting=SimpleNamespace(
+                    mcmc_results_dir=None,
+                    mcmc_results_layout="nested",
+                    output_dir=str(out_dir),
+                    get_output_dir=lambda tbin, l: str(out_dir / tbin / f"maxL_{l}"),
+                    formats=["png"],
+                    grid=False,
+                    plot_linear_algebra=False,
+                    plot_mcmc=False,
+                    plot_overlay=True,
+                    moments=["H_0_0_0"],
+                    max_parallel_workers=1,
+                ),
+                linear_algebra=SimpleNamespace(
+                    get_output_dir=lambda *_args: str(Path(tmpdir) / "linear_algebra"),
+                ),
+                environment=SimpleNamespace(moments_main_dir=""),
+            )
+            fake_mom = {
+                "H_0_0_0": {
+                    "mass": np.array([0.5, 0.7]),
+                    "val": np.array([10.0, 20.0]),
+                    "err": np.array([1.0, 2.0]),
+                }
+            }
+            captured_xlabels = []
+            orig_set_xlabel = Axes.set_xlabel
+
+            def _capture_xlabel(ax_self, xlabel, *args, **kwargs):
+                if xlabel:
+                    captured_xlabels.append(xlabel)
+                return orig_set_xlabel(ax_self, xlabel, *args, **kwargs)
+
+            with patch.object(Axes, "set_xlabel", _capture_xlabel), patch(
+                "moments2amplitudes.momentfit.stage4_plot_moments.load_linear_algebra_moments",
+                return_value=fake_mom,
+            ), patch(
+                "moments2amplitudes.momentfit.stage4_plot_moments.load_mcmc_moments",
+                return_value=fake_mom,
+            ):
+                ok = run_stage4(cfg)
+            self.assertTrue(ok)
+            self.assertIn(r"$m_{\pi^0\pi^0}\ [\mathrm{GeV}]$", captured_xlabels)
+            self.assertFalse(any(r"\eta\pi^0" in lbl for lbl in captured_xlabels))
+
+            # Covariance summary plot vs mass respects custom mass_axis_label
+            cov_xlabels = []
+            def _capture_cov_xlabel(ax_self, xlabel, *args, **kwargs):
+                if xlabel:
+                    cov_xlabels.append(xlabel)
+                return orig_set_xlabel(ax_self, xlabel, *args, **kwargs)
+
+            bin_results = [
+                {
+                    "mass_label": "Pi0Pi0_M_0.500",
+                    "raw_min_eigenval": -0.01,
+                    "aligned_min_eigenval": 1e-4,
+                    "raw_n_neg_eigenvals": 1,
+                    "max_corr_diff": 0.02,
+                    "mean_abs_corr_diff": 0.005,
+                },
+                {
+                    "mass_label": "Pi0Pi0_M_0.700",
+                    "raw_min_eigenval": 0.01,
+                    "aligned_min_eigenval": 0.01,
+                    "raw_n_neg_eigenvals": 0,
+                    "max_corr_diff": 0.0,
+                    "mean_abs_corr_diff": 0.0,
+                },
+            ]
+            with patch.object(Axes, "set_xlabel", _capture_cov_xlabel):
+                plot_covariance_summary_across_mass(
+                    bin_results,
+                    str(out_dir / "cov"),
+                    formats=["png"],
+                    mass_axis_label=r"Invariant Mass $m(\pi^0\pi^0)$ [GeV/$c^2$]",
+                )
+            self.assertEqual(
+                cov_xlabels,
+                [r"Invariant Mass $m(\pi^0\pi^0)$ [GeV/$c^2$]"],
+            )
+
+    def test_angular_canvas_classification_and_resolution(self):
+        import tempfile
+        from moments2amplitudes.momentfit.config import PlottingConfig
+        from moments2amplitudes.momentfit.runner import parse_args
+        from moments2amplitudes.momentfit.stage4_plot_moments import (
+            _classify_angular_canvas_name,
+            _resolve_mcmc_mass_result_files,
+        )
+
+        # Config defaults & CLI flag
+        p_default = PlottingConfig()
+        self.assertTrue(p_default.plot_angular)
+        self.assertTrue(p_default.plot_angular_bins)
+        args = parse_args(["configs/momentfit_test.yaml", "--plot", "--plot-type", "angular"])
+        self.assertEqual(args.plot_type, "angular")
+
+        # Case-sensitive distinction between phi and Phi, and Pol exclusion
+        self.assertEqual(_classify_angular_canvas_name("Mpi0eta1.060000__cosTheta_eta_gj"), "costheta")
+        self.assertEqual(_classify_angular_canvas_name("Mpi0eta1.060000__cosTheta_eta_hel"), "costheta")
+        self.assertEqual(_classify_angular_canvas_name("Mpi0eta1.060000__phi_eta_gj"), "phi")
+        self.assertEqual(_classify_angular_canvas_name("Mpi0eta1.060000__phi_eta_hel"), "phi")
+        self.assertEqual(_classify_angular_canvas_name("Mpi0eta1.060000__Phi"), "Phi")
+        self.assertIsNone(_classify_angular_canvas_name("Mpi0eta1.060000__Pol"))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            cfg = MomentFitConfig()
+            cfg.analysis.tbins = ["t010020"]
+            cfg.analysis.max_l = [4]
+            cfg.analysis.mass_binning.min = 1.04
+            cfg.analysis.mass_binning.max = 1.12
+            cfg.analysis.mass_binning.n_bins = 2
+            cfg.moment_fit.output_dir_template = str(root / "run_L{maxL}")
+            for mass in (1.06, 1.10):
+                bdir = root / "run_L4" / "t010020" / f"Mpi0eta{mass:.6f}_"
+                bdir.mkdir(parents=True, exist_ok=True)
+                (bdir / "ResultsBruMcmcFixedCovariance.root").touch()
+            (root / "run_L4" / "t010020" / "Mpi0eta1.060000_.bak_123").mkdir()
+
+            resolved = _resolve_mcmc_mass_result_files(cfg, "t010020", 4)
+            self.assertEqual(len(resolved), 2)
+            self.assertAlmostEqual(resolved[0][0], 1.06)
+            self.assertAlmostEqual(resolved[1][0], 1.10)
+
+            # External flat_mass_t layout
+            ext_dir = root / "ext"
+            for mass in (1.06, 1.10):
+                edir = ext_dir / f"Mpi0eta{mass:.6f}_t010020_"
+                edir.mkdir(parents=True, exist_ok=True)
+                (edir / "ResultsBruMcmcCovariance.root").touch()
+            cfg.plotting.mcmc_results_dir = str(ext_dir)
+            cfg.plotting.mcmc_results_layout = "flat_mass_t"
+            cfg.plotting.mcmc_results_filename = "ResultsBruMcmcCovariance.root"
+            resolved_ext = _resolve_mcmc_mass_result_files(cfg, "t010020", 4)
+            self.assertEqual(len(resolved_ext), 2)
+            self.assertEqual(resolved_ext[0][1].name, "ResultsBruMcmcCovariance.root")
+
+    def test_stage4_angular_distribution_plots_and_root_fallback(self):
+        import tempfile
+        from unittest.mock import patch
+        import numpy as np
+        from matplotlib.axes import Axes
+        from moments2amplitudes.momentfit.stage4_plot_moments import (
+            _RootUnavailableError,
+            load_angular_distributions,
+            run_stage4,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            cfg = MomentFitConfig()
+            cfg.analysis.frame = "HF"
+            cfg.analysis.tbins = ["t010020"]
+            cfg.analysis.max_l = [4]
+            cfg.analysis.mass_binning.min = 1.04
+            cfg.analysis.mass_binning.max = 1.12
+            cfg.analysis.mass_binning.n_bins = 2
+            cfg.moment_fit.output_dir_template = str(root / "run_L{maxL}")
+            cfg.plotting.output_dir = str(root / "plots")
+            cfg.plotting.formats = ["png"]
+            cfg.plotting.max_parallel_workers = 1
+            cfg.plotting.plot_linear_algebra = False
+            cfg.plotting.plot_mcmc = False
+            cfg.plotting.plot_overlay = False
+            cfg.plotting.plot_angular = True
+            cfg.plotting.plot_angular_bins = True
+
+            for mass in (1.06, 1.10):
+                bdir = root / "run_L4" / "t010020" / f"Mpi0eta{mass:.6f}_"
+                bdir.mkdir(parents=True, exist_ok=True)
+                (bdir / "ResultsBruMcmcFixedCovariance.root").touch()
+
+            # 1. Missing PyROOT skips gracefully without error
+            with patch(
+                "moments2amplitudes.momentfit.stage4_plot_moments._extract_angular_canvases_from_root",
+                side_effect=_RootUnavailableError("No module named 'ROOT'"),
+            ):
+                self.assertEqual(load_angular_distributions(cfg, "t010020", 4), [])
+                self.assertTrue(run_stage4(cfg, plot_type="angular"))
+
+            # 2. Valid extracted canvases produce integrated, grid, and per-bin Data vs Fit + Pull plots
+            def _fake_extract(rpath: Path):
+                scale = 1.2 if "1.100000" in str(rpath) else 1.0
+                cx = np.linspace(-0.9, 0.9, 10)
+                cfx = np.linspace(-1.0, 1.0, 50)
+                px = np.linspace(-2.8, 2.8, 10)
+                pfx = np.linspace(-np.pi, np.pi, 50)
+                return {
+                    "costheta": {
+                        "data_x": cx,
+                        "data_y": scale * (100.0 + 25.0 * cx**2),
+                        "data_ey_lo": np.full_like(cx, 8.0),
+                        "data_ey_hi": np.full_like(cx, 8.0),
+                        "fit_x": cfx,
+                        "fit_y": scale * (100.0 + 25.0 * cfx**2),
+                        "pull_x": cx,
+                        "pull_y": np.linspace(-1.0, 1.0, len(cx)),
+                        "pull_ey": np.ones_like(cx),
+                    },
+                    "phi": {
+                        "data_x": px,
+                        "data_y": scale * (80.0 + 15.0 * np.cos(px)),
+                        "data_ey_lo": np.full_like(px, 6.0),
+                        "data_ey_hi": np.full_like(px, 6.0),
+                        "fit_x": pfx,
+                        "fit_y": scale * (80.0 + 15.0 * np.cos(pfx)),
+                        "pull_x": px,
+                        "pull_y": np.zeros_like(px),
+                        "pull_ey": np.ones_like(px),
+                    },
+                    "Phi": {
+                        "data_x": px,
+                        "data_y": scale * (90.0 + 12.0 * np.cos(2.0 * px)),
+                        "data_ey_lo": np.full_like(px, 6.5),
+                        "data_ey_hi": np.full_like(px, 6.5),
+                        "fit_x": pfx,
+                        "fit_y": scale * (90.0 + 12.0 * np.cos(2.0 * pfx)),
+                        "pull_x": px,
+                        "pull_y": np.zeros_like(px),
+                        "pull_ey": np.ones_like(px),
+                    },
+                }
+
+            captured_xlabels = []
+            captured_grid_args = []
+            orig_set_xlabel = Axes.set_xlabel
+            orig_grid = Axes.grid
+
+            def _capture_xlabel(ax_self, xlabel, *args, **kwargs):
+                if xlabel:
+                    captured_xlabels.append(xlabel)
+                return orig_set_xlabel(ax_self, xlabel, *args, **kwargs)
+
+            def _capture_grid(ax_self, visible=None, *args, **kwargs):
+                captured_grid_args.append(visible)
+                return orig_grid(ax_self, visible=visible, *args, **kwargs)
+
+            with patch.object(Axes, "set_xlabel", _capture_xlabel), patch.object(
+                Axes, "grid", _capture_grid
+            ), patch(
+                "moments2amplitudes.momentfit.stage4_plot_moments._extract_angular_canvases_from_root",
+                side_effect=_fake_extract,
+            ):
+                self.assertTrue(run_stage4(cfg, plot_type="angular"))
+
+            self.assertTrue(captured_grid_args)
+            self.assertTrue(all(v is False for v in captured_grid_args))
+
+            ang_out = root / "plots" / "t010020" / "maxL_4" / "angular"
+            for expected in (
+                ang_out / "angular_integrated.png",
+                ang_out / "angular_cosTheta_grid.png",
+                ang_out / "angular_phi_grid.png",
+                ang_out / "angular_Phi_grid.png",
+                ang_out / "bins" / "angular_m1.060.png",
+                ang_out / "bins" / "angular_m1.100.png",
+            ):
+                self.assertTrue(expected.is_file(), f"Missing expected angular plot: {expected}")
+                self.assertGreater(expected.stat().st_size, 1000)
+
+            self.assertIn(r"$\cos\theta_{\mathrm{HF}}$", captured_xlabels)
+            self.assertIn(r"$\phi_{\mathrm{HF}}$ [rad]", captured_xlabels)
+            self.assertIn(r"$\Phi$ [rad]", captured_xlabels)
+
 
 if __name__ == "__main__":
     unittest.main()

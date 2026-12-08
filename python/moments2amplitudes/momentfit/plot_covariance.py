@@ -28,6 +28,8 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
+from ..schema import format_system_particles_latex
+
 print = functools.partial(print, flush=True)
 
 
@@ -510,6 +512,7 @@ def plot_covariance_summary_across_mass(
     max_l: Union[int, str] = "",
     formats: Optional[List[str]] = None,
     min_eigen_floor: float = 1e-4,
+    mass_axis_label: Optional[str] = None,
 ) -> Optional[List[str]]:
     """
     Generates a multi-panel summary figure tracking regularization metrics across all mass bins.
@@ -579,7 +582,10 @@ def plot_covariance_summary_across_mass(
     ax2 = axes[2]
     ax2.plot(masses, max_d, "d-", color="darkorange", linewidth=1.5, markersize=5, label=r"Max Absolute Shift $\max(|\Delta R_{ij}|)$")
     ax2.plot(masses, mean_d, "^-", color="purple", linewidth=1.5, markersize=5, label=r"Mean Absolute Shift $\mathrm{avg}(|\Delta R_{ij}|)$")
-    ax2.set_xlabel(r"Invariant Mass $m(\pi^0\eta)$ [GeV/$c^2$]", fontsize=10)
+    ax2.set_xlabel(
+        mass_axis_label or rf"Invariant Mass $m({format_system_particles_latex()})$ [GeV/$c^2$]",
+        fontsize=10,
+    )
     ax2.set_ylabel(r"Correlation Shift $|\Delta R|$", fontsize=10)
     ax2.set_title("Magnitude of Regularization Adjustments", fontsize=11, fontweight="semibold")
     ax2.grid(True, linestyle="--", alpha=0.4)
@@ -606,6 +612,7 @@ def plot_covariance_for_directory(
     max_l: Union[int, str] = "",
     formats: Optional[List[str]] = None,
     max_workers: int = 20,
+    mass_axis_label: Optional[str] = None,
 ) -> List[str]:
     """
     Finds and plots all pairs of raw and regularized covariance matrices in a directory:
@@ -683,6 +690,7 @@ def plot_covariance_for_directory(
             tbin=tbin,
             max_l=max_l,
             formats=formats,
+            mass_axis_label=mass_axis_label,
         )
         if summary_plots:
             all_saved_plots.extend(summary_plots)
@@ -706,6 +714,8 @@ def plot_covariance_from_config(
     tbins = tbins_filter if tbins_filter is not None else cfg.analysis.tbins
     max_ls = max_l_filter if max_l_filter is not None else cfg.analysis.max_l
     beam_pol = cfg.analysis.beam_pol_label
+    sys_tex = format_system_particles_latex(cfg)
+    mass_axis_label = rf"Invariant Mass $m({sys_tex})$ [GeV/$c^2$]"
 
     results: Dict[str, List[str]] = {}
 
@@ -722,6 +732,7 @@ def plot_covariance_from_config(
                 max_l=l,
                 formats=formats,
                 max_workers=getattr(cfg.plotting, "max_parallel_workers", 20),
+                mass_axis_label=mass_axis_label,
             )
             results[key] = plots
 
