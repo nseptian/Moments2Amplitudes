@@ -6,16 +6,15 @@ test_*.root
 test_output/
 macros/**/test_output/
 plots*
-/data/*
-!/data/theory_pred/
-!/data/theory_pred/**
+/data/
 !python/moments2amplitudes/data/
 !python/moments2amplitudes/data/**
 brufit*
 *.root
 
-# Analysis output directories
+# Analysis output and legacy config directories
 Moments.out/
+Moments.config/
 
 # Python cache & packaging artifacts
 __pycache__/
