@@ -13,7 +13,7 @@ The MomentFit workflow executes four stages in order (followed optionally by dow
 ```mermaid
 flowchart LR
     subgraph S1 ["Stage 1: Linear Algebra"]
-        D["kin Tree\n(data_flat_All.root)"] --> LA["Moments.Main\n(Acceptance Integral &\nMoment Calculation)"]
+        D["kin Tree\n(data_flat_All.root)"] --> LA["Moments\n(Acceptance Integral &\nMoment Calculation)"]
         MC["Phase Space MC\n(acc & gen)"] --> LA
         LA --> PKL["unnorm_moments_phys.pkl"]
     end
@@ -37,7 +37,7 @@ flowchart LR
 ```
 
 1. **Stage 1 (`linear_algebra`)**:
-   - Calculates acceptance integral matrices and unnormalized physics moments using the upstream linear algebra library (`Moments` / `Moments.Main`, resolved via `environment.moments_main_dir` or `.deps/moments`).
+   - Calculates acceptance integral matrices and unnormalized physics moments using the upstream linear algebra repository ([`Moments`](https://github.com/bgrube/Moments), resolved via `environment.moments_main_dir` or `.deps/moments`).
    - Automatically adapts input branches:
      - `theta = std::acos(cosTheta_eta_gj)`
      - `phi = phi_eta_gj`
@@ -60,7 +60,7 @@ flowchart LR
 
 4. **Stage 4 (`plot`)**:
    - Generates publication-quality moment and angular distribution plots:
-     - **Linear algebra individually (`linear_algebra`)**: unnormalized moments vs mass from `Moments.Main`.
+     - **Linear algebra individually (`linear_algebra`)**: unnormalized moments vs mass from `Moments`.
      - **MCMC individually (`mcmc`)**: unnormalized moments vs mass from `BruFit MCMC`.
      - **Overlay (`overlay`)**: direct visual comparison between Linear Algebra and MCMC moments with error bars.
      - **Multi-panel overview grids**: complete multipole grids for $H_0$, $H_1$, and $H_2$.
@@ -207,7 +207,7 @@ stages:
 
 environment:
   pixi_manifest: "/d/home/septian/Moments2Amplitudes/pixi.toml"
-  moments_main_dir: "/d/grid17/septian/Moments-dev/Moments.Main"
+  moments_main_dir: "/path/to/Moments"  # Optional override (auto-resolved from .env / .deps/moments)
   mom2amp_dir: "/d/home/septian/Moments2Amplitudes"
   brufit_dir: "/d/grid17/septian/brufit_dev/brufit_negative"
   root_sh: "/d/grid17/septian/root_v6-36-08_cuda_install/bin/thisroot.sh"
