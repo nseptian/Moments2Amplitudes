@@ -4,8 +4,8 @@ Tests for YAML configuration loading and validation across all configurations.
 
 import unittest
 from pathlib import Path
-from moments2amplitudes.config import load_config, validate_config
-from moments2amplitudes.schema import FitConfig, ModelType, WaveType
+from mom2amp.config import load_config, validate_config
+from mom2amp.schema import FitConfig, ModelType, WaveType
 
 
 class TestConfig(unittest.TestCase):
@@ -16,7 +16,7 @@ class TestConfig(unittest.TestCase):
 
         for cfg_file in config_files:
             if cfg_file.name.startswith("momentfit_"):
-                from moments2amplitudes.momentfit.config import load_momentfit_config, validate_momentfit_config
+                from momentfit.config import load_momentfit_config, validate_momentfit_config
                 p_cfg = load_momentfit_config(cfg_file)
                 p_errors = validate_momentfit_config(p_cfg, check_files=False)
                 self.assertEqual(len(p_errors), 0, f"MomentFit config {cfg_file.name} had errors: {p_errors}")
@@ -53,7 +53,7 @@ class TestConfig(unittest.TestCase):
         self.assertIn("sqrt(rho_system)", next(w for w in cfg.waves if w.l == 2).formula)
 
     def test_pi0pi0_momentfit_aggregates_existing_acceptance(self):
-        from moments2amplitudes.momentfit.config import load_momentfit_config
+        from momentfit.config import load_momentfit_config
 
         cfg = load_momentfit_config(Path("configs/momentfit_pi0pi0_acceptance.yaml"))
         self.assertEqual(cfg.moment_fit.acceptance_mode, "aggregate_results")
@@ -68,7 +68,7 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(len(d_wave.resonances), 2)
 
     def test_barrier_config_parsing(self):
-        from moments2amplitudes.config import parse_wave_config
+        from mom2amp.config import parse_wave_config
         # Single barrier BW
         wave_dict = {
             "l": 2,
@@ -145,7 +145,7 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(cfg.dataset.get_moments_dir(), "/custom/path/to/t020032")
 
     def test_parse_t_bins_forms(self):
-        from moments2amplitudes.config import parse_t_bins_input, STANDARD_TBINS
+        from mom2amp.config import parse_t_bins_input, STANDARD_TBINS
 
         self.assertEqual(parse_t_bins_input("all"), STANDARD_TBINS)
         self.assertEqual(parse_t_bins_input(["all"]), STANDARD_TBINS)
@@ -173,7 +173,7 @@ class TestConfig(unittest.TestCase):
         self.assertTrue(bool(d_wave.init.shared_phase))
 
         # 2. Test shared_phase variations and string keywords
-        from moments2amplitudes.config import parse_wave_config
+        from mom2amp.config import parse_wave_config
 
         # reflectivity keyword
         w1 = parse_wave_config({
@@ -310,7 +310,7 @@ class TestConfig(unittest.TestCase):
 
     def test_cli_overrides_seed_range(self):
         import argparse
-        from moments2amplitudes.cli import apply_cli_overrides
+        from mom2amp.cli import apply_cli_overrides
 
         cfg = FitConfig()
         args = argparse.Namespace(
@@ -337,7 +337,7 @@ class TestConfig(unittest.TestCase):
     def test_plotting_reference_amplitude_config_and_cli(self):
         import tempfile
         import argparse
-        from moments2amplitudes.cli import apply_cli_overrides
+        from mom2amp.cli import apply_cli_overrides
 
         yaml_content = """
 project:

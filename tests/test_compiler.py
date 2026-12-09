@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
-from moments2amplitudes.compiler import (
+from mom2amp.compiler import (
     ProcessLock,
     get_aclic_target_so_paths,
     get_aclic_source_paths,
@@ -124,9 +124,9 @@ class TestCompiler(unittest.TestCase):
             self.assertFalse((src_dir / "ParameterHelper_cpp_ACLiC_dict.cxx").exists())
             self.assertTrue((src_dir / "ParameterHelper.cpp").exists())
 
-    @patch("moments2amplitudes.compiler.get_root_binary", return_value="root")
-    @patch("moments2amplitudes.compiler.get_root_subprocess_env", return_value={})
-    @patch("moments2amplitudes.compiler.subprocess.run")
+    @patch("mom2amp.compiler.get_root_binary", return_value="root")
+    @patch("mom2amp.compiler.get_root_subprocess_env", return_value={})
+    @patch("mom2amp.compiler.subprocess.run")
     def test_missing_aclic_output_includes_root_output(self, mock_run, _mock_env, _mock_root):
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

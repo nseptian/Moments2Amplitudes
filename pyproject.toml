@@ -27,15 +27,15 @@ dev = [
 ]
 
 [project.scripts]
-mom2amp = "moments2amplitudes.cli:main"
+mom2amp = "mom2amp.cli:main"
+momentfit = "momentfit.cli:main"
 
 [tool.setuptools]
 package-dir = {"" = "python"}
-py-modules = ["BruFitResults"]
 
 [tool.setuptools.packages.find]
 where = ["python"]
-include = ["moments2amplitudes*"]
+include = ["mom2amp*", "momentfit*"]
 
 [tool.setuptools.package-data]
-moments2amplitudes = ["data/*", "data/theory_pred/*"]
+mom2amp = ["data/*", "data/theory_pred/*"]

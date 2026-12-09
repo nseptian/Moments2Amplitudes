@@ -6,9 +6,9 @@ import unittest
 import tempfile
 import shutil
 from pathlib import Path
-from moments2amplitudes.rundir import RunDirectory, get_run_directory, resolve_init_file_for_tbin
-from moments2amplitudes.driver import resolve_mcmc_tree_path
-from moments2amplitudes.schema import FitConfig
+from mom2amp.rundir import RunDirectory, get_run_directory, resolve_init_file_for_tbin
+from mom2amp.driver import resolve_mcmc_tree_path
+from mom2amp.schema import FitConfig
 
 
 class TestRunDirectory(unittest.TestCase):

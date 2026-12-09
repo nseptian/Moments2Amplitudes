@@ -17,7 +17,7 @@ from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
-from ..schema import format_system_mass_label
+from mom2amp.schema import format_system_mass_label
 from .config import MomentFitConfig
 
 
@@ -261,7 +261,7 @@ def load_mcmc_moments(
     """
     Loads unnormalized physical moments from MCMC outputs.
     Uses an explicitly configured results layout when present. Otherwise looks for
-    unnormalized_moments_vs_mass*.root or falls back to BruFitResults.MomentsMCMC.
+    unnormalized_moments_vs_mass*.root or falls back to momentfit.results.MomentsMCMC.
 
     Returns:
         dict: { 'H_alpha_L_M': {'mass': np.ndarray, 'val': np.ndarray, 'err': np.ndarray} }
@@ -314,9 +314,9 @@ def load_mcmc_moments(
         except Exception as e:
             print(f"  [Notice] Could not read graphs from {root_file}: {e}")
 
-    # Fallback: compute via BruFitResults directly
+    # Fallback: compute via momentfit.results directly
     try:
-        import BruFitResults as BFR
+        from . import results as BFR
         fit_bin_dirs = sorted(
             path.name
             for path in tbin_dir.iterdir()
@@ -351,7 +351,7 @@ def load_mcmc_moments(
         if final_data:
             return final_data
     except Exception as e:
-        print(f"  [Notice] Could not load MCMC results directly via BruFitResults: {e}")
+        print(f"  [Notice] Could not load MCMC results directly via momentfit.results: {e}")
 
     return None
 
@@ -1450,7 +1450,7 @@ def plot_moments_across_tbins(
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    from ..cross_section import parse_t_bin_from_string
+    from mom2amp.cross_section import parse_t_bin_from_string
 
     ordered_tbins = sorted(
         tbins,

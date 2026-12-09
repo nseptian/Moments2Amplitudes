@@ -79,7 +79,7 @@ except Exception:
         HAS_ROOT = False
 
 import numpy as np
-import BruFitResults as FitResults
+import momentfit.results as FitResults
 
 
 TBIN_INDEX_MAP = {

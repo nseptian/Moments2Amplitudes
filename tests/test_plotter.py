@@ -7,9 +7,9 @@ import tempfile
 import shutil
 from pathlib import Path
 from unittest.mock import patch, MagicMock
-from moments2amplitudes.schema import FitConfig, PlottingConfig, Chi2Config, WaveConfig, WaveType, ModelType, ResonanceConfig
-from moments2amplitudes.rundir import RunDirectory
-from moments2amplitudes.plotter import (
+from mom2amp.schema import FitConfig, PlottingConfig, Chi2Config, WaveConfig, WaveType, ModelType, ResonanceConfig
+from mom2amp.rundir import RunDirectory
+from mom2amp.plotter import (
     discover_lowest_chi2_fits,
     smooth_curve,
     is_moment_fitted,
@@ -194,7 +194,7 @@ class TestPlotter(unittest.TestCase):
         self.assertAlmostEqual(edges[3], 1.16)
 
     def test_format_amplitude_squared_label(self):
-        from moments2amplitudes.plotter import (
+        from mom2amp.plotter import (
             format_amplitude_label,
             format_amplitude_symbol,
             format_amplitude_squared_label,
@@ -224,7 +224,7 @@ class TestPlotter(unittest.TestCase):
 
     def test_format_mcmc_parameter_label(self):
         import matplotlib.mathtext as mathtext
-        from moments2amplitudes.plotter import format_mcmc_parameter_label
+        from mom2amp.plotter import format_mcmc_parameter_label
 
         parser = mathtext.MathTextParser("path")
         test_cases = [
@@ -257,8 +257,8 @@ class TestPlotter(unittest.TestCase):
             except Exception as e:
                 self.fail(f"MathTextParser failed on {raw_name} -> long: {long_lbl}, short: {short_lbl}: {e}")
 
-    @patch("moments2amplitudes.plotter.as_completed")
-    @patch("moments2amplitudes.plotter.ProcessPoolExecutor")
+    @patch("mom2amp.plotter.as_completed")
+    @patch("mom2amp.plotter.ProcessPoolExecutor")
     def test_plot_tbins_parallel(self, mock_executor_cls, mock_as_completed):
         mock_executor = MagicMock()
         mock_executor_cls.return_value.__enter__.return_value = mock_executor
@@ -281,9 +281,9 @@ class TestPlotter(unittest.TestCase):
         self.assertEqual(len(res["tbins"]), 2)
         self.assertEqual(mock_executor.submit.call_count, 2)
 
-    @patch("moments2amplitudes.plotter.plot_amplitudes_and_bands")
+    @patch("mom2amp.plotter.plot_amplitudes_and_bands")
     def test_run_all_diagnostics_propagated_options(self, mock_plot_amps):
-        from moments2amplitudes.plotter import run_all_diagnostics_and_plots
+        from mom2amp.plotter import run_all_diagnostics_and_plots
         cfg = FitConfig()
         mock_plot_amps.return_value = [self.rundir.plots_dir / "test.png"]
 
@@ -310,13 +310,13 @@ class TestPlotter(unittest.TestCase):
         self.assertIsNone(res_prop["summary"])
 
     def test_apply_plot_style_options(self):
-        from moments2amplitudes.plotter import apply_plot_style
+        from mom2amp.plotter import apply_plot_style
         # Should cleanly apply without raising exceptions or mplhep deprecation warnings
         for st in ["LHCb1", "LHCb2", "ROOT", "ATLAS", "CMS", "ALICE", "DUNE", "default"]:
             apply_plot_style(st)
 
     def test_resolve_unnormalized_moments_and_h0_overlay(self):
-        from moments2amplitudes.plotter import resolve_unnormalized_moments_file, load_h0_moment_data
+        from mom2amp.plotter import resolve_unnormalized_moments_file, load_h0_moment_data
         import json
 
         cfg = FitConfig()
@@ -348,7 +348,7 @@ class TestPlotter(unittest.TestCase):
         self.assertEqual(loaded_h0["val"], [1000.0, 2000.0, 3000.0])
 
     def test_plot_amplitudes_and_bands_2panel(self):
-        from moments2amplitudes.plotter import plot_amplitudes_and_bands
+        from mom2amp.plotter import plot_amplitudes_and_bands
         import json
 
         cfg = FitConfig()
@@ -461,7 +461,7 @@ class TestPlotter(unittest.TestCase):
         plt.close(fig2)
 
     def test_physics_linestyles_and_monochrome_colors(self):
-        from moments2amplitudes.plotter import PHYSICS_LINESTYLES, plot_amplitudes_and_bands
+        from mom2amp.plotter import PHYSICS_LINESTYLES, plot_amplitudes_and_bands
         import json
         import matplotlib.pyplot as plt
 
@@ -509,7 +509,7 @@ class TestPlotter(unittest.TestCase):
     def test_configure_phase_axis_and_limits(self):
         import math
         import matplotlib.pyplot as plt
-        from moments2amplitudes.plotter import configure_phase_axis, PHASE_Y_LIMITS, PHASE_Y_TICKS, PHASE_Y_TICKLABELS
+        from mom2amp.plotter import configure_phase_axis, PHASE_Y_LIMITS, PHASE_Y_TICKS, PHASE_Y_TICKLABELS
 
         fig, ax = plt.subplots()
         configure_phase_axis(ax)
@@ -783,7 +783,7 @@ class TestPlotter(unittest.TestCase):
         self.assertTrue((out_dir / "total_intensity_vs_t.png").is_file())
 
     def test_wrap_angle_pi(self):
-        from moments2amplitudes.plotter import wrap_angle_pi
+        from mom2amp.plotter import wrap_angle_pi
         import numpy as np
 
         self.assertAlmostEqual(wrap_angle_pi(0.0).item(), 0.0)
@@ -793,7 +793,7 @@ class TestPlotter(unittest.TestCase):
         self.assertAlmostEqual(wrap_angle_pi(2.0 * np.pi).item(), 0.0)
 
     def test_split_phase_jumps(self):
-        from moments2amplitudes.plotter import split_phase_jumps
+        from mom2amp.plotter import split_phase_jumps
         import numpy as np
 
         m = [1.0, 1.1, 1.2, 1.3]
@@ -810,7 +810,7 @@ class TestPlotter(unittest.TestCase):
         self.assertTrue(np.isnan(y_out[2]))
 
     def test_format_relative_phase_labels(self):
-        from moments2amplitudes.plotter import (
+        from mom2amp.plotter import (
             format_relative_phase_symbol,
             format_relative_phase_label,
         )
@@ -826,8 +826,8 @@ class TestPlotter(unittest.TestCase):
         self.assertIn("D^{+}_{1}", lbl)
 
     def test_resolve_anchor_amplitudes(self):
-        from moments2amplitudes.plotter import resolve_anchor_amplitudes
-        from moments2amplitudes.schema import FitConfig, PlottingConfig, WaveConfig, ResonanceConfig
+        from mom2amp.plotter import resolve_anchor_amplitudes
+        from mom2amp.schema import FitConfig, PlottingConfig, WaveConfig, ResonanceConfig
 
         # 1. Explicit config
         cfg_explicit = FitConfig(
@@ -868,7 +868,7 @@ class TestPlotter(unittest.TestCase):
         self.assertEqual(anchors_auto["a"], "aphi_2_2")
 
     def test_plot_resonance_parameters_vs_t(self):
-        from moments2amplitudes.schema import ModelType, ResonanceConfig, MassBinsConfig, DatasetConfig
+        from mom2amp.schema import ModelType, ResonanceConfig, MassBinsConfig, DatasetConfig
 
         cfg = FitConfig(
             project=None,
@@ -1026,7 +1026,7 @@ class TestPlotter(unittest.TestCase):
         )
 
     def test_plot_spd_total_intensity_vs_t(self):
-        from moments2amplitudes.schema import MassBinsConfig, DatasetConfig
+        from mom2amp.schema import MassBinsConfig, DatasetConfig
 
         masses = [1.0, 1.2, 1.4, 1.6]
         cfg = FitConfig(
@@ -1098,7 +1098,7 @@ class TestPlotter(unittest.TestCase):
         )
 
     def test_compute_relative_phase_data(self):
-        from moments2amplitudes.plotter import compute_relative_phase_data
+        from mom2amp.plotter import compute_relative_phase_data
         import numpy as np
 
         masses = [1.1, 1.2, 1.3]
@@ -1129,8 +1129,8 @@ class TestPlotter(unittest.TestCase):
         self.assertAlmostEqual(mcmc_rel[1.1][1], 0.5)
 
     def test_resolve_reference_phase_info_two_breit_wigner(self):
-        from moments2amplitudes.plotter import resolve_reference_phase_info
-        from moments2amplitudes.schema import FitConfig, PlottingConfig, WaveConfig, ResonanceConfig, ModelType, WaveType
+        from mom2amp.plotter import resolve_reference_phase_info
+        from mom2amp.schema import FitConfig, PlottingConfig, WaveConfig, ResonanceConfig, ModelType, WaveType
 
         masses = [1.1, 1.2, 1.3, 1.4, 1.5]
         cfg_two_bw = FitConfig(
@@ -1189,8 +1189,8 @@ class TestPlotter(unittest.TestCase):
         self.assertEqual(len(ref_info["nominal_ref"]["a"]), len(masses))
 
     def test_resolve_reference_phase_info_single_breit_wigner(self):
-        from moments2amplitudes.plotter import resolve_reference_phase_info
-        from moments2amplitudes.schema import FitConfig, PlottingConfig, WaveConfig, ResonanceConfig, ModelType, WaveType
+        from mom2amp.plotter import resolve_reference_phase_info
+        from mom2amp.schema import FitConfig, PlottingConfig, WaveConfig, ResonanceConfig, ModelType, WaveType
 
         masses = [1.1, 1.2, 1.3, 1.4, 1.5]
         cfg_single_bw = FitConfig(
@@ -1237,7 +1237,7 @@ class TestPlotter(unittest.TestCase):
         self.assertNotIn("aphi_0_0", ref_info["omit_phases"])
 
     def test_format_relative_phase_label_resonance_reference(self):
-        from moments2amplitudes.plotter import (
+        from mom2amp.plotter import (
             format_relative_phase_symbol,
             format_relative_phase_label,
         )
@@ -1255,7 +1255,7 @@ class TestPlotter(unittest.TestCase):
         self.assertEqual(lbl_s, r"$\Delta\phi(S^{+}_{0} - a_{2}(1320))$")
 
     def test_format_reference_partial_wave_label(self):
-        from moments2amplitudes.plotter import format_reference_partial_wave_label
+        from mom2amp.plotter import format_reference_partial_wave_label
 
         ref_info = {
             "ref_name": "a_2_2",
@@ -1286,8 +1286,8 @@ class TestPlotter(unittest.TestCase):
         self.assertEqual(format_reference_partial_wave_label(ref_info_d1, refl_char="b"), "$D^{-}_{1}$")
 
     def test_spectroscopic_parsing_and_anchor_resolution(self):
-        from moments2amplitudes.plotter import get_amplitude_symbol_parts, resolve_anchor_amplitudes
-        from moments2amplitudes.schema import FitConfig, PlottingConfig
+        from mom2amp.plotter import get_amplitude_symbol_parts, resolve_anchor_amplitudes
+        from mom2amp.schema import FitConfig, PlottingConfig
 
         # Spectroscopic parsing
         self.assertEqual(get_amplitude_symbol_parts("D+_2"), ("D", "+", "2", "amp"))
@@ -1314,7 +1314,7 @@ class TestPlotter(unittest.TestCase):
         self.assertEqual(anchors["b"], "bphi_2_2")
 
     def test_relative_phase_plots_explicit_reference_wave(self):
-        from moments2amplitudes.plotter import plot_amplitudes_and_bands
+        from mom2amp.plotter import plot_amplitudes_and_bands
         import json
         import matplotlib.pyplot as plt
 
@@ -1382,7 +1382,7 @@ class TestPlotter(unittest.TestCase):
         self.assertTrue(any("Reference Partial-Wave: $D^{+}_{1}$" in y for y in captured_ylabels[indiv_phi_key]))
 
     def test_generate_multistart_landscape_all_tbins_no_root_duplicate(self):
-        from moments2amplitudes.plotter import generate_multistart_landscape_all_tbins_plot
+        from mom2amp.plotter import generate_multistart_landscape_all_tbins_plot
 
         cfg = FitConfig()
         cfg.project.name = "TestNoDup"
@@ -1541,7 +1541,7 @@ class TestPlotter(unittest.TestCase):
     def test_plot_amplitudes_component_decomposition_single_and_across_tbins(self):
         import json
         import numpy as np
-        from moments2amplitudes.plotter import plot_amplitudes_and_bands
+        from mom2amp.plotter import plot_amplitudes_and_bands
 
         cfg = FitConfig()
         cfg.project.name = "TestComponents"
@@ -1613,7 +1613,7 @@ class TestPlotter(unittest.TestCase):
         single_out.mkdir(parents=True, exist_ok=True)
         dummy_nom = self.test_dir / "nom.root"
         dummy_nom.touch()
-        with patch("moments2amplitudes.plotter.load_or_export_amplitude_data", return_value=_make_amp_data(1.0)):
+        with patch("mom2amp.plotter.load_or_export_amplitude_data", return_value=_make_amp_data(1.0)):
             single_plots = plot_amplitudes_and_bands(dummy_nom, None, single_out, cfg, formats=("png",))
 
         self.assertIn(single_out / "amplitudes" / "individual" / "a_0_0_components.png", single_plots)
@@ -1655,14 +1655,14 @@ class TestPlotter(unittest.TestCase):
     def test_mass_xlabels_follow_configured_system(self):
         """Amplitude and moment plots vs mass should use configured system particle labels."""
         from matplotlib.axes import Axes
-        from moments2amplitudes.schema import (
+        from mom2amp.schema import (
             DatasetConfig,
             MassBinsConfig,
             ProjectConfig,
             SystemConfig,
             SystemParticleConfig,
         )
-        from moments2amplitudes.plotter import (
+        from mom2amp.plotter import (
             plot_amplitudes_and_bands,
             plot_moments_comparison,
         )
@@ -1722,9 +1722,9 @@ class TestPlotter(unittest.TestCase):
         mom_fits = [{"seed": 1, "chi2": 1.5, "status": 0, "is_valid": True, "moments": mom_data}]
 
         with patch.object(Axes, "set_xlabel", _capture_xlabel), patch(
-            "moments2amplitudes.plotter.load_or_export_amplitude_data", return_value=amp_data
+            "mom2amp.plotter.load_or_export_amplitude_data", return_value=amp_data
         ), patch(
-            "moments2amplitudes.plotter.load_or_export_moment_comparison_data",
+            "mom2amp.plotter.load_or_export_moment_comparison_data",
             return_value={"data": mom_data, "fits": mom_fits},
         ):
             plot_amplitudes_and_bands(dummy_nom, None, rdir.plots_dir, cfg, formats=("png",), only_amplitudes=True)

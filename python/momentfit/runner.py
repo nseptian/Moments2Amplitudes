@@ -25,7 +25,7 @@ from .config import (
     validate_momentfit_config,
     validate_pipeline_config,
 )
-from ..environment import get_root_binary, get_root_subprocess_env
+from mom2amp.environment import get_root_binary, get_root_subprocess_env
 
 
 def find_script(script_path: Optional[str], default_rel_path: str, repo_root: Path) -> Optional[str]:
@@ -405,7 +405,7 @@ def _build_collector_command(
     macro_path: Optional[str] = None,
 ) -> List[str]:
     """Build MomentFitCollector.py CLI invocation for a run directory."""
-    from .stage3_moment_fit import build_mcmc_and_diagnostics_flags
+    from .moment_fit import build_mcmc_and_diagnostics_flags
 
     cmd = [sys.executable, script_path, "--run-dir", rdir]
     if dir_max_l is not None:
@@ -674,11 +674,8 @@ def preprocess_momentfit_argv(argv: List[str]) -> List[str]:
     return raw_argv
 
 
-def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="End-to-End MomentFit: Linear Algebra -> Export Covariance -> BruFit MCMC -> Diagnostics & Plotting",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-    )
+def add_momentfit_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """Register unified CLI arguments for the MomentFit workflow."""
     parser.add_argument(
         "config",
         nargs="?",
@@ -697,12 +694,12 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         nargs="+",
         choices=[
             "1", "2", "3", "4",
-            "linear_algebra", "export_covariance", "moment_fit",
-            "plot", "plotting",
+            "linear_algebra", "export_covariance", "moment_fit", "plot",
             "monitor", "status",
-            "calculate_acceptance", "calc_acceptance", "acceptance",
-            "collect", "collector", "diagnostics",
-            "retry", "refit", "retries",
+            "calculate_acceptance",
+            "collect", "diagnostics",
+            "retry", "refit",
+            "plot_covariance", "plot_cov",
             "all",
         ],
         default=None,
@@ -726,13 +723,13 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Specific moment names to plot (e.g. 'H_0_0_0' 'H_0_2_0' or 'all').",
     )
     parser.add_argument(
-        "--monitor", "--status",
+        "--monitor",
         dest="monitor",
         action="store_true",
         help="Monitor BruFit MomentFit running progress, view status tables, and generate diagnostics.",
     )
     parser.add_argument(
-        "--collect", "--diagnose",
+        "--collect",
         dest="collect",
         action="store_true",
         help="Diagnose BruFit MomentFit results across bins and generate targeted retries for unsuccessful bins.",
@@ -755,18 +752,19 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Refresh interval in seconds when --watch is enabled (default: 10.0s).",
     )
     parser.add_argument(
-        "--progress-only", "--status-only",
+        "--progress-only",
         dest="progress_only",
         action="store_true",
         help="Display status and progress tables only; do not generate PDF plots.",
     )
     parser.add_argument(
-        "--cancel", "--stop",
+        "--cancel",
         action="store_true",
         help="Cancel running MomentFit jobs for the specified t-bin(s) or run directory.",
     )
     parser.add_argument(
-        "--force", "-f",
+        "--kill",
+        dest="force",
         action="store_true",
         help="Force terminate immediately using SIGKILL instead of graceful SIGTERM (with --cancel).",
     )
@@ -904,50 +902,55 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         action="store_true",
         help="Force acceptance calculation even when not all bins meet convergence.",
     )
+    return parser
+
+
+def infer_momentfit_stages(args: argparse.Namespace) -> Optional[List[str]]:
+    """Infer MomentFit stage list from action flags when `--stage` is not explicitly given."""
+    stages = list(args.stage) if getattr(args, "stage", None) else None
+
+    def _add_stage(name: str) -> None:
+        nonlocal stages
+        if stages is None:
+            stages = [name]
+        elif name not in stages:
+            stages.append(name)
+
+    if getattr(args, "monitor", False) or getattr(args, "watch", False) or getattr(args, "cancel", False) or getattr(args, "progress_only", False):
+        _add_stage("monitor")
+
+    if getattr(args, "calculate_acceptance", None) is not None:
+        _add_stage("calculate_acceptance")
+
+    if getattr(args, "retry", False):
+        _add_stage("retry")
+    elif getattr(args, "collect", False) or getattr(args, "auto_retry", False):
+        _add_stage("collect")
+
+    if getattr(args, "plot", False):
+        if stages is None:
+            stages = ["plot"]
+        elif "plot" not in stages and "4" not in stages:
+            stages.append("plot")
+
+    if getattr(args, "plot_traces", False) or getattr(args, "plot_posteriors", False):
+        _add_stage("monitor")
+
+    if getattr(args, "plot_cov", False):
+        _add_stage("plot_covariance")
+
+    return stages
+
+
+def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="End-to-End MomentFit: Linear Algebra -> Export Covariance -> BruFit MCMC -> Diagnostics & Plotting",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    add_momentfit_arguments(parser)
     raw_argv = preprocess_momentfit_argv(sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(raw_argv)
-
-    # Infer stages from action flags if --stage was not explicitly passed
-    if args.monitor or args.watch or args.cancel or args.progress_only:
-        if args.stage is None:
-            args.stage = ["monitor"]
-        elif "monitor" not in args.stage:
-            args.stage.append("monitor")
-
-    if args.calculate_acceptance is not None:
-        if args.stage is None:
-            args.stage = ["calculate_acceptance"]
-        elif "calculate_acceptance" not in args.stage:
-            args.stage.append("calculate_acceptance")
-
-    if args.retry:
-        if args.stage is None:
-            args.stage = ["retry"]
-        elif "retry" not in args.stage:
-            args.stage.append("retry")
-    elif args.collect or args.auto_retry:
-        if args.stage is None:
-            args.stage = ["collect"]
-        elif "collect" not in args.stage:
-            args.stage.append("collect")
-
-    if args.plot:
-        if args.stage is None:
-            args.stage = ["plot"]
-        elif "plot" not in args.stage and "4" not in args.stage:
-            args.stage.append("plot")
-
-    if args.plot_traces or args.plot_posteriors:
-        if args.stage is None:
-            args.stage = ["monitor"]
-        elif "monitor" not in args.stage:
-            args.stage.append("monitor")
-
-    if args.plot_cov:
-        if args.stage is None:
-            args.stage = ["plot_covariance"]
-        elif "plot_covariance" not in args.stage:
-            args.stage.append("plot_covariance")
+    args.stage = infer_momentfit_stages(args)
 
     cfg_file = args.config_opt or args.config
     if not cfg_file:
@@ -955,7 +958,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         if args.run_dir and (
             args.monitor or args.watch or args.collect or args.retry or args.cancel or args.plot_cov
             or args.calculate_acceptance is not None
-            or (args.stage and any(s in ("monitor", "collect", "status", "diagnostics", "retry", "refit", "retries", "calculate_acceptance", "calc_acceptance", "acceptance", "plot_covariance", "cov") for s in args.stage))
+            or (args.stage and any(s in ("monitor", "collect", "status", "diagnostics", "retry", "refit", "calculate_acceptance", "plot_covariance", "plot_cov") for s in args.stage))
         ):
             args.config = None
             return args
@@ -964,7 +967,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
             "A configuration file is required.\n"
             "Usage:\n"
             "  pixi run momentfit <config.yaml> [options]\n"
-            "  python python/run_momentfit.py <config.yaml> [options]\n"
+            "  python -m momentfit.cli <config.yaml> [options]\n"
             "Example:\n"
             "  pixi run momentfit configs/momentfit_nominal.yaml"
         )
@@ -1153,10 +1156,10 @@ def run_momentfit(
     stage_timings = {}
     stage_statuses = {}
 
-    from .stage1_linear_algebra import run_stage1
-    from .stage2_export_covariance import run_stage2
-    from .stage3_moment_fit import run_stage3
-    from .stage4_plot_moments import run_stage4
+    from .linear_algebra import run_stage1
+    from .export_covariance import run_stage2
+    from .moment_fit import run_stage3
+    from .plot_moments import run_stage4
 
     # --------------------------------------------------------------------------
     # STAGE 1: Linear Algebra Moments Calculation

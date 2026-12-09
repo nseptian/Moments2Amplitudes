@@ -24,11 +24,14 @@ pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml
 ```
 Optional CLI overrides:
 ```bash
-pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --t-bin t010020 --n-starts 50 --n-threads 12 --output-dir my_run
+pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin t010020 --n-starts 50 --n-threads 12 --run-dir my_run
 
 # Parallel execution across all or specific t-bins:
-pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --tbins all
-pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --tbins t010020 t020032 t032050 --tbin-workers 3
+pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin all
+pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin t010020 t020032 t032050 --tbin-workers 3
+
+# Or run multi-start fit + MCMC propagation in one command:
+pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --propagate
 ```
 
 ### 3. Display Physics Summary Report
@@ -38,8 +41,8 @@ pixi run mom2amp summary configs/a2CS_SPiecewise_DBreitWigner.yaml
 ```
 Optional t-bin / run directory overrides:
 ```bash
-pixi run mom2amp summary configs/a2CS_SPiecewise_DBreitWigner.yaml --t-bin t010020
-pixi run mom2amp summary configs/a2CS_SPiecewise_DBreitWigner.yaml --t-bin t010020 --run-dir logs_a2CS_spiecewise_dbw/t010020
+pixi run mom2amp summary configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin t010020
+pixi run mom2amp summary configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin t010020 --run-dir logs_a2CS_spiecewise_dbw/t010020
 ```
 
 ### 4. Generate Diagnostic Plots & Moment Comparison
@@ -56,11 +59,11 @@ Saves publication-ready PNG and PDF figures in `<output_dir>/plots/` and individ
 ### 5. Calculate Reflectivity-Separated Cross-Section
 Calculate acceptance-corrected yields and differential cross section $\frac{d\sigma}{dt}$ separated by reflectivity for a fitted resonance (e.g. $a_2(1320)$):
 ```bash
-pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --tbins all
+pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin all
 ```
 Optional CLI overrides:
 ```bash
-pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --t-bin t010020 --resonance a2_1320 --t-min 0.1 --t-max 0.2 --luminosity 257.4
+pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin t010020 --resonance a2_1320 --t-min 0.1 --t-max 0.2 --luminosity 257.4
 ```
 Or pass explicit run directories:
 ```bash
@@ -75,16 +78,10 @@ pixi run mom2amp propagate configs/a2CS_SPiecewise_DBreitWigner.yaml
 ```
 Optional CLI overrides:
 ```bash
-pixi run mom2amp propagate configs/a2CS_SPiecewise_DBreitWigner.yaml --n-workers 8 --max-entries 200 --plot
+pixi run mom2amp propagate configs/a2CS_SPiecewise_DBreitWigner.yaml --n-workers 8 --target-entries 200 --plot
 ```
 
-### 7. End-to-End Fit + Propagation
-Run multi-start fitting followed directly by MCMC propagation:
-```bash
-pixi run mom2amp run configs/a2CS_SPiecewise_DBreitWigner.yaml --propagate
-```
-
-### 8. Precompile ACLiC C++ Libraries
+### 7. Precompile ACLiC C++ Libraries
 Check, clean, or force recompilation of the `src/` C++ fitting libraries:
 ```bash
 pixi run mom2amp compile --force
@@ -97,7 +94,7 @@ pixi run mom2amp compile --force
 All outputs from fits, reports, plots, and MCMC propagation are organized into a predictable hierarchy managed by `rundir.py`:
 
 ```text
-<output_dir>/                      # Configured via YAML `multi_start.output_dir` or `--output-dir`
+<output_dir>/                      # Configured via YAML `multi_start.output_dir` or `--run-dir` (`--output-dir`)
 ├── fit/                           # Fit outputs and parameters
 │   ├── starts/                    # Individual randomized start ROOT files and logs
 │   │   ├── start_000001.root
@@ -604,14 +601,14 @@ Extracts acceptance-corrected yields and differential cross section $\frac{d\sig
 ### CLI Execution & Multi-$t$-bin Evaluation
 ```bash
 # Single fit (auto-detects MCMC propagated file if present)
-pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --t-bin t010020
+pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin t010020
 
 # Explicit MCMC file or Minuit-only errors
 pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --mcmc-file mcmc_propagation_spiecewise_results.root
 pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --no-mcmc
 
 # Multi-t-bin evaluation with Phase-1 benchmarks & theory bands
-pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --tbins all
+pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin all
 ```
 
 ---

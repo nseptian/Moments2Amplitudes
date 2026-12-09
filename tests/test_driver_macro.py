@@ -7,9 +7,9 @@ import tempfile
 import shutil
 from pathlib import Path
 from unittest.mock import patch, MagicMock
-from moments2amplitudes.config import load_config
-from moments2amplitudes.driver import generate_root_macro, run_mcmc_propagation_tbins
-from moments2amplitudes.schema import FitConfig, SystemParticleConfig
+from mom2amp.config import load_config
+from mom2amp.driver import generate_root_macro, run_mcmc_propagation_tbins
+from mom2amp.schema import FitConfig, SystemParticleConfig
 
 
 class TestDriverMacro(unittest.TestCase):
@@ -196,25 +196,25 @@ class TestDriverMacro(unittest.TestCase):
         self.assertIn("paramManager.SetParameterInitialValue(kName, 0.0);", content)
         self.assertIn("paramManager.FixParameter(kName);", content)
 
-    @patch("moments2amplitudes.driver.ensure_aclic_updated")
-    @patch("moments2amplitudes.driver.execute_root_command")
+    @patch("mom2amp.driver.ensure_aclic_updated")
+    @patch("mom2amp.driver.execute_root_command")
     @patch("subprocess.run")
     def test_auto_stride_different_bin_totals(self, mock_subp, mock_exec, mock_aclic):
-        from moments2amplitudes.driver import run_mcmc_propagation
+        from mom2amp.driver import run_mcmc_propagation
         mock_subp.return_value.returncode = 0
         mock_exec.return_value = (0, "")
         cfg = load_config(Path("configs/a2CS_published_model.yaml"))
         cfg.mcmc_propagation.burn_in = 0
 
         # Scenario 1: By default auto-stride passes eff_stride=0 to trigger C++ runtime adaptive thinning
-        from moments2amplitudes.rundir import get_run_directory
+        from mom2amp.rundir import get_run_directory
         with tempfile.TemporaryDirectory() as td:
             rundir = get_run_directory(cfg, td)
             rundir.ensure_directories()
             for w in range(4):
                 (rundir.mcmc_workers_dir / f"mcmc_worker_{w}.root").touch()
             (rundir.root / "central_best_params.root").touch()
-            with patch("moments2amplitudes.driver.run_all_diagnostics_and_plots"):
+            with patch("mom2amp.driver.run_all_diagnostics_and_plots"):
                 run_mcmc_propagation(cfg, run_dir=td, n_workers=4, target_entries=200)
             self.assertEqual(mock_exec.call_count, 4)
             # Verify workers partitioned in draw space [0, 200) across 4 workers: [0, 50), [50, 100), [100, 150), [150, 200)
@@ -236,15 +236,15 @@ class TestDriverMacro(unittest.TestCase):
             for w in range(4):
                 (rundir.mcmc_workers_dir / f"mcmc_worker_{w}.root").touch()
             (rundir.root / "central_best_params.root").touch()
-            with patch("moments2amplitudes.driver.run_all_diagnostics_and_plots"):
+            with patch("mom2amp.driver.run_all_diagnostics_and_plots"):
                 run_mcmc_propagation(cfg, run_dir=td, n_workers=4, target_entries=200, stride=3)
             self.assertEqual(mock_exec.call_count, 4)
             for call in mock_exec.call_args_list:
                 args_tuple = call[0][1]
                 self.assertEqual(args_tuple[6], 3)  # eff_stride = 3
 
-    @patch("moments2amplitudes.driver.ensure_aclic_updated")
-    @patch("moments2amplitudes.driver.run_mcmc_propagation")
+    @patch("mom2amp.driver.ensure_aclic_updated")
+    @patch("mom2amp.driver.run_mcmc_propagation")
     def test_run_mcmc_propagation_tbins(self, mock_run, mock_aclic):
         mock_run.return_value = {"output_file": "results.root", "successful_fits": 10}
         cfg = FitConfig()
@@ -258,10 +258,10 @@ class TestDriverMacro(unittest.TestCase):
         self.assertIn("t020032", results["tbins"])
         self.assertEqual(mock_run.call_count, 2)
 
-    @patch("moments2amplitudes.cli.run_mcmc_propagation_tbins")
+    @patch("mom2amp.cli.run_mcmc_propagation_tbins")
     def test_cli_propagate_command(self, mock_prop_tbins):
         import argparse
-        from moments2amplitudes.cli import cmd_propagate
+        from mom2amp.cli import cmd_propagate
         mock_prop_tbins.return_value = {"success": True, "tbins": {}}
         args = argparse.Namespace(
             config="configs/d_breit_wigner.yaml",
@@ -284,10 +284,10 @@ class TestDriverMacro(unittest.TestCase):
         self.assertEqual(kwargs["target_entries"], 50)
         self.assertEqual(kwargs["tbins"], ["t010020", "t020032"])
 
-    @patch("moments2amplitudes.cli.plot_tbins_parallel")
+    @patch("mom2amp.cli.plot_tbins_parallel")
     def test_cli_plot_only_propagated(self, mock_plot_parallel):
         import argparse
-        from moments2amplitudes.cli import cmd_plot
+        from mom2amp.cli import cmd_plot
         mock_plot_parallel.return_value = {"success": True, "total_plots": 15}
         args = argparse.Namespace(
             config="configs/d_breit_wigner.yaml",
@@ -310,10 +310,10 @@ class TestDriverMacro(unittest.TestCase):
         self.assertTrue(kwargs["only_propagated"])
         self.assertFalse(kwargs["only_distributions"])
 
-    @patch("moments2amplitudes.cli.plot_tbins_parallel")
+    @patch("mom2amp.cli.plot_tbins_parallel")
     def test_cli_plot_only_distributions(self, mock_plot_parallel):
         import argparse
-        from moments2amplitudes.cli import cmd_plot
+        from mom2amp.cli import cmd_plot
         mock_plot_parallel.return_value = {"success": True, "total_plots": 8}
         args = argparse.Namespace(
             config="configs/d_breit_wigner.yaml",
@@ -370,7 +370,7 @@ class TestDriverMacro(unittest.TestCase):
         self.assertIn('if (!paramManager.SetGaussianConstraint("MD_shared_a2_1320_1700_Width2", 0.38, 0.05))', content2)
 
     def test_macro_generation_boundary_limit_checks_and_multistart_rejection(self):
-        from moments2amplitudes.driver import run_multi_start
+        from mom2amp.driver import run_multi_start
         cfg = load_config(Path("configs/d_breit_wigner.yaml"))
         macro_path = self.temp_dir / "macro_test_limit_check.C"
         generate_root_macro(cfg, macro_path)
@@ -398,9 +398,9 @@ class TestDriverMacro(unittest.TestCase):
             Path(log_path).write_text(out)
             return 0, out
 
-        with patch("moments2amplitudes.driver.ensure_aclic_updated"), \
-             patch("moments2amplitudes.driver.execute_root_command", side_effect=fake_exec), \
-             patch("moments2amplitudes.driver.plot_multistart_landscape"):
+        with patch("mom2amp.driver.ensure_aclic_updated"), \
+             patch("mom2amp.driver.execute_root_command", side_effect=fake_exec), \
+             patch("mom2amp.driver.plot_multistart_landscape"):
             res = run_multi_start(cfg)
             self.assertFalse(res["converged"])
 
@@ -517,7 +517,7 @@ waves:
         self.assertIn('paramManager.SetGaussianConstraint("MD_shared_a2_1320_1700_Width2", 0.38, 0.055)', content)
 
     def test_cleanup_empty_gen_bru_amps(self):
-        from moments2amplitudes.driver import _cleanup_empty_gen_bru_amps
+        from mom2amp.driver import _cleanup_empty_gen_bru_amps
 
         macro_path = self.temp_dir / "worker.C"
         gen_dir = self.temp_dir / "genBruAmps"

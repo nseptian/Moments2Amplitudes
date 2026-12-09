@@ -4,8 +4,8 @@ Tests for reflectivity-separated resonance cross-section evaluation.
 
 import unittest
 import math
-from moments2amplitudes.schema import CrossSectionConfig
-from moments2amplitudes.cross_section import (
+from mom2amp.schema import CrossSectionConfig
+from mom2amp.cross_section import (
     parse_t_bin_from_string,
     compute_bw_integral,
     blatt_weisskopf_sq,

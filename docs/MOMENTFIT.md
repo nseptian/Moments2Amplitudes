@@ -29,7 +29,7 @@ flowchart LR
     end
 
     subgraph S4 ["Stage 4: Moment & Angular Plots"]
-        RES --> PLT["stage4_plot_moments.py\n(Moments vs Mass & Angular\nData vs Fit + Pull)"]
+        RES --> PLT["plot_moments.py\n(Moments vs Mass & Angular\nData vs Fit + Pull)"]
     end
 
     RES -.-> M2A["pixi run mom2amp\n(Multi-start Chi2 Fit &\nMCMC Propagation)"]
@@ -72,13 +72,11 @@ flowchart LR
 
 ## 2. Quickstart & Command Line Usage
 
-The workflow is registered as a first-class task in `pixi.toml` and as a subcommand in `mom2amp`.
+The workflow is registered as a first-class task in `pixi.toml` and as the `momentfit` CLI (`momentfit.cli`):
 
 ### Validate Configuration
 ```bash
 pixi run momentfit configs/momentfit_nominal.yaml --validate
-# Or via mom2amp:
-pixi run mom2amp momentfit configs/momentfit_nominal.yaml --validate
 ```
 
 ### Dry Run (Preview execution plan without running fits)
@@ -160,13 +158,13 @@ acceptance values and does not recalculate them from Monte Carlo.
 | :--- | :---: | :---: | :--- |
 | `--config` | `-c` | `configs/momentfit_nominal.yaml` | Path to MomentFit YAML config. |
 | `--stage` | `-s` | From YAML | Stages to execute (`1`, `2`, `3`, `4`, `monitor`, `calculate_acceptance`, `collect`, `retry`, `plot`, `plot_covariance`, `all`, or names). |
-| `--monitor`, `--status` | | `False` | Run post-fit monitoring (`MonitorMomentFit.py`) and acceptance checks. |
+| `--monitor` | | `False` | Run post-fit monitoring (`MonitorMomentFit.py`) and acceptance checks. |
 | `--watch` | `-w` | `False` | Continuously monitor and refresh progress until interrupted (`Ctrl+C`). |
 | `--interval` | | `10.0` | Refresh interval in seconds when `--watch` is enabled. |
 | `--progress-only` | | `False` | Display status and progress tables only; skip generating PDF plots. |
-| `--cancel`, `--stop` | | `False` | Cancel running MomentFit jobs for the specified t-bin(s) or run directory. |
-| `--force` | `-f` | `False` | Force immediate `SIGKILL` termination when used with `--cancel`. |
-| `--collect`, `--diagnose` | | `False` | Run diagnostic collection and retry script generation (`MomentFitCollector.py`). |
+| `--cancel` | | `False` | Cancel running MomentFit jobs for the specified t-bin(s) or run directory. |
+| `--kill` | | `False` | Force immediate `SIGKILL` termination when used with `--cancel`. |
+| `--collect` | | `False` | Run diagnostic collection and retry script generation (`MomentFitCollector.py`). |
 | `--retry` (or subcommand `retry`) | | `False` | Run bounded diagnostic-collection + `RunMomentFit_retry.sh` execution rounds (`diagnostics.max_retries`). |
 | `--auto-retry` | | `False` | Automatically execute targeted single-bin retry script after collector generation. |
 | `--max-retries` | | From YAML (`2`) | Override maximum targeted retry rounds for `--retry`. |
@@ -178,7 +176,7 @@ acceptance values and does not recalculate them from Monte Carlo.
 | `--min-ess-threshold` | | From YAML | Safety floor on worst-moment ESS even when `--ess-metric mean` (`<= 0` disables). |
 | `--plot-traces` | | `False` | Generate MCMC trace plots across all moments via `MonitorMomentFit`. |
 | `--plot-posteriors` | | `False` | Generate 1D posterior distributions across all moments via `MonitorMomentFit`. |
-| `--downsample-trace` | | `300` | Downsample MCMC trace plots to `N` points per moment when enabled. |
+| `--downsample-trace` | | `1000` | Downsample MCMC trace plots to `N` points per moment when enabled. |
 | `--replot-from-root` | | `False` | Re-render monitor PDF plots directly from saved ROOT files without re-reading MCMC trees. |
 | `--plot-cov`, `--plot-covariance` | | `False` | Plot proposal covariance & correlation comparison before and after SPD alignment. |
 | `--plot-cov-bins` | | `None` | Filter specific mass bin labels or centers for covariance plotting (default: all). |
@@ -381,4 +379,4 @@ To stabilize high-dimensional `Lmax4`/`6`/`8` fits without altering the Stage 2 
 2. **Aligned Acceptance Rules**: Full-vector proposals (`gibbs_block_size: 0`) under `MappedRhat` pre-tuning are evaluated against `low_acceptance_threshold` (`0.03`), while blocked Gibbs retries (`gibbs_block_size > 0`) use `gibbs_low_acceptance_threshold` (`0.12`). Healthy acceptance preserves calibrated step sizes and scales iterations monotonically toward `max_retry_iters` (`200000`).
 3. **Worst-Moment Safety & Proportional Burn-In**: `min_ess_threshold` guards against passing bins where mean ESS is healthy but an individual multipole stalls; `burnin_fraction` scales retry burn-in proportionally with escalated iteration counts (capped `< 50%` of the chain).
 4. **Targeted Gibbs & Opt-In Covariance Reconditioning**: `gibbs_block_size_by_max_l` sets per-multipole block sizes upfront, while the collector automatically enables/refines Gibbs blocks (`8`/`12`/`16`) on stalled or low-acceptance high-`L` bins. Enabling `recondition_covariance: true` optionally blends post-burn-in empirical sample covariance with the Stage 2 prior (`recondition_shrinkage`) and floors small eigenvalues to preserve positive-definiteness under `<run_dir>/<tbin>/reconditioned_cov/`.
-5. **Bounded-Memory Chain Diagnostics**: Both `python/BruFitResults.py` and `macros/MomentFitCollector.py` verify completed `MCMCTree` entries directly and compute batch 2D-FFT autocorrelations with strided grid resampling (`max_fft_samples`) so multi-million-entry chains do not exhaust memory.
+5. **Bounded-Memory Chain Diagnostics**: Both `python/momentfit/results.py` and `macros/MomentFitCollector.py` verify completed `MCMCTree` entries directly and compute batch 2D-FFT autocorrelations with strided grid resampling (`max_fft_samples`) so multi-million-entry chains do not exhaust memory.

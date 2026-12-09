@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from moments2amplitudes import environment
-from moments2amplitudes.installer import (
+from mom2amp import environment
+from mom2amp.installer import (
     ROOT_DEFAULT_636_REF,
     SetupOptions,
     build_brufit_cmake_command,
@@ -294,7 +294,7 @@ class TestInstaller(unittest.TestCase):
         env = dict(os.environ, PYTHONPATH=str(repo_root / "python"))
         for subcmd in ("setup", "doctor"):
             proc = subprocess.run(
-                [sys.executable, "-m", "moments2amplitudes.cli", subcmd, "--help"],
+                [sys.executable, "-m", "mom2amp.cli", subcmd, "--help"],
                 env=env,
                 capture_output=True,
                 text=True,

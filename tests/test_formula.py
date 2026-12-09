@@ -3,8 +3,8 @@ Tests for mathematical formula translation into C++ expressions.
 """
 
 import unittest
-from moments2amplitudes.driver import translate_formula_to_cpp
-from moments2amplitudes.schema import SystemConfig, SystemParticleConfig
+from mom2amp.driver import translate_formula_to_cpp
+from mom2amp.schema import SystemConfig, SystemParticleConfig
 
 
 class TestFormula(unittest.TestCase):

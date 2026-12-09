@@ -5,7 +5,7 @@ Tests for Moments2Amplitudes data models and schema definitions.
 import unittest
 import tempfile
 from pathlib import Path
-from moments2amplitudes.schema import (
+from mom2amp.schema import (
     FitConfig,
     ProjectConfig,
     DatasetConfig,
@@ -207,7 +207,7 @@ class TestSchema(unittest.TestCase):
         self.assertTrue(ms_skip.skip_existing)
 
     def test_system_mass_label_formatting(self):
-        from moments2amplitudes.schema import (
+        from mom2amp.schema import (
             FitConfig,
             SystemConfig,
             SystemParticleConfig,

@@ -8,13 +8,13 @@ import os
 import unittest
 from pathlib import Path
 
-from moments2amplitudes.momentfit.config import (
+from momentfit.config import (
     MomentFitConfig,
     load_momentfit_config,
     validate_momentfit_config,
 )
-from moments2amplitudes.momentfit.runner import normalize_stage_names, normalize_tbin_filter
-from moments2amplitudes.momentfit.stage3_moment_fit import (
+from momentfit.runner import normalize_stage_names, normalize_tbin_filter
+from momentfit.moment_fit import (
     TBIN_INDEX_MAP,
     build_moment_fit_command,
     check_stage2_prerequisites,
@@ -114,14 +114,14 @@ class TestMomentFit(unittest.TestCase):
 
     def test_stage_3_collect_skips_fitting(self):
         from unittest.mock import patch
-        from moments2amplitudes.momentfit.runner import parse_args, run_momentfit
+        from momentfit.runner import parse_args, run_momentfit
 
         args = parse_args(["configs/momentfit_test.yaml", "--stage", "3", "collect"])
         self.assertEqual(args.stage, ["3", "collect"])
         self.assertEqual(normalize_stage_names(args.stage), ["collect"])
 
-        with patch("moments2amplitudes.momentfit.stage3_moment_fit.run_stage3") as mock_stage3, \
-             patch("moments2amplitudes.momentfit.runner.run_collector", return_value=True) as mock_collect:
+        with patch("momentfit.moment_fit.run_stage3") as mock_stage3, \
+             patch("momentfit.runner.run_collector", return_value=True) as mock_collect:
             rc = run_momentfit(config_path=args.config, stages=args.stage, dry_run=True)
 
         self.assertEqual(rc, 0)
@@ -160,7 +160,7 @@ class TestMomentFit(unittest.TestCase):
         self.assertIn("MomentFit_m080200_nominal_FixedCov_Lmax4", run_dir)
 
     def test_brufit_data_config_parsing_and_aliases(self):
-        from moments2amplitudes.momentfit.config import _parse_brufit_data_config, BruFitDataConfig
+        from momentfit.config import _parse_brufit_data_config, BruFitDataConfig
 
         # Test dictionary with alternate aliases
         custom_dict = {
@@ -196,7 +196,7 @@ class TestMomentFit(unittest.TestCase):
         )
 
     def test_parse_args_requires_config(self):
-        from moments2amplitudes.momentfit.runner import parse_args
+        from momentfit.runner import parse_args
         # Should exit with error if no config and no run-dir provided
         with self.assertRaises(SystemExit):
             parse_args([])
@@ -225,7 +225,7 @@ class TestMomentFit(unittest.TestCase):
 
     def test_mcmc_plot_flags_only_run_requested_monitor_plots(self):
         from unittest.mock import patch
-        from moments2amplitudes.momentfit.runner import parse_args, run_momentfit
+        from momentfit.runner import parse_args, run_momentfit
 
         args = parse_args(
             [
@@ -239,9 +239,9 @@ class TestMomentFit(unittest.TestCase):
         self.assertEqual(args.stage, ["monitor"])
 
         with patch(
-            "moments2amplitudes.momentfit.runner.run_monitor", return_value=True
+            "momentfit.runner.run_monitor", return_value=True
         ) as mock_monitor, patch(
-            "moments2amplitudes.momentfit.stage4_plot_moments.run_stage4"
+            "momentfit.plot_moments.run_stage4"
         ) as mock_stage4:
             result = run_momentfit(
                 config_path=args.config,
@@ -264,7 +264,7 @@ class TestMomentFit(unittest.TestCase):
     def test_plotting_helpers_and_single_moment_overlay(self):
         import tempfile
         import numpy as np
-        from moments2amplitudes.momentfit.stage4_plot_moments import (
+        from momentfit.plot_moments import (
             parse_moment_tuple,
             canonical_moment_name,
             format_moment_label,
@@ -341,7 +341,7 @@ class TestMomentFit(unittest.TestCase):
         from unittest.mock import Mock, patch
 
         import numpy as np
-        from moments2amplitudes.momentfit.stage4_plot_moments import load_mcmc_moments
+        from momentfit.plot_moments import load_mcmc_moments
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root_path = Path(tmpdir) / "UnnormalizedMoments_vs_Mass_t010020.root"
@@ -380,10 +380,8 @@ class TestMomentFit(unittest.TestCase):
                gROOT=types.SimpleNamespace(SetBatch=Mock()),
                TFile=types.SimpleNamespace(Open=Mock(return_value=FakeFile())),
             )
-            fake_brufit = types.ModuleType("BruFitResults")
-            fake_brufit.MomentsMCMC = Mock(side_effect=AssertionError("Should use saved ROOT graphs"))
-
-            with patch.dict("sys.modules", {"ROOT": fake_root, "BruFitResults": fake_brufit}):
+            with patch.dict("sys.modules", {"ROOT": fake_root}), \
+                 patch("momentfit.results.MomentsMCMC", Mock(side_effect=AssertionError("Should use saved ROOT graphs"))):
                data = load_mcmc_moments(tmpdir, max_l=4)
 
         self.assertEqual(list(data), ["H_0_2_0"])
@@ -394,7 +392,7 @@ class TestMomentFit(unittest.TestCase):
         import numpy as np
         import tempfile
         import uproot
-        from moments2amplitudes.momentfit.stage4_plot_moments import load_mcmc_moments
+        from momentfit.plot_moments import load_mcmc_moments
 
         with tempfile.TemporaryDirectory() as tmpdir:
             cfg = MomentFitConfig()
@@ -448,7 +446,7 @@ class TestMomentFit(unittest.TestCase):
         import types
         from unittest.mock import patch, Mock
         import uproot
-        from moments2amplitudes.momentfit.stage4_plot_moments import load_mcmc_moments
+        from momentfit.plot_moments import load_mcmc_moments
 
         with tempfile.TemporaryDirectory() as tmpdir:
             cfg = MomentFitConfig()
@@ -526,12 +524,12 @@ class TestMomentFit(unittest.TestCase):
         except ImportError:
             self.skipTest("PyROOT is required for ROOT TGraphErrors export test")
 
-        from moments2amplitudes.momentfit.stage4_plot_moments import (
+        from momentfit.plot_moments import (
             _process_stage4_plot_group,
         )
-        from moments2amplitudes.plotter import resolve_unnormalized_moments_file
-        from moments2amplitudes.rundir import RunDirectory
-        from moments2amplitudes.schema import FitConfig
+        from mom2amp.plotter import resolve_unnormalized_moments_file
+        from mom2amp.rundir import RunDirectory
+        from mom2amp.schema import FitConfig
 
         tbin = "tDist-0.092500"
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -575,13 +573,13 @@ class TestMomentFit(unittest.TestCase):
             }
             task = (cfg, tbin, 4, ("mcmc",), (), True, False)
             with patch(
-                "moments2amplitudes.momentfit.stage4_plot_moments.load_linear_algebra_moments",
+                "momentfit.plot_moments.load_linear_algebra_moments",
                 return_value=None,
             ) as load_linear_algebra, patch(
-                "moments2amplitudes.momentfit.stage4_plot_moments.load_mcmc_moments",
+                "momentfit.plot_moments.load_mcmc_moments",
                 return_value=moment_data,
             ), patch(
-                "moments2amplitudes.momentfit.stage4_plot_moments.plot_single_moment",
+                "momentfit.plot_moments.plot_single_moment",
             ):
                 _process_stage4_plot_group(task)
             load_linear_algebra.assert_not_called()
@@ -634,7 +632,7 @@ class TestMomentFit(unittest.TestCase):
         from unittest.mock import Mock, patch
 
         import numpy as np
-        from moments2amplitudes.momentfit.stage4_plot_moments import load_mcmc_moments
+        from momentfit.plot_moments import load_mcmc_moments
 
         with tempfile.TemporaryDirectory() as tmpdir:
             for name in (
@@ -662,10 +660,8 @@ class TestMomentFit(unittest.TestCase):
                        np.array([0.1, 0.2]),
                    )
 
-            fake_brufit = types.ModuleType("BruFitResults")
-            fake_brufit.MomentsMCMC = FakeMCMC
-
-            with patch.dict("sys.modules", {"ROOT": None, "BruFitResults": fake_brufit}):
+            with patch.dict("sys.modules", {"ROOT": None}), \
+                 patch("momentfit.results.MomentsMCMC", FakeMCMC):
                data = load_mcmc_moments(tmpdir, max_l=4)
 
         self.assertEqual(list(data), ["H_0_2_0", "H_0_0_0"])
@@ -680,7 +676,7 @@ class TestMomentFit(unittest.TestCase):
         import numpy as np
         from matplotlib.axes import Axes
         from matplotlib.figure import Figure
-        from moments2amplitudes.momentfit.stage4_plot_moments import (
+        from momentfit.plot_moments import (
             plot_multi_max_l_moment,
             plot_moments_across_tbins,
             run_stage4,
@@ -834,10 +830,10 @@ class TestMomentFit(unittest.TestCase):
             )
 
             with patch(
-                "moments2amplitudes.momentfit.stage4_plot_moments.load_linear_algebra_moments",
+                "momentfit.plot_moments.load_linear_algebra_moments",
                 return_value=data_by_max_l[4],
             ), patch(
-                "moments2amplitudes.momentfit.stage4_plot_moments.load_mcmc_moments",
+                "momentfit.plot_moments.load_mcmc_moments",
                 side_effect=[
                     data_by_max_l[4],
                     data_by_max_l[6],
@@ -845,12 +841,12 @@ class TestMomentFit(unittest.TestCase):
                     data_by_max_l[6],
                 ],
             ), patch(
-                "moments2amplitudes.momentfit.stage4_plot_moments.plot_single_moment"
+                "momentfit.plot_moments.plot_single_moment"
             ) as mock_single_plot, patch(
-                "moments2amplitudes.momentfit.stage4_plot_moments.plot_multi_max_l_moment",
+                "momentfit.plot_moments.plot_multi_max_l_moment",
                 return_value=[Path("combined.png")],
             ) as mock_multi_plot, patch(
-                "moments2amplitudes.momentfit.stage4_plot_moments.plot_moments_across_tbins",
+                "momentfit.plot_moments.plot_moments_across_tbins",
                 return_value=[Path("moments_vs_t.png")],
             ) as mock_t_plot:
                 self.assertTrue(run_stage4(cfg))
@@ -873,7 +869,7 @@ class TestMomentFit(unittest.TestCase):
 
     def test_stage4_processes_tbin_lmax_jobs_in_parallel(self):
         import tempfile
-        from moments2amplitudes.momentfit.stage4_plot_moments import run_stage4
+        from momentfit.plot_moments import run_stage4
 
         with tempfile.TemporaryDirectory() as tmpdir:
             cfg = MomentFitConfig()
@@ -895,7 +891,7 @@ class TestMomentFit(unittest.TestCase):
             self.assertTrue(run_stage4(cfg))
 
     def test_parse_args_plot_cov(self):
-        from moments2amplitudes.momentfit.runner import parse_args, normalize_stage_names
+        from momentfit.runner import parse_args, normalize_stage_names
 
         args = parse_args(["configs/momentfit_nominal.yaml", "--plot-cov", "--plot-cov-bins", "1.300", "1.340"])
         self.assertTrue(args.plot_cov)
@@ -909,7 +905,7 @@ class TestMomentFit(unittest.TestCase):
 
     def test_covariance_plotting_and_spd_diagnostics(self):
         import tempfile
-        from moments2amplitudes.momentfit.plot_covariance import (
+        from momentfit.plot_covariance import (
             cov_to_correlation,
             check_positive_definite,
             plot_covariance_comparison_single_bin,
@@ -957,7 +953,7 @@ class TestMomentFit(unittest.TestCase):
 
         import numpy as np
         from matplotlib.axes import Axes
-        from moments2amplitudes.momentfit.plot_covariance import (
+        from momentfit.plot_covariance import (
             plot_covariance_comparison_single_bin,
         )
 
@@ -978,7 +974,7 @@ class TestMomentFit(unittest.TestCase):
         original_imshow = Axes.imshow
 
         with tempfile.TemporaryDirectory() as tmpdir, patch(
-            "moments2amplitudes.momentfit.plot_covariance.load_covariance_matrix",
+            "momentfit.plot_covariance.load_covariance_matrix",
             side_effect=[
                 (raw_cov, parameter_names),
                 (aligned_cov, parameter_names),
@@ -1042,7 +1038,7 @@ class TestMomentFit(unittest.TestCase):
         import tempfile
         from unittest.mock import Mock, patch
 
-        from moments2amplitudes.momentfit.plot_covariance import plot_covariance_for_directory
+        from momentfit.plot_covariance import plot_covariance_for_directory
 
         with tempfile.TemporaryDirectory() as tmpdir:
             cov_dir = Path(tmpdir) / "cov"
@@ -1088,13 +1084,13 @@ class TestMomentFit(unittest.TestCase):
                 return ["summary.png"]
 
             with patch(
-                "moments2amplitudes.momentfit.plot_covariance.ProcessPoolExecutor",
+                "momentfit.plot_covariance.ProcessPoolExecutor",
                 InlineExecutor,
             ), patch(
-                "moments2amplitudes.momentfit.plot_covariance._plot_covariance_bin_job",
+                "momentfit.plot_covariance._plot_covariance_bin_job",
                 bin_worker,
             ), patch(
-                "moments2amplitudes.momentfit.plot_covariance.plot_covariance_summary_across_mass",
+                "momentfit.plot_covariance.plot_covariance_summary_across_mass",
                 side_effect=summarize_after_bins,
             ) as summary_plot:
                 saved = plot_covariance_for_directory(
@@ -1114,7 +1110,7 @@ class TestMomentFit(unittest.TestCase):
         import numpy as np
         import uproot
         from unittest.mock import patch
-        import BruFitResults as BFR
+        import momentfit.results as BFR
 
         spec = importlib.util.spec_from_file_location("MomentFitCollector", "macros/MomentFitCollector.py")
         mfc = importlib.util.module_from_spec(spec)
@@ -1276,7 +1272,7 @@ class TestMomentFit(unittest.TestCase):
 
     def test_stage3_and_collector_forwarding_with_gibbs_overrides(self):
         from unittest.mock import patch, MagicMock
-        from moments2amplitudes.momentfit.runner import run_collector
+        from momentfit.runner import run_collector
 
         cfg = load_momentfit_config("configs/momentfit_test.yaml")
         cfg.moment_fit.mcmc.gibbs_block_size = 0
@@ -1293,7 +1289,7 @@ class TestMomentFit(unittest.TestCase):
         self.assertIn("--burnin-fraction", cmd_l8)
         self.assertIn("--low-acceptance-threshold", cmd_l8)
 
-        with patch("moments2amplitudes.momentfit.runner.subprocess.run", return_value=MagicMock(returncode=0)) as mock_run:
+        with patch("momentfit.runner.subprocess.run", return_value=MagicMock(returncode=0)) as mock_run:
             ok = run_collector(cfg=cfg, max_l_filter=[8], no_exec=True, dry_run=False)
         self.assertTrue(ok)
         mock_run.assert_called_once()
@@ -1438,7 +1434,7 @@ class TestMomentFit(unittest.TestCase):
         import json
         import tempfile
         from unittest.mock import patch, MagicMock
-        from moments2amplitudes.momentfit.runner import parse_args, run_momentfit, run_retry
+        from momentfit.runner import parse_args, run_momentfit, run_retry
 
         # Supported CLI forms for retry
         args_flag = parse_args(["configs/momentfit_test.yaml", "--retry", "--max-l", "8", "--max-retries", "3", "-j", "4"])
@@ -1464,8 +1460,8 @@ class TestMomentFit(unittest.TestCase):
         self.assertEqual(normalize_stage_names(["3", "retry"]), ["retry"])
         self.assertEqual(normalize_stage_names(["refit"]), ["retry"])
 
-        with patch("moments2amplitudes.momentfit.stage3_moment_fit.run_stage3") as mock_s3, \
-             patch("moments2amplitudes.momentfit.runner.run_retry", return_value=True) as mock_retry:
+        with patch("momentfit.moment_fit.run_stage3") as mock_s3, \
+             patch("momentfit.runner.run_retry", return_value=True) as mock_retry:
             rc = run_momentfit(
                 config_path="configs/momentfit_test.yaml",
                 stages=["retry"],
@@ -1497,7 +1493,7 @@ class TestMomentFit(unittest.TestCase):
                 return MagicMock(returncode=0)
 
             cfg = load_momentfit_config("configs/momentfit_test.yaml")
-            with patch("moments2amplitudes.momentfit.runner.subprocess.run", side_effect=fake_subproc):
+            with patch("momentfit.runner.subprocess.run", side_effect=fake_subproc):
                 ok = run_retry(
                     cfg=cfg,
                     run_dir=str(rdir),
@@ -1515,13 +1511,13 @@ class TestMomentFit(unittest.TestCase):
             self.assertIn("--no-exec", bash_calls[0][0])
             self.assertEqual(bash_calls[0][1].get("MAX_PARALLEL"), "4")
 
-        # Verify cli.py mom2amp momentfit parser supports retry options
+        # Verify momentfit.cli parser supports retry options
         import sys
-        from moments2amplitudes import cli as mom_cli
-        with patch("moments2amplitudes.momentfit.runner.run_momentfit", return_value=0) as mock_run_mf, \
-             patch.object(sys, "argv", ["mom2amp", "momentfit", "retry", "configs/momentfit_test.yaml", "--max-retries", "2", "-j", "3", "--dry-run"]):
+        from momentfit import cli as mfit_cli
+        with patch("momentfit.runner.run_momentfit", return_value=0) as mock_run_mf, \
+             patch.object(sys, "argv", ["momentfit", "retry", "configs/momentfit_test.yaml", "--max-retries", "2", "-j", "3", "--dry-run"]):
             with self.assertRaises(SystemExit) as cm:
-                mom_cli.main()
+                mfit_cli.main()
             self.assertEqual(cm.exception.code, 0)
             mock_run_mf.assert_called_once()
             self.assertEqual(mock_run_mf.call_args.kwargs["stages"], ["retry"])
@@ -1595,10 +1591,10 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
             "macros/MonitorMomentFit.py",
             "macros/MomentFit.C",
             "macros/CalculateAcceptance.C",
-            "python/moments2amplitudes/momentfit/config.py",
-            "python/moments2amplitudes/momentfit/stage3_moment_fit.py",
-            "python/moments2amplitudes/momentfit/runner.py",
-            "python/moments2amplitudes/cli.py",
+            "python/momentfit/config.py",
+            "python/momentfit/moment_fit.py",
+            "python/momentfit/runner.py",
+            "python/mom2amp/cli.py",
             "configs/momentfit_nominal.yaml",
             "configs/momentfit_test.yaml",
             "docs/MOMENTFIT.md",
@@ -1613,9 +1609,9 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
         import contextlib
         import io
         import tempfile
-        from moments2amplitudes.momentfit.config import load_momentfit_config, validate_momentfit_config
-        from moments2amplitudes.momentfit.stage3_moment_fit import build_moment_fit_command
-        from moments2amplitudes.momentfit.runner import run_calculate_acceptance, run_monitor, run_momentfit
+        from momentfit.config import load_momentfit_config, validate_momentfit_config
+        from momentfit.moment_fit import build_moment_fit_command
+        from momentfit.runner import run_calculate_acceptance, run_monitor, run_momentfit
 
         with tempfile.TemporaryDirectory() as tmpdir:
             cfg_path, rdir = self._write_sandbox_safe_config(tmpdir)
@@ -1693,7 +1689,7 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
         import sys
         import tempfile
         from unittest.mock import patch
-        from moments2amplitudes import cli as mom_cli
+        from momentfit import cli as mfit_cli
 
         root = self._repo_root()
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1751,12 +1747,11 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
             self.assertIn("--calculate-acceptance /tmp/custom_acc.C", res_acc.stdout)
 
         # CLI tests: --calculate-acceptance with path, without path, and before config.yaml
-        with patch("moments2amplitudes.momentfit.runner.run_momentfit", return_value=0) as mock_run_mf, \
+        with patch("momentfit.runner.run_momentfit", return_value=0) as mock_run_mf, \
              patch.object(
                  sys,
                  "argv",
                  [
-                     "mom2amp",
                      "momentfit",
                      "configs/momentfit_test.yaml",
                      "--calculate-acceptance",
@@ -1767,19 +1762,18 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
                  ],
              ):
             with self.assertRaises(SystemExit) as cm:
-                mom_cli.main()
+                mfit_cli.main()
             self.assertEqual(cm.exception.code, 0)
             self.assertEqual(mock_run_mf.call_args.kwargs["stages"], ["calculate_acceptance"])
             self.assertEqual(mock_run_mf.call_args.kwargs["calculate_acceptance"], "/tmp/acc_override.C")
             self.assertTrue(mock_run_mf.call_args.kwargs["skip_acceptance"])
             self.assertTrue(mock_run_mf.call_args.kwargs["force_acceptance"])
 
-        with patch("moments2amplitudes.momentfit.runner.run_momentfit", return_value=0) as mock_run_mf, \
+        with patch("momentfit.runner.run_momentfit", return_value=0) as mock_run_mf, \
              patch.object(
                  sys,
                  "argv",
                  [
-                     "mom2amp",
                      "momentfit",
                      "--calculate-acceptance",
                      "configs/momentfit_test.yaml",
@@ -1787,7 +1781,7 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
                  ],
              ):
             with self.assertRaises(SystemExit) as cm:
-                mom_cli.main()
+                mfit_cli.main()
             self.assertEqual(cm.exception.code, 0)
             self.assertEqual(mock_run_mf.call_args.kwargs["config_path"], "configs/momentfit_test.yaml")
             self.assertEqual(mock_run_mf.call_args.kwargs["stages"], ["calculate_acceptance"])
@@ -2089,7 +2083,7 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
         import types
         from unittest.mock import patch
         import numpy as np
-        from moments2amplitudes.momentfit.stage4_plot_moments import load_linear_algebra_moments
+        from momentfit.plot_moments import load_linear_algebra_moments
 
         class _FakeQn:
             def __init__(self, momentIndex, L, M):
@@ -2141,7 +2135,7 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
             pkl_path = Path(tmpdir) / "unnorm_moments_phys.pkl"
             pkl_path.write_bytes(payload)
 
-            with patch("moments2amplitudes.momentfit.stage4_plot_moments._init_moments_main_env", return_value=False):
+            with patch("momentfit.plot_moments._init_moments_main_env", return_value=False):
                 out = load_linear_algebra_moments(pkl_path, "/nonexistent/moments_main")
 
         self.assertIsNotNone(out)
@@ -2159,8 +2153,8 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
         import numpy as np
-        from moments2amplitudes.momentfit.stage4_plot_moments import run_stage4
-        from moments2amplitudes.momentfit.plot_covariance import plot_covariance_summary_across_mass
+        from momentfit.plot_moments import run_stage4
+        from momentfit.plot_covariance import plot_covariance_summary_across_mass
         from matplotlib.axes import Axes
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -2212,10 +2206,10 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
                 return orig_set_xlabel(ax_self, xlabel, *args, **kwargs)
 
             with patch.object(Axes, "set_xlabel", _capture_xlabel), patch(
-                "moments2amplitudes.momentfit.stage4_plot_moments.load_linear_algebra_moments",
+                "momentfit.plot_moments.load_linear_algebra_moments",
                 return_value=fake_mom,
             ), patch(
-                "moments2amplitudes.momentfit.stage4_plot_moments.load_mcmc_moments",
+                "momentfit.plot_moments.load_mcmc_moments",
                 return_value=fake_mom,
             ):
                 ok = run_stage4(cfg)
@@ -2262,9 +2256,9 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
 
     def test_angular_canvas_classification_and_resolution(self):
         import tempfile
-        from moments2amplitudes.momentfit.config import PlottingConfig
-        from moments2amplitudes.momentfit.runner import parse_args
-        from moments2amplitudes.momentfit.stage4_plot_moments import (
+        from momentfit.config import PlottingConfig
+        from momentfit.runner import parse_args
+        from momentfit.plot_moments import (
             _classify_angular_canvas_name,
             _resolve_mcmc_mass_result_files,
         )
@@ -2322,7 +2316,7 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
         from unittest.mock import patch
         import numpy as np
         from matplotlib.axes import Axes
-        from moments2amplitudes.momentfit.stage4_plot_moments import (
+        from momentfit.plot_moments import (
             _RootUnavailableError,
             load_angular_distributions,
             run_stage4,
@@ -2354,7 +2348,7 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
 
             # 1. Missing PyROOT skips gracefully without error
             with patch(
-                "moments2amplitudes.momentfit.stage4_plot_moments._extract_angular_canvases_from_root",
+                "momentfit.plot_moments._extract_angular_canvases_from_root",
                 side_effect=_RootUnavailableError("No module named 'ROOT'"),
             ):
                 self.assertEqual(load_angular_distributions(cfg, "t010020", 4), [])
@@ -2420,7 +2414,7 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
             with patch.object(Axes, "set_xlabel", _capture_xlabel), patch.object(
                 Axes, "grid", _capture_grid
             ), patch(
-                "moments2amplitudes.momentfit.stage4_plot_moments._extract_angular_canvases_from_root",
+                "momentfit.plot_moments._extract_angular_canvases_from_root",
                 side_effect=_fake_extract,
             ):
                 self.assertTrue(run_stage4(cfg, plot_type="angular"))

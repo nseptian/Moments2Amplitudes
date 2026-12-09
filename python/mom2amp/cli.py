@@ -27,16 +27,22 @@ from .schema import FitConfig, parse_seed_range
 
 def apply_cli_overrides(cfg: FitConfig, args: argparse.Namespace) -> None:
     """Apply common CLI overrides such as t-bins and multi-start seed range to configuration."""
+    tbin_arg = getattr(args, "tbin", None)
     tbins_arg = getattr(args, "tbins", None)
-    tbin_arg = getattr(args, "t_bin", None)
+    t_bin_legacy = getattr(args, "t_bin", None)
 
-    if tbins_arg is not None:
+    if tbin_arg is not None:
+        parsed = parse_t_bins_input(tbin_arg)
+        if parsed:
+            cfg.dataset.t_bins = parsed
+            cfg.dataset.t_bin = parsed[0]
+    elif tbins_arg is not None:
         parsed = parse_t_bins_input(tbins_arg)
         if parsed:
             cfg.dataset.t_bins = parsed
             cfg.dataset.t_bin = parsed[0]
-    elif tbin_arg is not None:
-        parsed = parse_t_bins_input(tbin_arg)
+    elif t_bin_legacy is not None:
+        parsed = parse_t_bins_input(t_bin_legacy)
         if parsed:
             cfg.dataset.t_bin = parsed[0]
             cfg.dataset.t_bins = parsed
@@ -140,7 +146,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
 
 def cmd_fit(args: argparse.Namespace) -> int:
-    """Run parallel multi-start randomized fit to determine global minimum."""
+    """Run parallel multi-start randomized fit (and optional MCMC propagation with --propagate)."""
     config_path = Path(args.config)
     try:
         cfg = load_config(config_path)
@@ -157,6 +163,7 @@ def cmd_fit(args: argparse.Namespace) -> int:
 
     tbins = cfg.dataset.get_t_bins()
     n_tbin_workers = getattr(args, "tbin_workers", None)
+    run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
 
     res = run_multi_start_tbins(
         cfg,
@@ -168,10 +175,36 @@ def cmd_fit(args: argparse.Namespace) -> int:
         skip_existing=getattr(args, "skip_existing", None),
         n_threads=args.n_threads,
         n_tbin_workers=n_tbin_workers,
-        output_dir=args.output_dir,
+        output_dir=run_dir,
     )
 
-    return 0 if res.get("converged", False) else 1
+    if not res.get("converged", False):
+        return 1
+
+    if getattr(args, "propagate", False):
+        print("\n>>> Running MCMC Posterior Uncertainty Propagation (--propagate)...")
+        if getattr(args, "mcmc_tree", None):
+            cfg.mcmc_propagation.mcmc_tree_path = args.mcmc_tree
+        req_entries = (
+            getattr(args, "target_entries", None)
+            if getattr(args, "target_entries", None) is not None
+            else getattr(args, "max_entries", None)
+        )
+        res_mcmc = run_mcmc_propagation_tbins(
+            cfg,
+            tbins=tbins,
+            best_params_file=getattr(args, "best_params", None),
+            n_workers=getattr(args, "n_workers", None),
+            n_tbin_workers=n_tbin_workers,
+            target_entries=req_entries,
+            stride=getattr(args, "stride", None),
+            output_file=getattr(args, "output_file", None),
+            run_dir=run_dir,
+        )
+        if not (res_mcmc.get("success", False) or "output_file" in res_mcmc):
+            return 1
+
+    return 0
 
 
 def cmd_propagate(args: argparse.Namespace) -> int:
@@ -197,6 +230,7 @@ def cmd_propagate(args: argparse.Namespace) -> int:
     tbins = cfg.dataset.get_t_bins()
     n_tbin_workers = getattr(args, "tbin_workers", None)
     req_entries = getattr(args, "target_entries", None) if getattr(args, "target_entries", None) is not None else getattr(args, "max_entries", None)
+    run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
     res = run_mcmc_propagation_tbins(
         cfg,
         tbins=tbins,
@@ -206,7 +240,7 @@ def cmd_propagate(args: argparse.Namespace) -> int:
         target_entries=req_entries,
         stride=getattr(args, "stride", None),
         output_file=args.output_file,
-        run_dir=getattr(args, "run_dir", None),
+        run_dir=run_dir,
     )
 
     success = res.get("success", False) or "output_file" in res
@@ -216,64 +250,6 @@ def cmd_propagate(args: argparse.Namespace) -> int:
         cmd_plot(args)
 
     return 0 if success else 1
-
-
-def cmd_run(args: argparse.Namespace) -> int:
-    """Run full pipeline: multi-start central fit -> MCMC uncertainty propagation."""
-    config_path = Path(args.config)
-    try:
-        cfg = load_config(config_path)
-    except Exception as e:
-        print(f"[ERROR] Failed to load configuration: {e}")
-        return 1
-
-    apply_cli_overrides(cfg, args)
-
-    errors = validate_config(cfg)
-    if errors:
-        print(f"[ERROR] Invalid configuration: {errors}")
-        return 1
-
-    # Stage 1: Multi-start fit
-    print("\n>>> Stage 1: Running Multi-Start Global Minimum Fit...")
-    tbins = cfg.dataset.get_t_bins()
-    n_tbin_workers = getattr(args, "tbin_workers", None)
-    res_fit = run_multi_start_tbins(
-        cfg,
-        tbins=tbins,
-        n_starts=getattr(args, "n_starts", None) or getattr(args, "trials", None),
-        seed_start=getattr(args, "seed_start", None),
-        seed_end=getattr(args, "seed_end", None),
-        seed_range=getattr(args, "seed_range", None),
-        skip_existing=getattr(args, "skip_existing", None),
-        n_threads=args.n_threads,
-        n_tbin_workers=n_tbin_workers,
-        output_dir=args.output_dir,
-    )
-
-    if not res_fit.get("converged", False):
-        print("[ERROR] Stage 1 failed to converge.")
-        return 1
-
-    # Stage 2: MCMC propagation (if enabled or requested)
-    if cfg.mcmc_propagation.enabled or args.propagate:
-        print("\n>>> Stage 2: Running MCMC Posterior Uncertainty Propagation...")
-        res_mcmc = run_mcmc_propagation_tbins(
-            cfg,
-            tbins=tbins,
-            best_params_file=args.best_params,
-            n_workers=args.n_workers,
-            n_tbin_workers=n_tbin_workers,
-            target_entries=getattr(args, "target_entries", None) if getattr(args, "target_entries", None) is not None else getattr(args, "max_entries", None),
-            stride=getattr(args, "stride", None),
-            output_file=args.output_file,
-            run_dir=getattr(args, "output_dir", None) or getattr(args, "run_dir", None),
-        )
-        if not (res_mcmc.get("success", False) or "output_file" in res_mcmc):
-            return 1
-
-    print("\n[SUCCESS] Pipeline completed successfully!")
-    return 0
 
 
 def cmd_plot(args: argparse.Namespace) -> int:
@@ -345,7 +321,7 @@ def cmd_plot(args: argparse.Namespace) -> int:
     only_dist = getattr(args, "only_distributions", False)
     only_amp = getattr(args, "only_amplitudes", False)
 
-    if len(tbins) > 1 and not getattr(args, "t_bin", None):
+    if len(tbins) > 1 and not (getattr(args, "tbin", None) or getattr(args, "t_bin", None)):
         max_workers = getattr(args, "n_workers", None) or getattr(cfg.multi_start, "n_tbin_workers", None)
         res = plot_tbins_parallel(
             cfg,
@@ -412,12 +388,12 @@ def cmd_summary(args: argparse.Namespace) -> int:
     apply_cli_overrides(cfg, args)
 
     tbins = cfg.dataset.get_t_bins()
-    if len(tbins) > 1 and not getattr(args, "t_bin", None):
+    if len(tbins) > 1 and not (getattr(args, "tbin", None) or getattr(args, "t_bin", None)):
         print(f"\nGenerating fit summaries across {len(tbins)} t-bins...")
         for t_name in tbins:
             cfg_t = copy.deepcopy(cfg)
             cfg_t.dataset.t_bin = t_name
-            rundir = get_run_directory(cfg_t, getattr(args, "run_dir", None))
+            rundir = get_run_directory(cfg_t, getattr(args, "run_dir", None) or getattr(args, "output_dir", None))
             print(f"\n=======================================================")
             print(f" Fit Summary: t-bin [{t_name}] ({rundir.root})")
             print(f"=======================================================")
@@ -513,7 +489,7 @@ def cmd_cross_section(args: argparse.Namespace) -> int:
         for t_name in cfg.dataset.get_t_bins():
             cfg_t = copy.deepcopy(cfg)
             cfg_t.dataset.t_bin = t_name
-            rdir = get_run_directory(cfg_t, getattr(args, "run_dir", None))
+            rdir = get_run_directory(cfg_t, getattr(args, "run_dir", None) or getattr(args, "output_dir", None))
             target_runs.append(str(rdir.root))
 
     if target_runs:
@@ -665,91 +641,30 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return run_doctor()
 
 
-def cmd_momentfit(args: argparse.Namespace) -> int:
-    """Run the MomentFit workflow (linear algebra -> export covariance -> BruFit MCMC -> diagnostics & plotting)."""
-    from .momentfit.runner import run_momentfit
-    config_path = getattr(args, "config_opt", None) or getattr(args, "config", None)
-    run_dir = getattr(args, "run_dir", None)
-    stages = args.stage
+def main():
+    parser = argparse.ArgumentParser(
+        prog="mom2amp",
+        description="Moments2Amplitudes - Mass-dependent partial wave analysis framework",
+    )
+    subparsers = parser.add_subparsers(dest="command", help="Command to run")
 
-    if not config_path and not run_dir:
-        print("[ERROR] A configuration file or --run-dir is required.\nUsage: mom2amp momentfit <config.yaml> [options]")
-        return 1
+def _add_tbin_argument(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--tbin", "-t", "--tbins", "--t-bin",
+        dest="tbin",
+        nargs="+",
+        default=None,
+        help="Filter t-bin(s) (e.g. 't010020', '0 1', or 'all')",
+    )
 
-    if getattr(args, "monitor", False) or getattr(args, "watch", False) or getattr(args, "cancel", False) or getattr(args, "progress_only", False):
-        if stages is None:
-            stages = ["monitor"]
-        elif "monitor" not in stages:
-            stages.append("monitor")
 
-    if getattr(args, "calculate_acceptance", None) is not None:
-        if stages is None:
-            stages = ["calculate_acceptance"]
-        elif "calculate_acceptance" not in stages:
-            stages.append("calculate_acceptance")
-
-    if getattr(args, "retry", False):
-        if stages is None:
-            stages = ["retry"]
-        elif "retry" not in stages:
-            stages.append("retry")
-    elif getattr(args, "collect", False) or getattr(args, "auto_retry", False):
-        if stages is None:
-            stages = ["collect"]
-        elif "collect" not in stages:
-            stages.append("collect")
-
-    if getattr(args, "plot", False):
-        if stages is None:
-            stages = ["plot"]
-        elif "plot" not in stages and "4" not in stages:
-            stages.append("plot")
-
-    if getattr(args, "plot_traces", False) or getattr(args, "plot_posteriors", False):
-        if stages is None:
-            stages = ["monitor"]
-        elif "monitor" not in stages:
-            stages.append("monitor")
-
-    if getattr(args, "plot_cov", False) or getattr(args, "plot_covariance", False):
-        if stages is None:
-            stages = ["plot_covariance"]
-        elif "plot_covariance" not in stages:
-            stages.append("plot_covariance")
-
-    return run_momentfit(
-        config_path=config_path,
-        stages=stages,
-        tbins_filter=args.tbin,
-        max_l_filter=args.max_l,
-        dry_run=args.dry_run,
-        validate_only=args.validate,
-        overwrite=args.overwrite,
-        force_integral=args.force_integral,
-        plot_type=getattr(args, "plot_type", None),
-        moments_filter=getattr(args, "plot_moments", None),
-        run_dir=run_dir,
-        watch=getattr(args, "watch", False),
-        interval=getattr(args, "interval", 10.0),
-        progress_only=getattr(args, "progress_only", False),
-        cancel=getattr(args, "cancel", False),
-        force=getattr(args, "force", False),
-        auto_retry=getattr(args, "auto_retry", False),
-        no_exec=getattr(args, "no_exec", False),
-        max_retries=getattr(args, "max_retries", None),
-        max_parallel=getattr(args, "max_parallel", None),
-        ess_threshold=getattr(args, "ess_threshold", None),
-        ess_metric=getattr(args, "ess_metric", None),
-        min_ess_threshold=getattr(args, "min_ess_threshold", None),
-        plot_traces=getattr(args, "plot_traces", False),
-        plot_posteriors=getattr(args, "plot_posteriors", False),
-        downsample_trace=getattr(args, "downsample_trace", None),
-        replot_from_root=getattr(args, "replot_from_root", False),
-        plot_cov=getattr(args, "plot_cov", False) or getattr(args, "plot_covariance", False),
-        plot_cov_bins=getattr(args, "plot_cov_bins", None),
-        calculate_acceptance=getattr(args, "calculate_acceptance", None),
-        skip_acceptance=getattr(args, "skip_acceptance", False),
-        force_acceptance=getattr(args, "force_acceptance", False),
+def _add_run_dir_argument(p: argparse.ArgumentParser, help_text: str = "Run / output directory") -> None:
+    p.add_argument(
+        "--run-dir", "-d", "--output-dir",
+        dest="run_dir",
+        type=str,
+        default=None,
+        help=help_text,
     )
 
 
@@ -763,19 +678,18 @@ def main():
     # Validate
     p_val = subparsers.add_parser("validate", help="Validate a YAML fit configuration")
     p_val.add_argument("config", help="Path to config.yaml")
-    p_val.add_argument("--trials", "--n-starts", dest="n_starts", type=int, default=None, help="Number of randomized starts (trials)")
+    p_val.add_argument("--n-starts", dest="n_starts", type=int, default=None, help="Number of randomized starts")
     p_val.add_argument("--seed-range", dest="seed_range", type=str, default=None, help="Seed range start:end (e.g. 5001:10000 or 5001-10000)")
     p_val.add_argument("--seed-start", dest="seed_start", type=int, default=None, help="Starting seed (1-based, inclusive)")
     p_val.add_argument("--seed-end", dest="seed_end", type=int, default=None, help="Ending seed (inclusive)")
     p_val.add_argument("--skip-existing", dest="skip_existing", action="store_true", default=None, help="Skip seeds that have already completed in the output directory")
     p_val.add_argument("--no-skip-existing", dest="skip_existing", action="store_false", help="Force re-running existing seeds")
-    p_val.add_argument("--t-bin", "--tbin", dest="t_bin", type=str, default=None, help="Single t-bin directory override (e.g. t010020, t020032)")
-    p_val.add_argument("--tbins", "--t-bins", dest="tbins", nargs="*", default=None, help="t-bins to evaluate (e.g. 'all', 't010020 t020032', '0 1 2')")
+    _add_tbin_argument(p_val)
 
-    # Fit
-    p_fit = subparsers.add_parser("fit", help="Run multi-start global minimum fit")
+    # Fit (with optional --propagate)
+    p_fit = subparsers.add_parser("fit", help="Run multi-start global minimum fit (optionally followed by MCMC propagation)")
     p_fit.add_argument("config", help="Path to config.yaml")
-    p_fit.add_argument("--n-starts", "--trials", dest="n_starts", type=int, default=None, help="Number of randomized starts (or trials)")
+    p_fit.add_argument("--n-starts", dest="n_starts", type=int, default=None, help="Number of randomized starts")
     p_fit.add_argument("--seed-range", dest="seed_range", type=str, default=None, help="Seed range start:end (e.g. 5001:10000 or 5001-10000)")
     p_fit.add_argument("--seed-start", dest="seed_start", type=int, default=None, help="Starting seed (1-based, inclusive)")
     p_fit.add_argument("--seed-end", dest="seed_end", type=int, default=None, help="Ending seed (inclusive)")
@@ -783,9 +697,15 @@ def main():
     p_fit.add_argument("--no-skip-existing", dest="skip_existing", action="store_false", help="Force re-running existing seeds")
     p_fit.add_argument("--n-threads", type=int, default=None, help="Parallel worker threads per fit")
     p_fit.add_argument("--tbin-workers", type=int, default=None, help="Max concurrent t-bins running in parallel")
-    p_fit.add_argument("--output-dir", "--run-dir", dest="output_dir", type=str, default=None, help="Run / output directory (supports {t_bin})")
-    p_fit.add_argument("--t-bin", "--tbin", dest="t_bin", type=str, default=None, help="Single t-bin directory override (e.g. t010020, t020032)")
-    p_fit.add_argument("--tbins", "--t-bins", dest="tbins", nargs="*", default=None, help="t-bins to run in parallel (e.g. 'all', 't010020 t020032', '0 1 2')")
+    _add_run_dir_argument(p_fit, help_text="Run / output directory (supports {t_bin})")
+    _add_tbin_argument(p_fit)
+    p_fit.add_argument("--propagate", action="store_true", help="Also run MCMC uncertainty propagation after fit convergence")
+    p_fit.add_argument("--best-params", type=str, default=None, help="Path to central best parameters ROOT file (with --propagate)")
+    p_fit.add_argument("--mcmc-tree", type=str, default=None, help="Path to MCMC tree file (with --propagate)")
+    p_fit.add_argument("--n-workers", type=int, default=None, help="Number of MCMC workers (with --propagate)")
+    p_fit.add_argument("--target-entries", "--max-entries", dest="target_entries", type=int, default=None, help="Target number of posterior entries to propagate (with --propagate)")
+    p_fit.add_argument("--stride", type=int, default=None, help="MCMC thinning stride override (with --propagate)")
+    p_fit.add_argument("--output-file", type=str, default=None, help="Output merged ROOT file (with --propagate)")
 
     # Propagate
     p_prop = subparsers.add_parser("propagate", help="Run MCMC posterior uncertainty propagation")
@@ -797,43 +717,40 @@ def main():
     p_prop.add_argument("--target-entries", "--max-entries", dest="target_entries", type=int, default=None, help="Target number of posterior entries to propagate")
     p_prop.add_argument("--stride", type=int, default=None, help="MCMC thinning stride override (default: automatically calculated to span chain for target_entries)")
     p_prop.add_argument("--output-file", type=str, default=None, help="Output merged ROOT file")
-    p_prop.add_argument("--run-dir", type=str, default=None, help="Run directory")
-    p_prop.add_argument("--t-bin", "--tbin", dest="t_bin", type=str, default=None, help="Single t-bin directory override (e.g. t010020, t020032)")
-    p_prop.add_argument("--tbins", "--t-bins", dest="tbins", nargs="*", default=None, help="t-bins to evaluate (e.g. 'all', 't010020 t020032', '0 1 2')")
-    p_prop.add_argument("--plot", "--draw", dest="draw_plots", action="store_true", help="Automatically draw propagated amplitude distributions and credible bands after propagation completes")
-    p_prop.add_argument("--style", "--plot-style", dest="style", type=str, default=None, help="Plot style for --plot (default: from config or 'default'; options: default, LHCb1, LHCb2, ROOT, ATLAS, CMS, ALICE, DUNE)")
-    p_prop.add_argument("--reference-amplitude", "--anchor-amplitude", "--anchor", "--ref-amp", dest="reference_amplitude", type=str, default=None, help="Reference / anchor amplitude name for relative phase plotting (e.g. 'a_2_1', 'a_2_2', 'a_0_0')")
+    _add_run_dir_argument(p_prop, help_text="Run directory")
+    _add_tbin_argument(p_prop)
+    p_prop.add_argument("--plot", dest="draw_plots", action="store_true", help="Automatically draw propagated amplitude distributions and credible bands after propagation completes")
+    p_prop.add_argument("--style", dest="style", type=str, default=None, help="Plot style for --plot (default: from config or 'default'; options: default, LHCb1, LHCb2, ROOT, ATLAS, CMS, ALICE, DUNE)")
+    p_prop.add_argument("--reference-amplitude", dest="reference_amplitude", type=str, default=None, help="Reference / anchor amplitude name for relative phase plotting (e.g. 'a_2_1', 'a_2_2', 'a_0_0')")
 
     # Plot
     p_plot = subparsers.add_parser("plot", help="Generate publication amplitude plots and error bands")
     p_plot.add_argument("config", help="Path to config.yaml")
-    p_plot.add_argument("--run-dir", "--output-dir", dest="run_dir", type=str, default=None, help="Run directory")
+    _add_run_dir_argument(p_plot, help_text="Run directory")
     p_plot.add_argument("--formats", type=str, default="png,pdf", help="Image output formats (comma-separated, default: png,pdf)")
-    p_plot.add_argument("--style", "--plot-style", dest="style", type=str, default=None, help="Plot style (default: from config or 'default'; options: default, LHCb1, LHCb2, ROOT, ATLAS, CMS, ALICE, DUNE)")
+    p_plot.add_argument("--style", dest="style", type=str, default=None, help="Plot style (default: from config or 'default'; options: default, LHCb1, LHCb2, ROOT, ATLAS, CMS, ALICE, DUNE)")
     p_plot.add_argument("--n-lowest-chi2", type=int, default=None, help="Number of lowest chi2 fit curves to draw (default: from config or 10)")
     p_plot.add_argument("--unnormalized-moments-file", type=str, default=None, help="Path to UnnormalizedMoments_vs_Mass.root")
     p_plot.add_argument("--moments", type=str, default=None, help="Moments to plot (e.g. 'all', 'L=2', 'H_0_0_0,H_0_2_0')")
-    p_plot.add_argument("--t-bin", "--tbin", dest="t_bin", type=str, default=None, help="Single t-bin directory override (e.g. t010020, t020032)")
-    p_plot.add_argument("--tbins", "--t-bins", dest="tbins", nargs="*", default=None, help="t-bins to evaluate (e.g. 'all', 't010020 t020032', '0 1 2')")
+    _add_tbin_argument(p_plot)
     p_plot.add_argument("--n-workers", "--tbin-workers", dest="n_workers", type=int, default=None, help="Number of parallel worker processes across t-bins")
-    p_plot.add_argument("--only-propagated", "--propagated-only", dest="only_propagated", action="store_true", help="Only draw plots derived from propagated MCMC results (credible bands, individual amplitudes, and posterior distributions)")
-    p_plot.add_argument("--only-distributions", "--distributions-only", "--only-distribution", "--distribution-only", dest="only_distributions", action="store_true", help="Only draw 1D posterior distributions of propagated MCMC parameters and yields")
-    p_plot.add_argument("--only-amplitudes", "--amplitudes-only", dest="only_amplitudes", action="store_true", help="Only draw amplitude curves and credible bands (individual amplitudes and wave overviews)")
-    p_plot.add_argument("--chi2-landscape", "--multistart-landscape", dest="chi2_landscape", action="store_true", help="Plot combined multi-start Chi2 distribution landscapes across all t-bins side-by-side in one row")
+    p_plot.add_argument("--only-propagated", dest="only_propagated", action="store_true", help="Only draw plots derived from propagated MCMC results (credible bands, individual amplitudes, and posterior distributions)")
+    p_plot.add_argument("--only-distributions", dest="only_distributions", action="store_true", help="Only draw 1D posterior distributions of propagated MCMC parameters and yields")
+    p_plot.add_argument("--only-amplitudes", dest="only_amplitudes", action="store_true", help="Only draw amplitude curves and credible bands (individual amplitudes and wave overviews)")
+    p_plot.add_argument("--chi2-landscape", dest="chi2_landscape", action="store_true", help="Plot combined multi-start Chi2 distribution landscapes across all t-bins side-by-side in one row")
     p_plot.add_argument("--moments-vs-t", dest="moments_vs_t", action="store_true", help="Plot each moment vs mass across all t-bins as a side-by-side plot (N_tbins x 1) to inspect evolution with -t")
     p_plot.add_argument("--moments-vs-t-sharey", dest="moments_vs_t_sharey", action="store_true", help="Share y-axis scale across all t-bins in moments-vs-t plots")
     p_plot.add_argument("--amplitudes-vs-t", dest="amplitudes_vs_t", action="store_true", help="Plot each partial wave amplitude and total intensity vs mass across all t-bins as a side-by-side plot (1 x N_tbins) to inspect evolution with -t")
     p_plot.add_argument("--amplitudes-vs-t-sharey", dest="amplitudes_vs_t_sharey", action="store_true", help="Share y-axis scale across all t-bins in amplitudes-vs-t plots")
-    p_plot.add_argument("--reference-amplitude", "--anchor-amplitude", "--anchor", "--ref-amp", dest="reference_amplitude", type=str, default=None, help="Reference / anchor amplitude name for relative phase plotting (e.g. 'a_2_1', 'a_2_2', 'a_0_0')")
-    p_plot.add_argument("--distribution-bins", "--dist-bins", dest="distribution_bins", type=int, default=None, help="Number of histogram bins for 1D MCMC parameter and yield posterior distribution plots (default: 50)")
+    p_plot.add_argument("--reference-amplitude", dest="reference_amplitude", type=str, default=None, help="Reference / anchor amplitude name for relative phase plotting (e.g. 'a_2_1', 'a_2_2', 'a_0_0')")
+    p_plot.add_argument("--distribution-bins", dest="distribution_bins", type=int, default=None, help="Number of histogram bins for 1D MCMC parameter and yield posterior distribution plots (default: 50)")
     p_plot.add_argument("--chi2-bins", dest="chi2_bins", type=int, default=None, help="Number of histogram bins for multi-start Chi2 landscape plots (default: 60)")
 
     # Summary
     p_sum = subparsers.add_parser("summary", help="Display fit parameter summary and save report tables")
     p_sum.add_argument("config", help="Path to config.yaml")
-    p_sum.add_argument("--run-dir", "--output-dir", dest="run_dir", type=str, default=None, help="Run directory")
-    p_sum.add_argument("--t-bin", "--tbin", dest="t_bin", type=str, default=None, help="Single t-bin directory override (e.g. t010020, t020032)")
-    p_sum.add_argument("--tbins", "--t-bins", dest="tbins", nargs="*", default=None, help="t-bins to evaluate (e.g. 'all', 't010020 t020032', '0 1 2')")
+    _add_run_dir_argument(p_sum, help_text="Run directory")
+    _add_tbin_argument(p_sum)
 
     # Cross-Section
     p_cs = subparsers.add_parser("cross-section", aliases=["cs"], help="Calculate reflectivity-separated cross-section for a fitted resonance")
@@ -844,35 +761,14 @@ def main():
     p_cs.add_argument("--t-min", type=float, default=None, help="Minimum -t (GeV^2)")
     p_cs.add_argument("--t-max", type=float, default=None, help="Maximum -t (GeV^2)")
     p_cs.add_argument("--delta-t", type=float, default=None, help="Bin width delta t (GeV^2)")
-    p_cs.add_argument("--run-dir", "--output-dir", dest="run_dir", type=str, default=None, help="Run directory")
+    _add_run_dir_argument(p_cs, help_text="Run directory")
     p_cs.add_argument("--runs", nargs="*", default=None, help="Multiple run directories to calculate cross section across t-bins")
     p_cs.add_argument("--theory-band", type=str, default=None, help="Path to theory prediction band file")
     p_cs.add_argument("--no-phase1", action="store_true", help="Disable overlay of published Phase-1 values")
     p_cs.add_argument("--mcmc-file", type=str, default=None, help="Path to MCMC propagated ROOT file for posterior statistical uncertainty")
     p_cs.add_argument("--no-mcmc", action="store_true", help="Disable MCMC uncertainty propagation even if MCMC file is found")
-    p_cs.add_argument("--t-bin", "--tbin", dest="t_bin", type=str, default=None, help="Single t-bin directory override (e.g. t010020, t020032)")
-    p_cs.add_argument("--tbins", "--t-bins", dest="tbins", nargs="*", default=None, help="t-bins to evaluate (e.g. 'all', 't010020 t020032', '0 1 2')")
-    p_cs.add_argument("--style", "--plot-style", dest="style", type=str, default=None, help="Plot style for cross section (default: from config or 'default'; options: default, LHCb1, LHCb2, ROOT, ATLAS, CMS, ALICE, DUNE)")
-
-    # Run (All in one)
-    p_run = subparsers.add_parser("run", help="Run full pipeline (multi-start fit + MCMC propagation)")
-    p_run.add_argument("config", help="Path to config.yaml")
-    p_run.add_argument("--n-starts", "--trials", dest="n_starts", type=int, default=None, help="Number of randomized starts (or trials)")
-    p_run.add_argument("--seed-range", dest="seed_range", type=str, default=None, help="Seed range start:end (e.g. 5001:10000 or 5001-10000)")
-    p_run.add_argument("--seed-start", dest="seed_start", type=int, default=None, help="Starting seed (1-based, inclusive)")
-    p_run.add_argument("--seed-end", dest="seed_end", type=int, default=None, help="Ending seed (inclusive)")
-    p_run.add_argument("--skip-existing", dest="skip_existing", action="store_true", default=None, help="Skip seeds whose fit results already exist")
-    p_run.add_argument("--no-skip-existing", dest="skip_existing", action="store_false", help="Force re-running existing seeds")
-    p_run.add_argument("--n-threads", type=int, default=None, help="Parallel worker threads")
-    p_run.add_argument("--tbin-workers", type=int, default=None, help="Max concurrent t-bins running in parallel")
-    p_run.add_argument("--output-dir", "--run-dir", dest="output_dir", type=str, default=None, help="Run directory")
-    p_run.add_argument("--propagate", action="store_true", help="Force MCMC propagation even if disabled in config")
-    p_run.add_argument("--n-workers", type=int, default=None, help="Number of MCMC workers")
-    p_run.add_argument("--target-entries", "--max-entries", dest="target_entries", type=int, default=None, help="Target number of posterior entries to propagate")
-    p_run.add_argument("--stride", type=int, default=None, help="MCMC thinning stride override (default: automatically calculated to span chain for target_entries)")
-    p_run.add_argument("--output-file", type=str, default=None, help="Output merged ROOT file")
-    p_run.add_argument("--t-bin", "--tbin", dest="t_bin", type=str, default=None, help="Single t-bin directory override (e.g. t010020, t020032)")
-    p_run.add_argument("--tbins", "--t-bins", dest="tbins", nargs="*", default=None, help="t-bins to run in parallel (e.g. 'all', 't010020 t020032', '0 1 2')")
+    _add_tbin_argument(p_cs)
+    p_cs.add_argument("--style", dest="style", type=str, default=None, help="Plot style for cross section (default: from config or 'default'; options: default, LHCb1, LHCb2, ROOT, ATLAS, CMS, ALICE, DUNE)")
 
     # Compile
     p_comp = subparsers.add_parser("compile", help="Check, clean, and recompile ACLiC C++ shared libraries")
@@ -902,80 +798,7 @@ def main():
     # Doctor
     subparsers.add_parser("doctor", help="Check Python, ROOT 6.36, BruFit, ACLiC, Pixi py39, and Moments readiness")
 
-    # MomentFit Pipeline
-    p_mfit = subparsers.add_parser(
-        "momentfit",
-        aliases=["pipeline"],
-        help="Run end-to-end moments pipeline (Linear Algebra -> Export Covariance -> MomentFit MCMC -> Diagnostics & Plotting)",
-    )
-    p_mfit.add_argument("config", nargs="?", default=None, help="Path to MomentFit YAML config (e.g. configs/momentfit_nominal.yaml)")
-    p_mfit.add_argument("--config", "-c", dest="config_opt", default=None, help="Path to MomentFit YAML configuration file override")
-    p_mfit.add_argument(
-        "--stage", "-s",
-        nargs="+",
-        choices=[
-            "1", "2", "3", "4",
-            "linear_algebra", "export_covariance", "moment_fit",
-            "plot", "plotting",
-            "monitor", "status",
-            "calculate_acceptance", "calc_acceptance", "acceptance",
-            "collect", "collector", "diagnostics",
-            "retry", "refit", "retries",
-            "plot_covariance", "plot_cov", "cov",
-            "all",
-        ],
-        default=None,
-        help="Specify which stage(s) to run (default: from YAML)",
-    )
-    p_mfit.add_argument("--monitor", "--status", dest="monitor", action="store_true", help="Monitor BruFit MomentFit running progress, view status tables, and generate diagnostics")
-    p_mfit.add_argument("--collect", "--diagnose", dest="collect", action="store_true", help="Diagnose BruFit MomentFit results across bins and generate targeted retries for unsuccessful bins")
-    p_mfit.add_argument("--retry", dest="retry", action="store_true", help="Collect diagnostics and execute targeted single-bin retry rounds (RunMomentFit_retry.sh)")
-    p_mfit.add_argument("--watch", "-w", action="store_true", help="Continuously monitor and refresh progress until interrupted (Ctrl+C)")
-    p_mfit.add_argument("--interval", type=float, default=10.0, help="Refresh interval in seconds when --watch is enabled (default: 10.0s)")
-    p_mfit.add_argument("--progress-only", "--status-only", dest="progress_only", action="store_true", help="Display status and progress tables only; do not generate PDF plots")
-    p_mfit.add_argument("--cancel", "--stop", action="store_true", help="Cancel running MomentFit jobs for the specified t-bin(s) or run directory")
-    p_mfit.add_argument("--force", "-f", action="store_true", help="Force terminate immediately using SIGKILL instead of graceful SIGTERM (with --cancel)")
-    p_mfit.add_argument("--auto-retry", action="store_true", help="Automatically execute targeted retries generated by the collector")
-    p_mfit.add_argument("--no-exec", action="store_true", help="Do not execute retry script from within Python (collector script generation only)")
-    p_mfit.add_argument("--max-retries", type=int, default=None, help="Maximum retry rounds to execute when --retry / --stage retry is used")
-    p_mfit.add_argument("--max-parallel", "-j", type=int, default=None, help="Override maximum concurrent single-bin retry jobs")
-    p_mfit.add_argument("--run-dir", "-d", type=str, default=None, help="Override or specify the base MomentFit run directory directly")
-    p_mfit.add_argument("--ess-threshold", type=float, default=None, help="Effective Sample Size (ESS) threshold for fit evaluation (default: from YAML or 20.0)")
-    p_mfit.add_argument("--ess-metric", type=str, choices=["mean", "min"], default=None, help="ESS metric to evaluate against threshold: 'mean' or 'min' (default: from YAML or 'mean')")
-    p_mfit.add_argument("--min-ess-threshold", type=float, default=None, help="Safety floor on worst-moment ESS even when --ess-metric=mean")
-    p_mfit.add_argument("--plot", action="store_true", help="Run Stage 4 (plot unnormalized moments vs mass)")
-    p_mfit.add_argument("--plot-type", choices=["all", "linear_algebra", "mcmc", "overlay"], default=None, help="Which unnormalized moment plots to generate: linear_algebra, mcmc, overlay, or all")
-    p_mfit.add_argument("--plot-moments", nargs="+", default=None, help="Specific moment names to plot (e.g. 'H_0_0_0' 'H_0_2_0' or 'all')")
-    p_mfit.add_argument("--plot-traces", action="store_true", help="Generate MCMC trace plots across all moments via MonitorMomentFit")
-    p_mfit.add_argument("--plot-posteriors", action="store_true", help="Generate 1D posterior distributions across all moments via MonitorMomentFit")
-    p_mfit.add_argument("--downsample-trace", type=int, nargs="?", const=300, default=None, help="Downsample MCMC trace plots to N points per moment (default: 300)")
-    p_mfit.add_argument("--replot-from-root", action="store_true", help="Re-render all PDF plots directly from saved ROOT files without re-evaluating MCMC trees")
-    p_mfit.add_argument("--plot-cov", "--plot-covariance", dest="plot_cov", action="store_true", help="Plot comparison of MCMC proposal covariance matrix before and after alignment (SPD regularization)")
-    p_mfit.add_argument("--plot-cov-bins", nargs="+", default=None, help="Filter specific mass bin labels or centers to plot covariance for (default: all)")
-    p_mfit.add_argument("--tbin", "-t", nargs="+", default=None, help="Filter specific t-bin(s) to run (e.g. 't010020' or '0')")
-    p_mfit.add_argument("--max-l", "-l", nargs="+", type=int, default=None, help="Filter specific maxL multipole(s) to run (e.g. 4 or 4 6 8)")
-    p_mfit.add_argument("--dry-run", action="store_true", help="Preview tasks and command lines without executing fits")
-    p_mfit.add_argument("--validate", action="store_true", help="Validate configuration file and prerequisite paths, then exit")
-    p_mfit.add_argument("--overwrite", action="store_true", help="Overwrite existing output directories without prompting")
-    p_mfit.add_argument("--force-integral", action="store_true", help="Force recalculation of acceptance integral matrices in Stage 1")
-    p_mfit.add_argument(
-        "--calculate-acceptance",
-        dest="calculate_acceptance",
-        nargs="?",
-        const=True,
-        default=None,
-        metavar="MACRO_PATH",
-        help="Run acceptance calculation directly (optionally overriding the CalculateAcceptance macro path)",
-    )
-    p_mfit.add_argument("--skip-acceptance", action="store_true", help="Skip acceptance calculation after monitoring/fitting")
-    p_mfit.add_argument("--force-acceptance", action="store_true", help="Force acceptance calculation even when not all bins meet convergence")
-
-    raw_argv = sys.argv[1:]
-    if len(raw_argv) >= 2 and raw_argv[0] in ("momentfit", "pipeline"):
-        from .momentfit.runner import preprocess_momentfit_argv
-        raw_argv = [raw_argv[0]] + preprocess_momentfit_argv(raw_argv[1:])
-
-    args = parser.parse_args(raw_argv)
+    args = parser.parse_args()
     if not args.command:
         parser.print_help()
         sys.exit(0)
@@ -986,8 +809,6 @@ def main():
         sys.exit(cmd_setup(args))
     elif args.command == "doctor":
         sys.exit(cmd_doctor(args))
-    elif args.command in ("momentfit", "pipeline"):
-        sys.exit(cmd_momentfit(args))
     elif args.command == "validate":
         sys.exit(cmd_validate(args))
     elif args.command == "fit":
@@ -1000,8 +821,6 @@ def main():
         sys.exit(cmd_summary(args))
     elif args.command in ("cross-section", "cs"):
         sys.exit(cmd_cross_section(args))
-    elif args.command == "run":
-        sys.exit(cmd_run(args))
     else:
         parser.print_help()
         sys.exit(1)

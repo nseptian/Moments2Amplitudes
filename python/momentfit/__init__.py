@@ -15,6 +15,7 @@ from .config import (
     load_pipeline_config,
     validate_pipeline_config,
 )
+from .results import MomentsMCMC
 from .runner import run_momentfit, run_pipeline
 
 __all__ = [
@@ -23,6 +24,7 @@ __all__ = [
     "BruFitDataConfig",
     "Stage3DataConfig",
     "PlottingConfig",
+    "MomentsMCMC",
     "load_momentfit_config",
     "validate_momentfit_config",
     "run_momentfit",

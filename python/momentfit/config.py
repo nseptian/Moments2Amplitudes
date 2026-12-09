@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 import yaml
 
-from ..environment import (
+from mom2amp.environment import (
     get_repo_root,
     resolve_brufit,
     resolve_moments_main,

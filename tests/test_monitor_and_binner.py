@@ -1,4 +1,4 @@
-"""Unit tests for BruFitResults status checks, diagnostics cache, and monitor helpers."""
+"""Unit tests for momentfit.results status checks, diagnostics cache, and monitor helpers."""
 
 from __future__ import annotations
 
@@ -15,9 +15,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "python"))
 sys.path.insert(0, str(REPO_ROOT / "macros"))
 
-import BruFitResults as bfr
-from moments2amplitudes.momentfit.config import load_momentfit_config
-from moments2amplitudes.momentfit.runner import run_monitor
+import momentfit.results as bfr
+from momentfit.config import load_momentfit_config
+from momentfit.runner import run_monitor
 
 
 class TestMonitorAndBinnerFixes(unittest.TestCase):
@@ -185,7 +185,7 @@ class TestMonitorAndBinnerFixes(unittest.TestCase):
 
     def test_gibbs_recommendation_min_ess_floor_and_forwarding(self):
         import MomentFitCollector as mfc
-        from moments2amplitudes.momentfit.runner import run_collector
+        from momentfit.runner import run_collector
 
         self.assertEqual(mfc.recommend_retry_gibbs_block_size(8, 0, 0.0, "LOW_ESS"), 16)
         self.assertEqual(mfc.recommend_retry_gibbs_block_size(8, 0, None, "ZOMBIE_ROOT"), 16)

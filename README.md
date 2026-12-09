@@ -78,7 +78,7 @@ pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type overlay
 pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type angular
 ```
 
-You can also invoke the standalone launcher `./python/run_momentfit.py --config configs/momentfit_nominal.yaml` or run Stage 3 directly via `bash macros/RunMomentFit.sh --config configs/momentfit_nominal.yaml`.
+You can also invoke Stage 3 directly via `bash macros/RunMomentFit.sh --config configs/momentfit_nominal.yaml` or run the module directly (`python -m momentfit.cli configs/momentfit_nominal.yaml`).
 
 See **[`docs/MOMENTFIT.md`](docs/MOMENTFIT.md)** for full stage details, covariance regularization parameters, ESS convergence criteria, binner recovery, and CLI options.
 
@@ -95,9 +95,9 @@ pixi run mom2amp fit configs/a2CS_D_BreitWigner.yaml
 # 1. Validate the Stage 2 fit configuration
 pixi run mom2amp validate configs/a2CS_SPiecewise_DBreitWigner.yaml
 
-# 2. Run multi-start global chi2 minimization (configured t-bins or single --t-bin)
+# 2. Run multi-start global chi2 minimization (configured t-bins or single --tbin)
 pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml
-pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --t-bin t010020 --n-threads 20
+pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin t010020 --n-threads 20
 
 # 3. Print formatted physics parameter tables and export summary reports
 pixi run mom2amp summary configs/a2CS_SPiecewise_DBreitWigner.yaml
@@ -110,10 +110,10 @@ pixi run mom2amp plot configs/a2CS_SPiecewise_DBreitWigner.yaml --n-lowest-chi2 
 pixi run mom2amp propagate configs/a2CS_SPiecewise_DBreitWigner.yaml --plot
 
 # 6. Calculate reflectivity-separated resonance cross sections across t-bins
-pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --tbins all
+pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin all
 
 # Or run multi-start fit + MCMC propagation in one command
-pixi run mom2amp run configs/a2CS_SPiecewise_DBreitWigner.yaml --propagate
+pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --propagate
 ```
 
 ### Documentation Guides
@@ -124,23 +124,23 @@ pixi run mom2amp run configs/a2CS_SPiecewise_DBreitWigner.yaml --propagate
 
 ## Python API & Running Tests
 
-### Programmatic Analysis (`moments2amplitudes` & `BruFitResults`)
-With the editable Pixi environment active (`pixi shell` or `pixi run python ...`), both `BruFitResults` and `moments2amplitudes` are directly importable for notebooks and custom analysis scripts:
+### Programmatic Analysis (`mom2amp` & `momentfit`)
+With the editable Pixi environment active (`pixi shell` or `pixi run python ...`), both `momentfit` and `mom2amp` are directly importable for notebooks and custom analysis scripts:
 
 ```python
 # 1. Inspect MomentFit BruFit MCMC chains, ESS diagnostics, and moments vs. mass
-from BruFitResults import MomentsMCMC
+from momentfit import MomentsMCMC
 
 mcmc = MomentsMCMC(fit_result_dir="run/MomentFit_.../t010020", burn_in=2000)
 status = mcmc.summary()  # prints fit convergence, acceptance, tau_int, and ESS table
 masses, h000, h000_err = mcmc.get_unnormalized_moments_vs_mass("H_0_0_0")
 
 # 2. Run YAML-configured momentfit / mom2amp workflows, summaries, plots & cross sections
-from moments2amplitudes import load_config, get_run_directory
-from moments2amplitudes.summary import FitSummary
-from moments2amplitudes.plotter import run_all_diagnostics_and_plots
-from moments2amplitudes.cross_section import calculate_resonance_cross_section
-from moments2amplitudes.momentfit import run_momentfit
+from mom2amp import load_config, get_run_directory
+from mom2amp.summary import FitSummary
+from mom2amp.plotter import run_all_diagnostics_and_plots
+from mom2amp.cross_section import calculate_resonance_cross_section
+from momentfit import run_momentfit
 
 # run_momentfit("configs/momentfit_nominal.yaml", stages=["collect"], max_l_filter=[4])
 cfg = load_config("configs/a2CS_SPiecewise_DBreitWigner.yaml")

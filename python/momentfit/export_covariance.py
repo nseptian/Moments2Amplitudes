@@ -15,14 +15,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .config import PipelineConfig
-from ..environment import find_py39_runner
+from mom2amp.environment import find_py39_runner
 
 print = functools.partial(print, flush=True)
 
 
 def _get_py39_env(mom2amp_dir: str, moments_main_dir: Optional[str] = None) -> dict:
     """Backward-compatible wrapper returning isolated Python 3.9 + ROOT 6.28 env."""
-    from ..environment import get_py39_env
+    from mom2amp.environment import get_py39_env
     return get_py39_env(mom2amp_dir, moments_main_dir=moments_main_dir)
 
 
@@ -213,7 +213,7 @@ def export_single_task(
             moments_main_dir=cfg.environment.moments_main_dir,
         )
         cmd = cmd_prefix + [
-            "-m", "moments2amplitudes.momentfit.stage2_export_covariance",
+            "-m", "momentfit.export_covariance",
             "--extract-only",
             "--config", cfg.config_path,
             "--tbin", tbin,

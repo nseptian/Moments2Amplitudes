@@ -6,10 +6,10 @@ platforms = ["linux-64"]
 version = "0.2.0"
 
 [tasks]
-mom2amp = "python -m moments2amplitudes.cli"
-momentfit = "python python/run_momentfit.py"
-setup = "python -m moments2amplitudes.cli setup"
-doctor = "python -m moments2amplitudes.cli doctor"
+mom2amp = "python -m mom2amp.cli"
+momentfit = "python -m momentfit.cli"
+setup = "python -m mom2amp.cli setup"
+doctor = "python -m mom2amp.cli doctor"
 test = "pytest -q tests/"
 
 [environments]

@@ -658,8 +658,8 @@ if [ -n "$CONFIG_FILE" ]; then
     [ "$SKIP_ACCEPTANCE" = true ] && RUNNER_ARGS+=(--skip-acceptance)
     [ "$FORCE_ACCEPTANCE" = true ] && RUNNER_ARGS+=(--force-acceptance)
     [ "$WATCH" = true ] && RUNNER_ARGS+=(--watch --interval "$INTERVAL")
-    [ "$FORCE" = true ] && RUNNER_ARGS+=(--force)
-    exec env PYTHONPATH="${SCRIPT_DIR}/../python:${PYTHONPATH}" "$PYTHON_BIN" -m moments2amplitudes.cli momentfit "${RUNNER_ARGS[@]}"
+    [ "$FORCE" = true ] && RUNNER_ARGS+=(--kill)
+    exec env PYTHONPATH="${SCRIPT_DIR}/../python:${PYTHONPATH}" "$PYTHON_BIN" -m momentfit.cli "${RUNNER_ARGS[@]}"
 fi
 
 if [ -z "$BRUFIT" ]; then
