@@ -25,7 +25,7 @@ from .config import (
     validate_momentfit_config,
     validate_pipeline_config,
 )
-from mom2amp.environment import get_root_binary, get_root_subprocess_env
+from common.environment import get_root_binary, get_root_subprocess_env
 
 
 def find_script(script_path: Optional[str], default_rel_path: str, repo_root: Path) -> Optional[str]:

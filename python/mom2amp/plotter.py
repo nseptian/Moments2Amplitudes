@@ -26,7 +26,7 @@ os.environ.setdefault("MPLCONFIGDIR", "/tmp")
 
 from .schema import FitConfig, WaveType, ModelType, format_system_mass_label
 from .rundir import RunDirectory
-from .environment import (
+from common.environment import (
     get_root_binary,
     get_root_subprocess_env,
     resolve_rootsys,

@@ -35,7 +35,7 @@ Because moment estimation and amplitude extraction sit cleanly in two coupled st
 
 ### Environment Setup
 
-Run the official guided installer (installs Pixi if missing, sets up both Python 3.12 with editable `mom2amp` and `py39`, validates/softlinks local `ROOT 6.36`, `BruFit`, and `Moments` into `.deps/`, or guides building missing components from source, writes `.env`, compiles ACLiC, and runs `doctor`):
+Run the official guided installer (installs Pixi if missing, sets up both Python 3.12 and `py39` environments, validates/softlinks local `ROOT 6.36`, `BruFit`, and `Moments` into `.deps/`, or guides building missing components from source, writes `.env`, compiles ACLiC, and runs `pixi run doctor`):
 
 ```bash
 git clone https://github.com/nseptian/Moments2Amplitudes.git

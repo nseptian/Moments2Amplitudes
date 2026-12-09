@@ -36,7 +36,7 @@ from .schema import (
     PlottingConfig,
     CrossSectionConfig,
 )
-from .environment import get_default_max_workers
+from common.environment import get_default_max_workers
 
 
 TBIN_INDEX_MAP = {
@@ -557,7 +557,7 @@ def load_config(file_path: Union[str, Path]) -> FitConfig:
     )
 
     # Environment (optional, defaults to .env / .deps / environment variables)
-    from .environment import resolve_brufit
+    from common.environment import resolve_brufit
     env_dict = data.get("environment") or {}
     brufit_dir = env_dict.get("brufit_dir") or resolve_brufit()
     root_dir = env_dict.get("root_dir") or os.environ.get("ROOTSYS")

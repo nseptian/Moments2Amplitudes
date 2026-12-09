@@ -28,7 +28,8 @@ os.environ.setdefault("MPLCONFIGDIR", "/tmp")
 
 from .schema import FitConfig, CrossSectionConfig
 from .rundir import RunDirectory
-from .environment import get_root_binary, get_root_subprocess_env
+from common.environment import get_root_binary, get_root_subprocess_env
+from common.utils import parse_t_bin_from_string
 
 
 # Published Phase-1 PWA cross-section reference points for a2(1320)
@@ -128,46 +129,6 @@ class CrossSectionResult:
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
         return d
-
-
-def parse_t_bin_from_string(text: str) -> Optional[Tuple[float, float]]:
-    """
-    Parse (t_min, t_max) in GeV^2 from canonical strings or directory names:
-    - t010020 -> (0.10, 0.20)
-    - t020032 -> (0.20, 0.325)
-    - t032050 -> (0.325, 0.50)
-    - t050075 -> (0.50, 0.75)
-    - t075100 -> (0.75, 1.00)
-    - 0.1:0.2 or 0.1_0.2 -> (0.1, 0.2)
-    """
-    if not text:
-        return None
-
-    # Known canonical GlueX -t bins
-    canon_map = {
-        "t010020": (0.10, 0.20),
-        "t020032": (0.20, 0.325),
-        "t032050": (0.325, 0.50),
-        "t050075": (0.50, 0.75),
-        "t075100": (0.75, 1.00),
-    }
-    for k, v in canon_map.items():
-        if k in text.lower():
-            return v
-
-    # Regex for t(\d+)_(\d+) or t(\d{3})(\d{3})
-    m_six = re.search(r't(\d{3})(\d{3})', text)
-    if m_six:
-        v1 = int(m_six.group(1)) / 100.0 if int(m_six.group(1)) < 100 else int(m_six.group(1)) / 1000.0
-        v2 = int(m_six.group(2)) / 100.0 if int(m_six.group(2)) < 100 else int(m_six.group(2)) / 1000.0
-        return (v1, v2)
-
-    # Regex for float:float or float_float
-    m_pair = re.search(r'(\d+\.\d+)[:_\-](\d+\.\d+)', text)
-    if m_pair:
-        return (float(m_pair.group(1)), float(m_pair.group(2)))
-
-    return None
 
 
 def blatt_weisskopf_sq(l: int, q: float, r: float = 5.0677) -> float:

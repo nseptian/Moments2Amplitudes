@@ -35,7 +35,7 @@ from .plotter import (
     run_all_diagnostics_and_plots,
 )
 from .summary import FitSummary
-from .environment import (
+from common.environment import (
     get_root_binary,
     get_root_subprocess_env,
     resolve_rootsys,

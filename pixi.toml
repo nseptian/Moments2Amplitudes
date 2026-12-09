@@ -8,8 +8,8 @@ version = "0.2.0"
 [tasks]
 mom2amp = "python -m mom2amp.cli"
 momentfit = "python -m momentfit.cli"
-setup = "python -m mom2amp.cli setup"
-doctor = "python -m mom2amp.cli doctor"
+setup = "python -m common.installer setup"
+doctor = "python -m common.installer doctor"
 test = "pytest -q tests/"
 
 [environments]

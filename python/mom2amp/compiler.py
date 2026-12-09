@@ -18,7 +18,7 @@ import subprocess
 from pathlib import Path
 from typing import List, Tuple, Optional, Any
 
-from .environment import (
+from common.environment import (
     get_repo_root,
     get_root_binary,
     get_root_subprocess_env,

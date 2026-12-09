@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
-from mom2amp.schema import format_system_particles_latex
+from common.utils import format_system_particles_latex
 
 print = functools.partial(print, flush=True)
 

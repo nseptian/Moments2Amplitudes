@@ -346,7 +346,7 @@ def find_py39_runner(
 
     raise RuntimeError(
         "Could not locate a valid Python 3.9 + ROOT 6.28 environment for `Moments` linear algebra.\n"
-        "Run `pixi install -e py39` or `pixi run mom2amp setup` to configure it."
+        "Run `pixi install -e py39` or `pixi run setup` to configure it."
     )
 
 
@@ -354,7 +354,7 @@ def init_environment() -> None:
     """
     Configure the current process environment when ROOT 6.36 and BruFit exist.
     Called automatically on package import in Python 3.12+; no-ops cleanly on
-    paths that have not been configured yet so `mom2amp setup` works cold.
+    paths that have not been configured yet so `pixi run setup` works cold.
     """
     if sys.version_info < (3, 10):
         return

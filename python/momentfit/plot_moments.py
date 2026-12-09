@@ -17,7 +17,7 @@ from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
-from mom2amp.schema import format_system_mass_label
+from common.utils import format_system_mass_label
 from .config import MomentFitConfig
 
 
@@ -1450,7 +1450,7 @@ def plot_moments_across_tbins(
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    from mom2amp.cross_section import parse_t_bin_from_string
+    from common.utils import parse_t_bin_from_string
 
     ordered_tbins = sorted(
         tbins,

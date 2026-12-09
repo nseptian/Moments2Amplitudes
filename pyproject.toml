@@ -29,13 +29,15 @@ dev = [
 [project.scripts]
 mom2amp = "mom2amp.cli:main"
 momentfit = "momentfit.cli:main"
+mom2amp-setup = "common.installer:setup_cli"
+mom2amp-doctor = "common.installer:doctor_cli"
 
 [tool.setuptools]
 package-dir = {"" = "python"}
 
 [tool.setuptools.packages.find]
 where = ["python"]
-include = ["mom2amp*", "momentfit*"]
+include = ["common*", "mom2amp*", "momentfit*"]
 
 [tool.setuptools.package-data]
 mom2amp = ["data/*", "data/theory_pred/*"]

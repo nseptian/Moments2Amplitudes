@@ -13,7 +13,7 @@ from typing import Dict, List, Optional, Any, Tuple
 
 from .schema import FitConfig, WaveType
 from .rundir import RunDirectory
-from .environment import is_pixi_or_conda_path
+from common.environment import is_pixi_or_conda_path
 
 
 def format_parameter_label(raw_name: str) -> str:

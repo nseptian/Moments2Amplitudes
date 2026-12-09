@@ -19,7 +19,7 @@ import threadpoolctl
 from wurlitzer import STDOUT, pipes
 
 from .config import PipelineConfig
-from mom2amp.environment import find_py39_runner
+from common.environment import find_py39_runner
 
 # Ensure immediate print flushing
 print = functools.partial(print, flush=True)
@@ -27,7 +27,7 @@ print = functools.partial(print, flush=True)
 
 def _get_py39_env(mom2amp_dir: str, moments_main_dir: Optional[str] = None) -> dict:
     """Backward-compatible wrapper returning isolated Python 3.9 + ROOT 6.28 env."""
-    from mom2amp.environment import get_py39_env
+    from common.environment import get_py39_env
     return get_py39_env(mom2amp_dir, moments_main_dir=moments_main_dir)
 
 
