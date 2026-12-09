@@ -433,17 +433,19 @@ Setting `poly_order: -1` in the YAML configuration deactivates the polynomial co
 The framework compiles explicit mathematical formulas declared in YAML directly into fast C++ lambdas evaluated during `Minuit2` minimization.
 
 ### Supported Built-in Formulas
+Formulas in YAML should be written using built-in lineshape functions (`bw`, `flatte`, `barrier_bw_etapi`, etc.) rather than raw complex denominator algebra so multi-resonance combinations compose cleanly into C++ evaluators:
+
 * **Breit-Wigner**:
   ```yaml
   model: "breit_wigner"
-  formula: "k / (M^2 - s - i * M * width)"
+  formula: "bw(k, M, width)"
   parameters: ["k", "M", "width"]
   ```
 * **Realistic Breit-Wigner with Kinematic Phase-Space Factor** (JPAC PRD 100, 054017):
   Multiplies the Breit-Wigner lineshape by $\sqrt{\rho_{\text{system}}(m)}$ (using `system.daughters` masses) or $\sqrt{\rho_{\eta\pi}(m)}$ so the physical amplitude vanishes smoothly at the reaction threshold:
   ```yaml
   model: "breit_wigner"
-  formula: "sqrt(rho_system) * k / (M^2 - s - i * M * width)"
+  formula: "sqrt(rho_system) * bw(k, M, width)"
   parameters: ["k", "M", "width"]
   ```
   *(See `configs/a2CS_D_TwoBreitWigner_Kinematic.yaml` for kinematic phase-space usage without barrier factors.)*
@@ -468,7 +470,7 @@ The framework compiles explicit mathematical formulas declared in YAML directly 
   barrier: true
   barrier_l: 2
   barrier_radius: 5.0677
-  formula: "sqrt(rho_etapi) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
+  formula: "sqrt(rho_system) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + peak_const_barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
   parameters: ["k1", "Mass1", "Width1", "phase1", "k2", "Mass2", "Width2", "phase2"]
   ```
   *(See `configs/a2CS_published_model.yaml` and `configs/a2CS_SFlattePoly_PBreitWigner_DTwoBreitWigner.yaml`.)*
@@ -476,28 +478,35 @@ The framework compiles explicit mathematical formulas declared in YAML directly 
   *(See `configs/d_two_breit_wigner.yaml` and `configs/a2CS_D_TwoBreitWigner_Kinematic.yaml`.)*
   ```yaml
   model: "two_breit_wigner"
-  formula: "sqrt(rho_etapi) * (k1 / (Mass1^2 - s - i * Mass1 * Width1) + (k2 / (Mass2^2 - s - i * Mass2 * Width2)) * exp(i * phase))"
+  formula: "sqrt(rho_system) * (bw(k1, Mass1, Width1) + bw(k2, Mass2, Width2) * exp(i * phase))"
   parameters: ["k1", "Mass1", "Width1", "k2", "Mass2", "Width2", "phase"]
   ```
 * **Flatté (Coupled-Channel)**:
-  *(See `configs/s_flatte_d_bw.yaml`.)*
+  *(See `configs/s_flatte_d_bw.yaml` and `configs/SFlattePolyOrder2_FitGEtaPi_FitGKK_DTwoBreitWigner_FitA21700_FromL4.yaml`.)*
   ```yaml
   model: "flatte"
-  formula: "k / (Mass^2 - s - i * (g_etapi^2 * rho_etapi + g_KK^2 * rho_KK + g_etaprimepi^2 * rho_etaprimepi))"
-  parameters: ["k", "Mass", "g_etapi", "g_KK", "g_etaprimepi"]
+  formula: "sqrt(rho_system) * flatte(k, Mass, g_etapi, g_KK, g_etaprimepi) * exp(i * phase)"
+  parameters: ["k", "Mass", "g_etapi", "g_KK", "g_etaprimepi", "phase"]
   ```
-  *(where `rho_etapi`, `rho_KK`, `rho_etaprimepi` automatically map to the analytic phase-space factors and handle negative values as CBAR fixed ratios).*
+  *(Calls `m2pw::MassDependentFunction::Flatte` with $\eta\pi$, $K\bar{K}$, and $\eta'\pi$ phase-space factors; negative `g_KK` or `g_etaprimepi` selects fixed CBAR coupling ratios.)*
+* **Flatté + Breit-Wigner** ($a_0(980) + a_0(1450)$):
+  *(See `configs/SFlatteBW_FitGEtaPi_FitGKK_DTwoBreitWigner_FitA21700_FromL4.yaml`.)*
+  ```yaml
+  model: "flatte_breit_wigner"
+  formula: "sqrt(rho_system) * (flatte(k_fl, MassFlatte, g_etapi, g_KK, g_etaprimepi) * exp(i * phase_flatte) + bw(k_bw, MassBW, WidthBW) * exp(i * phase_bw))"
+  parameters: ["k_fl", "MassFlatte", "g_etapi", "g_KK", "g_etaprimepi", "k_bw", "MassBW", "WidthBW", "phase_flatte", "phase_bw"]
+  ```
 
 ### Custom User Formulas
-Write custom mathematical expressions directly with `model: "custom"`:
+Compose custom mathematical expressions using the built-in lineshape functions (`bw`, `peak_bw`, `flatte`, `barrier_bw_etapi`, `peak_const_barrier_bw_etapi`, `rho_system`, `exp(i * ...)`) directly with `model: "custom"`:
 ```yaml
 waves:
   - l: 2
     name: "D-wave"
     type: "mass_dependent"
     model: "custom"
-    formula: "k * pow(s - 0.7, 0.5) / (M^2 - s - i * M * width)"
-    parameters: ["k", "M", "width"]
+    formula: "sqrt(rho_system) * bw(k, M, width) * exp(i * phase)"
+    parameters: ["k", "M", "width", "phase"]
     resonances:
       - name: "a2_custom"
         mass: 1.318

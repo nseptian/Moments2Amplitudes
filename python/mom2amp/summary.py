@@ -11,7 +11,7 @@ import math
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
 
-from .schema import FitConfig, WaveType
+from .schema import FitConfig, WaveType, get_two_bw_wave_name
 from .rundir import RunDirectory
 from common.environment import is_pixi_or_conda_path
 
@@ -74,6 +74,8 @@ class FitSummary:
 
         for w in self.config.waves:
             if w.type == WaveType.MASS_DEPENDENT and w.poly_order < 0:
+                if len(w.resonances) >= 2 and get_two_bw_wave_name(w) in param_name:
+                    return False
                 for res in w.resonances:
                     if res.name in param_name:
                         return False

@@ -74,7 +74,7 @@ waves:
     type: "mass_dependent"
     model: "breit_wigner"
     # rho_system uses the two Pi0 masses configured above.
-    formula: "sqrt(rho_system) * k / (M^2 - s - i * M * width)"
+    formula: "sqrt(rho_system) * bw(k, M, width)"
     parameters: ["k", "M", "width"]
     poly_order: -1
     resonances:

@@ -533,6 +533,46 @@ waves:
         self.assertTrue(gen_dir.exists())
         self.assertTrue(toy_file.exists())
 
+    def test_generate_macro_flatte_bw_a0980_a01450(self):
+        config_path = Path("configs/SFlatteBW_FitGEtaPi_FitGKK_DTwoBreitWigner_FitA21700_FromL4.yaml")
+        cfg = load_config(config_path)
+
+        macro_path = self.temp_dir / "driver_flatte_bw.C"
+        generate_root_macro(cfg, macro_path)
+        content = macro_path.read_text()
+
+        # Single combined S-wave registration (Flatte + Breit-Wigner)
+        self.assertIn('massDepConfig.massDependentWaves[0].push_back({"a0_980_1450", MassDependentFitter::MassDependenceConfig::ModelType::FlatteBreitWignerPlusPolynomial', content)
+        self.assertNotIn('"a0_980", MassDependentFitter', content)
+        self.assertNotIn('"a0_1450", MassDependentFitter', content)
+        self.assertIn('fitter.SetWaveCustomFormula(0, "a0_980_1450", eval_formula_0_a0_980_1450', content)
+        self.assertIn("m2pw::MassDependentFunction::Flatte(mass, k_fl, MassFlatte, g_etapi, g_KK, g_etaprimepi)", content)
+        self.assertIn("m2pw::MassDependentFunction::PeakNormalizedConstantWidthBarrierBreitWigner(mass, k_bw, MassBW, WidthBW, 0)", content)
+
+        # Shared parameter setup & Gaussian constraints for both a0(980) and a0(1450)
+        self.assertIn('paramManager.SetParameterInitialValue("MD_shared_a0_980_1450_MassFlatte", 0.9874);', content)
+        self.assertIn('paramManager.SetParameterInitialValue("MD_shared_a0_980_1450_g_etapi", 0.405);', content)
+        self.assertIn('paramManager.SetParameterInitialValue("MD_shared_a0_980_1450_g_KK", -99.0);', content)
+        self.assertIn('paramManager.FixParameter("MD_shared_a0_980_1450_g_KK");', content)
+        self.assertIn('paramManager.FixParameter("MD_shared_a0_980_1450_g_etaprimepi");', content)
+        self.assertIn('paramManager.SetParameterInitialValue("MD_shared_a0_980_1450_MassBW", 1.439);', content)
+        self.assertIn('paramManager.SetParameterInitialValue("MD_shared_a0_980_1450_WidthBW", 0.258);', content)
+        self.assertIn('paramManager.SetGaussianConstraint("MD_shared_a0_980_1450_MassFlatte", 0.9874, 0.0032)', content)
+        self.assertIn('paramManager.SetGaussianConstraint("MD_shared_a0_980_1450_g_etapi", 0.405, 0.014)', content)
+        self.assertIn('paramManager.SetGaussianConstraint("MD_shared_a0_980_1450_MassBW", 1.439, 0.034)', content)
+        self.assertIn('paramManager.SetGaussianConstraint("MD_shared_a0_980_1450_WidthBW", 0.258, 0.014)', content)
+        self.assertIn("mdRule_0.randomizeFloatingPhases = true;", content)
+
+        # Verify phase_fixed / phase_limits also target globalphase_flatte and globalphase_bw
+        s_wave = next(w for w in cfg.waves if w.l == 0)
+        s_wave.resonances[0].phase_fixed = True
+        s_wave.resonances[1].phase_limits = [-3.14, 3.14]
+        macro_path_ph = self.temp_dir / "driver_flatte_bw_phases.C"
+        generate_root_macro(cfg, macro_path_ph)
+        content_ph = macro_path_ph.read_text()
+        self.assertIn('"MD_shareda_a0_980_1450_globalphase_flatte"', content_ph)
+        self.assertIn('"MD_shareda_a0_980_1450_globalphase_bw"', content_ph)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,180 @@
+# Fit configuration: S-wave a0(980) Flatte + a0(1450) peak-normalized constant-width L=0 barrier BW
+# + order-2 conformal polynomial, zero P-wave, and D-wave a2(1320) + a2(1700) seeded from L=4 fit.
+# - a0(980): CBAR/Bugg (PRD 78, 074023) Gaussian-constrained bare mass (0.9874 +- 0.0032 GeV) and
+#            g_etapi (0.405 +- 0.014), g_KK fixed to CBAR/Bugg ratio (g_KK^2 / g_etapi^2 = 1.05, via -99.0),
+#            and g_etaprimepi fixed to 0.0.
+# - a0(1450): peak_const_barrier_bw_etapi (L=0) with PDG Gaussian-constrained mass (1.439 +- 0.034 GeV)
+#             and width (0.258 +- 0.014 GeV).
+# - D-wave: a2(1320) + a2(1700) (PDG-constrained mass/width) initialized from logs_DTwoBreitWigner_FitA21700/{tbin}/fit/nominal_best.root.
+
+project:
+  name: "SFlatteBWPolyOrder2_FitGEtaPi_FitGKK_DTwoBreitWigner_FitA21700_FromL4"
+  tag: "sflattebwpolyorder2_fitgetapi_fitgkk_dtwobreitwigner_fita21700_froml4"
+  description: "S-wave a0(980) Flatte (CBAR/Bugg mass & g_etapi constrained, fixed g_KK/g_etapi ratio) + a0(1450) peak-const barrier BW (L=0) + PolyOrder2, zero P-wave, and D-wave a2(1320)+a2(1700) seeded from L=4 fit"
+
+system:
+  name: "EtaPi0"
+  mass_variable: "Mpi0eta"
+  t_variable: "t"
+  daughters:
+    - name: "Eta"
+      mass: 0.547853
+    - name: "Pi0"
+      mass: 0.1349768
+
+dataset:
+  moments_dir: "/d/grid17/septian/EtaPi0Analysis/run/MomentFit_m080200_FixedCov_Lmax4_InitValueScale1.0_step0.8"
+  tbins: ["t010020", "t020032", "t032050", "t050075", "t075100"]  # Runnable in parallel across t-bins
+  results_filename: "ResultsBruMcmcFixedCovariance.root"
+  bin_prefix: "Mpi0eta"
+  var_bin_prefix: ""
+  mass_bins:
+    min: 0.86
+    max: 1.94
+    step: 0.04
+  use_covariance: true
+
+chi2:
+  included_L: [0, 2, 4]
+  max_l: 4
+
+waves:
+  - l: 0
+    name: "S-wave"
+    type: "mass_dependent"
+    model: "flatte_breit_wigner"
+    barrier: true
+    barrier_l: 0
+    barrier_radius: 5.0677
+    formula: "sqrt(rho_system) * (flatte(k_fl, MassFlatte, g_etapi, g_KK, g_etaprimepi) * exp(i * phase_flatte) + peak_const_barrier_bw_etapi(k_bw, MassBW, WidthBW, 0) * exp(i * phase_bw))"
+    parameters: ["k_fl", "MassFlatte", "g_etapi", "g_KK", "g_etaprimepi", "k_bw", "MassBW", "WidthBW", "phase_flatte", "phase_bw"]
+    poly_order: 2                 # Order-2 conformal polynomial background alongside a0(980) + a0(1450)
+    resonances:
+      - name: "a0_980"
+        mass: 0.9874              # CBAR/Bugg (PRD 78, 074023): 987.4 +- 1.0 (stat) +- 3.0 (syst) MeV
+        mass_fixed: false
+        mass_limits: [0.90, 1.15]
+        g_etapi: 0.405            # CBAR/Bugg (PRD 78, 074023): sqrt(0.164 GeV^2)
+        g_etapi_fixed: false
+        g_etapi_limits: [0.1, 1.5]
+        g_KK: -99.0               # Fixed to CBAR/Bugg ratio: g_KK^2 / g_etapi^2 = 1.05
+        g_KK_fixed: true
+        g_etaprimepi: 0.0
+        g_etaprimepi_fixed: true
+        g_etaprimepi_limits: [0.0, 2.0]
+        gaussian_constraints:
+          mass: [0.9874, 0.0032]  # CBAR/Bugg (PRD 78, 074023): 987.4 +- 1.0 (stat) +- 3.0 (syst) MeV
+          g_etapi: [0.405, 0.014] # CBAR/Bugg (PRD 78, 074023): g_etapi^2 = 0.164 +- 0.011 GeV^2
+        phase: 0.0
+        phase_fixed: false
+        shared_phase: true
+      - name: "a0_1450"
+        mass: 1.439               # PDG average: 1439 +- 34 MeV
+        width: 0.258              # PDG average: 258 +- 14 MeV
+        mass_fixed: false
+        width_fixed: false
+        mass_limits: [1.25, 1.65]
+        width_limits: [0.10, 0.50]
+        gaussian_constraints:
+          mass: [1.439, 0.034]    # PDG average: 1439 +- 34 MeV
+          width: [0.258, 0.014]   # PDG average: 258 +- 14 MeV
+        phase: 0.0
+        phase_fixed: false
+        shared_phase: true
+    init:
+      strategy: "random"
+      coupling:
+        strategy: "random"
+        min: -100.0
+        max: 100.0
+      phase:
+        strategy: "random"
+        fixed: false
+      poly_scale: 10.0
+      poly_growth: 1.0
+
+  - l: 1
+    name: "P-wave"
+    type: "piecewise"
+    init:
+      fixed_zero: true
+
+  - l: 2
+    name: "D-wave"
+    type: "mass_dependent"
+    model: "barrier_two_breit_wigner"
+    barrier_l: 2
+    barrier_radius: 5.0677
+    formula: "sqrt(rho_system) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + peak_const_barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
+    parameters: ["k1", "Mass1", "Width1", "phase1", "k2", "Mass2", "Width2", "phase2"]
+    poly_order: -1
+    resonances:
+      - name: "a2_1320"
+        mass: 1.318
+        width: 0.107
+        mass_fixed: false
+        width_fixed: false
+        mass_limits: [1.20, 1.50]
+        width_limits: [0.05, 0.25]
+        phase: 0.0
+        phase_fixed: true
+        shared_phase: true
+      - name: "a2_1700"
+        mass: 1.706
+        width: 0.380
+        mass_fixed: false
+        width_fixed: false
+        mass_limits: [1.45, 1.95]
+        width_limits: [0.10, 0.80]
+        gaussian_constraints:
+          mass: [1.706, 0.014]
+          width: [0.380, 0.055]
+        phase: 0.0
+        phase_fixed: false
+        shared_phase: true
+    init:
+      strategy: "from_file"
+      file_path: "logs_DTwoBreitWigner_FitA21700/{tbin}/fit/nominal_best.root"
+      spread: 0.25
+
+minimizer:
+  algorithm: "Minuit2"
+  strategy: 1
+  tolerance: 1.0e-3
+  max_calls: 1000000
+  print_level: 0
+
+multi_start:
+  enabled: true
+  n_starts: 10000
+  skip_existing: true
+  n_threads: 50
+  n_tbin_workers: 5
+  output_dir: "logs_SFlatteBWPolyOrder2_FitGEtaPi_FitGKK_DTwoBreitWigner_FitA21700_FromL4"
+  plateau_delta_chi2: 0.1
+  seed_offset: 1
+
+mcmc_propagation:
+  enabled: false
+  burn_in: 0
+  target_entries: 200
+  n_workers: 8
+  n_tbin_workers: 5
+  output_file: "mcmc_propagation_sflattebwpolyorder2_fitgetapi_fitgkk_dtwobreitwigner_fita21700_froml4_results.root"
+  log_dir: "logs_SFlatteBWPolyOrder2_FitGEtaPi_FitGKK_DTwoBreitWigner_FitA21700_FromL4/mcmc_fits"
+
+plotting:
+  enabled: true
+  style: "default"
+  moments_vs_t: true
+  moments_vs_t_sharey: false
+  amplitudes_vs_t: true
+  amplitudes_vs_t_sharey: false
+  distributions: true
+
+cross_section:
+  enabled: false
+  resonance: "a2_1320"
+  branching_ratio: 0.0565
+  luminosity: 257.4
+  luminosity_unit: "pb^-1"

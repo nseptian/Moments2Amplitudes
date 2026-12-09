@@ -90,6 +90,35 @@ def _translate_subexpr(expr: str, system: Optional[SystemConfig] = None) -> str:
     res = res.replace("rho_etaprimepi", "m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.95778, 0.13957)")
     res = res.replace("q_etapi", "m2pw::MassDependentFunction::BreakupMomentum(mass, 0.547853, 0.13957)")
 
+    # Flatté amplitude helper calls: flatte[_etapi](k, M, g_etapi[, g_KK[, g_etaprimepi]])
+    res = re.sub(
+        r'\bflatte(?:_etapi)?\s*\(\s*([^,\s)]+)\s*,\s*([^,\s)]+)\s*,\s*([^,\s)]+)\s*,\s*([^,\s)]+)\s*,\s*([^,\s)]+)\s*\)',
+        r'm2pw::MassDependentFunction::Flatte(mass, \1, \2, \3, \4, \5)',
+        res,
+    )
+    res = re.sub(
+        r'\bflatte(?:_etapi)?\s*\(\s*([^,\s)]+)\s*,\s*([^,\s)]+)\s*,\s*([^,\s)]+)\s*,\s*([^,\s)]+)\s*\)',
+        r'm2pw::MassDependentFunction::Flatte(mass, \1, \2, \3, \4)',
+        res,
+    )
+    res = re.sub(
+        r'\bflatte(?:_etapi)?\s*\(\s*([^,\s)]+)\s*,\s*([^,\s)]+)\s*,\s*([^,\s)]+)\s*\)',
+        r'm2pw::MassDependentFunction::Flatte(mass, \1, \2, \3)',
+        res,
+    )
+
+    # Non-barrier Breit-Wigner helper calls: (peak_)?(bw|breit_wigner)(_etapi)?(k, M, width)
+    res = re.sub(
+        r'\bpeak_(?:bw|breit_wigner)(?:_etapi)?\s*\(\s*([^,\s)]+)\s*,\s*([^,\s)]+)\s*,\s*([^,\s)]+)\s*\)',
+        r'm2pw::MassDependentFunction::PeakNormalizedBreitWigner(mass, \1, \2, \3)',
+        res,
+    )
+    res = re.sub(
+        r'\b(?:bw|breit_wigner)(?:_etapi)?\s*\(\s*([^,\s)]+)\s*,\s*([^,\s)]+)\s*,\s*([^,\s)]+)\s*\)',
+        r'm2pw::MassDependentFunction::BreitWigner(mass, \1, \2, \3)',
+        res,
+    )
+
     # Barrier Breit-Wigner helper calls:
     # (peak_const_|const_peak_|const_|peak_)?barrier_bw(?:_etapi)?(k, M, width[, L])
     res = re.sub(
@@ -132,7 +161,8 @@ def _translate_subexpr(expr: str, system: Optional[SystemConfig] = None) -> str:
     res = re.sub(r'\bBlattWeisskopfBarrier\(', 'm2pw::MassDependentFunction::BlattWeisskopfBarrier(', res)
     res = re.sub(r'\bBreakupMomentum\(', 'm2pw::MassDependentFunction::BreakupMomentum(', res)
 
-    # Complex imaginary unit replacements
+    # Complex imaginary unit and phase factor replacements
+    res = re.sub(r'\bexp\(\s*i\s*\*\s*([A-Za-z0-9_]+)\s*\)', r'std::polar(1.0, \1)', res)
     res = re.sub(r'\bi\s*\*\s*', 'std::complex<double>(0.0, 1.0) * ', res)
     res = re.sub(r'\bi\b', 'std::complex<double>(0.0, 1.0)', res)
     res = re.sub(r'\bexp\(', 'std::exp(', res)
@@ -298,8 +328,33 @@ def translate_formula_to_cpp(
             return param_lines, f"{trans_prefix} * ({bw_str})"
         return param_lines, bw_str
 
-    # Check if formula matches canonical Flatte form: k / (M0^2 - s - i * (g_etapi^2 * rho_etapi + ...))
-    if "flatte" in formula.lower() or ("g_etapi" in formula and "rho" in formula) or ("g_s" in formula and "rho" in formula):
+    # When both phase1 and phase2 are listed before the second resonance in a two-BW parameter list,
+    # map them to C++ trailing phase slots p[6], p[7] for consistency with 7/8-param TwoBreitWigner callers.
+    if (
+        "phase1" in parameters
+        and "phase2" in parameters
+        and parameters.index("phase1") < 6
+        and re.search(r'\b(?:peak_)?(?:bw|breit_wigner)(?:_etapi)?\s*\(', formula)
+        and formula.count("(") >= 2
+        and len(parameters) >= 8
+    ):
+        k1, m1, w1 = parameters[0], parameters[1], parameters[2]
+        k2, m2_var, w2 = parameters[4], parameters[5], parameters[6]
+        param_lines = [
+            "const double s = mass * mass;",
+            f"const double {k1} = (p.size() > 0) ? p[0] : 0.0;",
+            f"const double {m1} = (p.size() > 1) ? p[1] : 0.0;",
+            f"const double {w1} = (p.size() > 2) ? p[2] : 0.0;",
+            f"const double {k2} = (p.size() > 3) ? p[3] : 0.0;",
+            f"const double {m2_var} = (p.size() > 4) ? p[4] : 0.0;",
+            f"const double {w2} = (p.size() > 5) ? p[5] : 0.0;",
+            "const double phase1 = (p.size() > 7) ? p[6] : 0.0; // Reference phase (fixed to 0)",
+            "const double phase2 = (p.size() > 7) ? p[7] : ((p.size() > 6) ? p[6] : 0.0); // Relative phase",
+        ]
+
+    # Check if formula matches legacy symbolic Flatté fraction (skip when function-style flatte(...) or multi-term '+' is used)
+    has_func_flatte = bool(re.search(r'\bflatte(?:_etapi)?\s*\(', formula, re.IGNORECASE))
+    if not has_func_flatte and (("g_etapi" in formula and "rho" in formula) or ("g_s" in formula and "rho" in formula)) and "+" not in formula.split("rho_etaprimepi")[-1]:
         gs_param = "g_s" if ("g_s" in parameters or "g_s" in formula) else "g_etapi"
         param_lines.extend([
             f"const double g_etapi_sqr = {gs_param} * {gs_param};",
@@ -401,7 +456,7 @@ def generate_root_macro(config: FitConfig, output_macro_path: Path) -> Path:
         param_lines, expr = translate_formula_to_cpp(w.formula, w.parameters, config.system)
         param_code = "\n    ".join(param_lines)
 
-        if w.model in (ModelType.TWO_BREIT_WIGNER, ModelType.BARRIER_TWO_BREIT_WIGNER):
+        if w.model in (ModelType.TWO_BREIT_WIGNER, ModelType.BARRIER_TWO_BREIT_WIGNER, ModelType.FLATTE_BREIT_WIGNER):
             wave_name = _get_two_bw_wave_name(w)
             safe_name = f"{w.l}_{wave_name.replace('-', '_')}"
             func_name = f"eval_formula_{safe_name}"
@@ -537,7 +592,7 @@ def generate_root_macro(config: FitConfig, output_macro_path: Path) -> Path:
         form_str = (w.formula or "").replace('"', '\\"')
         param_list_str = ", ".join(f'"{p}"' for p in w.parameters) if w.parameters else ""
 
-        if w.model in (ModelType.TWO_BREIT_WIGNER, ModelType.BARRIER_TWO_BREIT_WIGNER):
+        if w.model in (ModelType.TWO_BREIT_WIGNER, ModelType.BARRIER_TWO_BREIT_WIGNER, ModelType.FLATTE_BREIT_WIGNER):
             wave_name = _get_two_bw_wave_name(w)
             lines.append(f'    massDepConfig.massDependentWaves[{w.l}].push_back({{"{wave_name}", {m_type}, {w.poly_order}, "{form_str}", {{{param_list_str}}}}});')
         else:
@@ -860,6 +915,137 @@ def generate_root_macro(config: FitConfig, output_macro_path: Path) -> Path:
                     f'            if (paramManager.HasParameter(k2Name)) {{',
                     f'                paramManager.SetParameterInitialValue(k2Name, 0.0);',
                     f'                paramManager.FixParameter(k2Name);',
+                    f'            }}',
+                    f'        }}',
+                    f'    }}',
+                ])
+        elif w.model == ModelType.FLATTE_BREIT_WIGNER and len(w.resonances) >= 2:
+            res_fl = w.resonances[0]
+            res_bw = w.resonances[1]
+            wave_name = _get_two_bw_wave_name(w)
+
+            def _emit_flatte_bw_shared(param_suffix: str, val: Optional[float], fixed: bool, limits: Optional[List[float]]) -> None:
+                pname = f"MD_shared_{wave_name}_{param_suffix}"
+                if val is not None:
+                    if is_from_file:
+                        lines.append(f'    if (!paramManager.WasLoadedFromFile("{pname}")) paramManager.SetParameterInitialValue("{pname}", {val});')
+                    else:
+                        lines.append(f'    paramManager.SetParameterInitialValue("{pname}", {val});')
+                if fixed:
+                    lines.append(f'    paramManager.FixParameter("{pname}");')
+                elif limits and len(limits) == 2:
+                    lines.append(f'    paramManager.SetParameterLimits("{pname}", {limits[0]}, {limits[1]});')
+
+            # Flatté component (resonance 1)
+            gs_key = "g_s" if (w.parameters and "g_s" in w.parameters and "g_etapi" not in w.parameters) else "g_etapi"
+            _emit_flatte_bw_shared("MassFlatte", res_fl.mass, res_fl.mass_fixed, res_fl.mass_limits)
+            _emit_flatte_bw_shared(
+                gs_key,
+                res_fl.g_etapi if res_fl.g_etapi is not None else res_fl.g_s,
+                res_fl.g_etapi_fixed or res_fl.g_s_fixed,
+                res_fl.g_etapi_limits if res_fl.g_etapi_limits is not None else res_fl.g_s_limits,
+            )
+            _emit_flatte_bw_shared("g_KK", res_fl.g_KK, res_fl.g_KK_fixed, res_fl.g_KK_limits)
+            _emit_flatte_bw_shared("g_etaprimepi", res_fl.g_etaprimepi, res_fl.g_etaprimepi_fixed, res_fl.g_etaprimepi_limits)
+            _append_gaussian_constraints(lines, res_fl, wave_name=wave_name, res_idx=1, gs_key=gs_key, model=w.model)
+
+            # Breit-Wigner component (resonance 2)
+            bw_width = res_bw.width if res_bw.width is not None else 0.258
+            _emit_flatte_bw_shared("MassBW", res_bw.mass, res_bw.mass_fixed, res_bw.mass_limits)
+            _emit_flatte_bw_shared("WidthBW", bw_width, res_bw.width_fixed, res_bw.width_limits)
+            _append_gaussian_constraints(lines, res_bw, wave_name=wave_name, res_idx=2, gs_key=gs_key, model=w.model)
+
+            # Component phases: globalphase_flatte and globalphase_bw
+            for comp_suffix, res_obj in [("globalphase_flatte", res_fl), ("globalphase_bw", res_bw)]:
+                res_shared_opt = 2
+                if res_obj.shared_phase is not None:
+                    if isinstance(res_obj.shared_phase, bool):
+                        res_shared_opt = 2 if res_obj.shared_phase else 0
+                    elif isinstance(res_obj.shared_phase, str):
+                        s = res_obj.shared_phase.strip().lower()
+                        if s in ("true", "1", "yes", "reflectivity", "by_reflectivity", "per_reflectivity"):
+                            res_shared_opt = 2
+                        elif s in ("l", "by_l", "same_l", "same-l"):
+                            res_shared_opt = 1
+                        else:
+                            res_shared_opt = 0
+                    elif isinstance(res_obj.shared_phase, (int, float)):
+                        res_shared_opt = int(res_obj.shared_phase)
+                elif w.init.option > 0:
+                    res_shared_opt = w.init.option
+
+                pnames_list: List[str] = []
+                if res_shared_opt == 2:
+                    pnames_list.extend([
+                        f'"MD_shareda_{wave_name}_{comp_suffix}"',
+                        f'"MD_sharedb_{wave_name}_{comp_suffix}"',
+                    ])
+                elif res_shared_opt == 1:
+                    pnames_list.append(f'"MD_{wave_name}_{comp_suffix}"')
+                pnames_list.append(f'"MD_{res_obj.name}_{comp_suffix}"')
+                cand_pnames_str = ",\n        ".join(pnames_list)
+
+                if res_obj.phase_fixed:
+                    fix_val = res_obj.fixed_phase if res_obj.fixed_phase is not None else (res_obj.phase if res_obj.phase is not None else 0.0)
+                    lines.extend([
+                        f'    // Fixed phase for {wave_name} {comp_suffix} ({res_obj.name}, fixed to {fix_val})',
+                        f'    for (const char* pName : {{',
+                        f'        {cand_pnames_str}',
+                        f'    }}) {{',
+                        f'        if (paramManager.HasParameter(pName)) {{',
+                        f'            paramManager.SetParameterInitialValue(pName, {fix_val});',
+                        f'            paramManager.FixParameter(pName);',
+                        f'        }}',
+                        f'    }}',
+                    ])
+                elif res_obj.phase is not None and not rand_md_phases:
+                    init_val = res_obj.phase
+                    guard = " && !paramManager.WasLoadedFromFile(pName)" if is_from_file else ""
+                    lines.extend([
+                        f'    // Initial phase for {wave_name} {comp_suffix} ({res_obj.name})',
+                        f'    for (const char* pName : {{',
+                        f'        {cand_pnames_str}',
+                        f'    }}) {{',
+                        f'        if (paramManager.HasParameter(pName){guard}) {{',
+                        f'            paramManager.SetParameterInitialValue(pName, {init_val});',
+                        f'        }}',
+                        f'    }}',
+                    ])
+
+                if res_obj.phase_limits and len(res_obj.phase_limits) == 2 and not res_obj.phase_fixed:
+                    lines.extend([
+                        f'    // Set phase limits for {wave_name} {comp_suffix} ({res_obj.name})',
+                        f'    for (const char* pName : {{',
+                        f'        {cand_pnames_str}',
+                        f'    }}) {{',
+                        f'        if (paramManager.HasParameter(pName)) {{',
+                        f'            paramManager.SetParameterLimits(pName, {res_obj.phase_limits[0]}, {res_obj.phase_limits[1]});',
+                        f'        }}',
+                        f'    }}',
+                    ])
+
+            if w.init.fixed_zero or res_fl.fixed_zero:
+                lines.extend([
+                    f'    // Fixed zero coupling for {wave_name} Flatté component ({res_fl.name})',
+                    f'    for (int m = -{w.l}; m <= {w.l}; ++m) {{',
+                    f'        for (const char* prefix : {{"a", "b"}}) {{',
+                    f'            TString kFlName = Form("MD_%s_%d_%d_{wave_name}_k_fl", prefix, {w.l}, m);',
+                    f'            if (paramManager.HasParameter(kFlName)) {{',
+                    f'                paramManager.SetParameterInitialValue(kFlName, 0.0);',
+                    f'                paramManager.FixParameter(kFlName);',
+                    f'            }}',
+                    f'        }}',
+                    f'    }}',
+                ])
+            if w.init.fixed_zero or res_bw.fixed_zero:
+                lines.extend([
+                    f'    // Fixed zero coupling for {wave_name} BW component ({res_bw.name})',
+                    f'    for (int m = -{w.l}; m <= {w.l}; ++m) {{',
+                    f'        for (const char* prefix : {{"a", "b"}}) {{',
+                    f'            TString kBwName = Form("MD_%s_%d_%d_{wave_name}_k_bw", prefix, {w.l}, m);',
+                    f'            if (paramManager.HasParameter(kBwName)) {{',
+                    f'                paramManager.SetParameterInitialValue(kBwName, 0.0);',
+                    f'                paramManager.FixParameter(kBwName);',
                     f'            }}',
                     f'        }}',
                     f'    }}',

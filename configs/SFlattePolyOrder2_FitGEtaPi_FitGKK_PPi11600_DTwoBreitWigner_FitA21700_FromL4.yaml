@@ -42,7 +42,7 @@ waves:
     name: "S-wave"
     type: "mass_dependent"
     model: "flatte"
-    formula: "sqrt(rho_system) * k / (Mass^2 - s - i * (g_etapi^2 * rho_etapi + g_KK^2 * rho_KK + g_etaprimepi^2 * rho_etaprimepi)) * exp(i * phase)"
+    formula: "sqrt(rho_system) * flatte(k, Mass, g_etapi, g_KK, g_etaprimepi) * exp(i * phase)"
     parameters: ["k", "Mass", "g_etapi", "g_KK", "g_etaprimepi", "phase"]
     poly_order: 2
     resonances:
@@ -65,9 +65,14 @@ waves:
         phase_fixed: false
         shared_phase: true
     init:
-      strategy: "from_file"
-      file_path: "logs_SFlattePolyOrder2_FitGEtaPi_FitGKK_DTwoBreitWigner_FitA21700_FromL4/{tbin}/fit/nominal_best.root"
-      spread: 0.0
+      strategy: "random"
+      coupling:
+        strategy: "random"
+        min: -100.0
+        max: 100.0
+      phase:
+        strategy: "random"
+        fixed: false
       poly_scale: 10.0
       poly_growth: 1.0
 
@@ -141,7 +146,7 @@ waves:
     init:
       strategy: "from_file"
       file_path: "logs_SFlattePolyOrder2_FitGEtaPi_FitGKK_DTwoBreitWigner_FitA21700_FromL4/{tbin}/fit/nominal_best.root"
-      spread: 0.0
+      spread: 0.25
 
 minimizer:
   algorithm: "Minuit2"

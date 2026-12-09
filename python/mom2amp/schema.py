@@ -574,12 +574,47 @@ def resolve_gaussian_constraint_param(
 
     if res_idx is not None and wave_name:
         if k_raw == f"MD_shared_{res_name}_Mass":
-            return f"MD_shared_{wave_name}_Mass{res_idx}"
+            return f"MD_shared_{wave_name}_Mass2" if (model == ModelType.FLATTE_BREIT_WIGNER and res_idx == 2) else (f"MD_shared_{wave_name}_MassFlatte" if model == ModelType.FLATTE_BREIT_WIGNER else f"MD_shared_{wave_name}_Mass{res_idx}")
         if k_raw == f"MD_shared_{res_name}_Width":
-            return f"MD_shared_{wave_name}_Width{res_idx}"
-        if k_raw.startswith("MD_") or k_raw.startswith("MI_"):
-            return k_raw
+            return f"MD_shared_{wave_name}_WidthBW" if model == ModelType.FLATTE_BREIT_WIGNER else f"MD_shared_{wave_name}_Width{res_idx}"
 
+    if k_raw.startswith("MD_") or k_raw.startswith("MI_"):
+        return k_raw
+
+    if model == ModelType.FLATTE_BREIT_WIGNER:
+        target_name = wave_name or res_name
+        k_low = k_raw.lower()
+        if res_idx == 2:
+            bw_defaults = {
+                "mass": f"MD_shared_{target_name}_MassBW",
+                "m": f"MD_shared_{target_name}_MassBW",
+                "width": f"MD_shared_{target_name}_WidthBW",
+                "w": f"MD_shared_{target_name}_WidthBW",
+            }
+            if k_low in bw_defaults:
+                return bw_defaults[k_low]
+        alias_map = {
+            "mass_flatte": f"MD_shared_{target_name}_MassFlatte",
+            "massflatte": f"MD_shared_{target_name}_MassFlatte",
+            "m_flatte": f"MD_shared_{target_name}_MassFlatte",
+            "mass_bw": f"MD_shared_{target_name}_MassBW",
+            "massbw": f"MD_shared_{target_name}_MassBW",
+            "m_bw": f"MD_shared_{target_name}_MassBW",
+            "width_bw": f"MD_shared_{target_name}_WidthBW",
+            "widthbw": f"MD_shared_{target_name}_WidthBW",
+            "w_bw": f"MD_shared_{target_name}_WidthBW",
+            "mass": f"MD_shared_{target_name}_MassFlatte",
+            "m": f"MD_shared_{target_name}_MassFlatte",
+            "width": f"MD_shared_{target_name}_WidthBW",
+            "w": f"MD_shared_{target_name}_WidthBW",
+            "g_s": f"MD_shared_{target_name}_{gs_key}",
+            "g_etapi": f"MD_shared_{target_name}_{gs_key}",
+            "g_kk": f"MD_shared_{target_name}_g_KK",
+            "g_etaprimepi": f"MD_shared_{target_name}_g_etaprimepi",
+        }
+        return alias_map.get(k_low, k_raw)
+
+    if res_idx is not None and wave_name:
         k_low = k_raw.lower()
         alias_map = {
             "mass": f"MD_shared_{wave_name}_Mass{res_idx}",
@@ -601,31 +636,7 @@ def resolve_gaussian_constraint_param(
         }
         return alias_map.get(k_low, k_raw)
 
-    if k_raw.startswith("MD_") or k_raw.startswith("MI_"):
-        return k_raw
-
     k_low = k_raw.lower()
-    if model == ModelType.FLATTE_BREIT_WIGNER:
-        alias_map = {
-            "mass_flatte": f"MD_shared_{res_name}_MassFlatte",
-            "massflatte": f"MD_shared_{res_name}_MassFlatte",
-            "m_flatte": f"MD_shared_{res_name}_MassFlatte",
-            "mass_bw": f"MD_shared_{res_name}_MassBW",
-            "massbw": f"MD_shared_{res_name}_MassBW",
-            "m_bw": f"MD_shared_{res_name}_MassBW",
-            "width_bw": f"MD_shared_{res_name}_WidthBW",
-            "widthbw": f"MD_shared_{res_name}_WidthBW",
-            "w_bw": f"MD_shared_{res_name}_WidthBW",
-            "mass": f"MD_shared_{res_name}_MassFlatte",
-            "m": f"MD_shared_{res_name}_MassFlatte",
-            "width": f"MD_shared_{res_name}_WidthBW",
-            "w": f"MD_shared_{res_name}_WidthBW",
-            "g_s": f"MD_shared_{res_name}_{gs_key}",
-            "g_etapi": f"MD_shared_{res_name}_{gs_key}",
-            "g_kk": f"MD_shared_{res_name}_g_KK",
-            "g_etaprimepi": f"MD_shared_{res_name}_g_etaprimepi",
-        }
-        return alias_map.get(k_low, k_raw)
 
     alias_map = {
         "mass": f"MD_shared_{res_name}_Mass",

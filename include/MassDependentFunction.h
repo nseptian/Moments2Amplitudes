@@ -148,6 +148,40 @@ namespace m2pw{
             return EvaluateBarrierBreitWigner(mass, k, M0, width0, L, m1, m2, R, false, true);
         }
 
+        static complex<double> BreitWigner(double mass, double k, double M0, double width0) {
+            double s = mass * mass;
+            complex<double> denom(M0 * M0 - s, -M0 * width0);
+            return k / denom;
+        }
+
+        static complex<double> PeakNormalizedBreitWigner(double mass, double k, double M0, double width0) {
+            double s = mass * mass;
+            complex<double> denom(M0 * M0 - s, -M0 * width0);
+            return (k * M0 * width0) / denom;
+        }
+
+        static complex<double> Flatte(double mass, double k, double M0, double g_etapi, double g_KK = -1.0, double g_etaprimepi = 0.0) {
+            double g_etapi_sqr = g_etapi * g_etapi;
+            double g_KK_sqr = g_KK * g_KK;
+            double g_etaprimepi_sqr = g_etaprimepi * g_etaprimepi;
+            if (g_KK < 0.0) {
+                const double g_etapi_per_g_KK_sqr = 1.05; // (g_etapi/g_KK)^2 from CBAR
+                g_KK_sqr = g_etapi_sqr * g_etapi_per_g_KK_sqr;
+            }
+            if (g_etaprimepi < 0.0) {
+                const double g_etaprimepi_per_g_etapi_sqr = 0.772; // (g_etaprimepi/g_etapi)^2 from CBAR
+                g_etaprimepi_sqr = g_etapi_sqr * g_etaprimepi_per_g_etapi_sqr;
+            }
+
+            double s = mass * mass;
+            double rho_etapi = PhaseSpaceFactor(mass, 0.547853, 0.13957);
+            double rho_KK = PhaseSpaceFactor(mass, 0.493677, 0.493677);
+            double rho_etaprimepi = PhaseSpaceFactor(mass, 0.95778, 0.13957);
+
+            complex<double> denominator(M0 * M0 - s, -(g_etapi_sqr * rho_etapi + g_KK_sqr * rho_KK + g_etaprimepi_sqr * rho_etaprimepi));
+            return k / denominator;
+        }
+
         static complex<double> BarrierTwoBreitWigner(double mass, double k1, double M1, double w1, double phase1,
                                                      double k2, double M2, double w2, double phase2,
                                                      int L = 2, double m1 = 0.547853, double m2 = 0.13957, double R = 5.0677) {
@@ -460,7 +494,7 @@ namespace m2pw{
 
                 case 4: // Coherent sum of Flatté + Breit-Wigner + optional polynomial
                     {
-                        // Flatté part expects [k, g_etapi, g_KK, g_etaprimepi, Mass], BW part expects [k, M, width], then optional poly block appended
+                        // Flatté part expects [k_fl, MassFlatte, g_etapi, g_KK, g_etaprimepi], BW part expects [k_bw, MassBW, WidthBW], then optional poly block appended
                         const int flatteReq = 5;
                         const int bwReq = 3;
                         if (coreParams.size() < static_cast<size_t>(flatteReq + bwReq)) return complex<double>(0.0, 0.0);
@@ -545,51 +579,16 @@ namespace m2pw{
                 return complex<double>(0.0, 0.0);
             }
 
-            double M = params[1];
-            double width = params[2];
-            
-            double s = mass * mass;
-            double M_sq = M * M;
-            
-            // Breit-Wigner: k / (M² - s - iMΓ)
-            complex<double> denominator(M_sq - s, -M * width);
-            return k / denominator;
+            return BreitWigner(mass, k, params[1], params[2]);
         }
 
-        // Flatté amplitude for case 2
+        // Flatté amplitude for case 1 & case 4
         complex<double> GetFlatteAmplitude(double mass, double k, const vector<double>& params) const {
             if (params.size() < 5) {
                 return complex<double>(0.0, 0.0);
             }
 
-            double M0 = params[1];
-            double g_etapi = params[2];
-            double g_KK = params[3];
-            double g_etaprimepi = params[4];
-
-            double g_etapi_sqr = g_etapi * g_etapi;
-            double g_KK_sqr = g_KK * g_KK;
-            double g_etaprimepi_sqr = g_etaprimepi * g_etaprimepi;
-            if (g_KK < 0.0) {
-                const double g_etapi_per_g_KK_sqr = 1.05; // (g_etapi/g_KK)² from CBAR
-                g_KK_sqr = g_etapi_sqr * g_etapi_per_g_KK_sqr;
-            }
-            if (g_etaprimepi < 0.0) {
-                const double g_etaprimepi_per_g_etapi_sqr = 0.772; // (g_etaprimepi/g_etapi)² from CBAR
-                g_etaprimepi_sqr = g_etapi_sqr * g_etaprimepi_per_g_etapi_sqr;
-            }
-            
-            double s = mass * mass;
-            double M0_sq = M0 * M0;
-            
-            // Phase space factors
-            double rho_etapi = GetPhaseSpaceFactor(mass, 0.547853, 0.13957); // η-π
-            double rho_KK = GetPhaseSpaceFactor(mass, 0.493677, 0.493677);   // K-K
-            double rho_etaprimepi = GetPhaseSpaceFactor(mass, 0.95778, 0.13957); // η'-π
-            
-            // Flatté denominator: M₀² - s - i(g₁²ρ₁ + g₂²ρ₂)
-            complex<double> denominator(M0_sq - s, -(g_etapi_sqr*rho_etapi + g_KK_sqr*rho_KK + g_etaprimepi_sqr*rho_etaprimepi));
-            return k / denominator;
+            return Flatte(mass, k, params[1], params[2], params[3], params[4]);
         }
         
         // Phase space factor: ρ = 2k/√s

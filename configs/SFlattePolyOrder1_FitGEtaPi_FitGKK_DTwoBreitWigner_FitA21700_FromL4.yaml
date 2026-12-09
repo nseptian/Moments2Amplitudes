@@ -39,7 +39,7 @@ waves:
     name: "S-wave"
     type: "mass_dependent"
     model: "flatte"
-    formula: "sqrt(rho_system) * k / (Mass^2 - s - i * (g_etapi^2 * rho_etapi + g_KK^2 * rho_KK + g_etaprimepi^2 * rho_etaprimepi)) * exp(i * phase)"
+    formula: "sqrt(rho_system) * flatte(k, Mass, g_etapi, g_KK, g_etaprimepi) * exp(i * phase)"
     parameters: ["k", "Mass", "g_etapi", "g_KK", "g_etaprimepi", "phase"]
     poly_order: 1
     resonances:

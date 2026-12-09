@@ -44,7 +44,7 @@ waves:
     name: "D-wave"
     type: "mass_dependent"
     model: "two_breit_wigner"
-    formula: "k1 / (Mass1^2 - s - i * Mass1 * Width1) + (k2 / (Mass2^2 - s - i * Mass2 * Width2)) * exp(i * phase)"
+    formula: "bw(k1, Mass1, Width1) + bw(k2, Mass2, Width2) * exp(i * phase)"
     parameters: ["k1", "Mass1", "Width1", "k2", "Mass2", "Width2", "phase"]
     poly_order: -1
     resonances:

@@ -2540,7 +2540,8 @@ def evaluate_wave_components(
             comp_amps.append((_format_resonance_display_name(res_obj.name), amp_r))
 
     elif wave_cfg.model == ModelType.FLATTE_BREIT_WIGNER:
-        res_name = resonances[0].name if resonances else f"wave_{l_val}"
+        wave_name = _derive_two_bw_wave_name(wave_cfg)
+        res_name = wave_name if any(wave_name in k_p for k_p in params_dict) else (resonances[0].name if resonances else f"wave_{l_val}")
         poly_wave_name = res_name
         amp_fl = _eval_flatte_term(
             res_name,
@@ -2558,7 +2559,7 @@ def evaluate_wave_components(
         )
         if amp_fl is None or amp_bw is None:
             return None
-        lbl_fl = _format_resonance_display_name(res_name) if resonances else f"Flatté"
+        lbl_fl = _format_resonance_display_name(resonances[0].name) if resonances else "Flatté"
         lbl_bw = _format_resonance_display_name(resonances[1].name) if len(resonances) >= 2 else "Breit-Wigner"
         comp_amps.append((f"{lbl_fl} Flatté", amp_fl))
         comp_amps.append((f"{lbl_bw} BW", amp_bw))
@@ -5144,6 +5145,8 @@ def _is_unused_poly_param(pname: str, config: Optional[FitConfig]) -> bool:
     ]
     for w in md_waves:
         if getattr(w, "poly_order", -1) < 0:
+            if len(getattr(w, "resonances", []) or []) >= 2 and _derive_two_bw_wave_name(w) in pname:
+                return True
             for r in getattr(w, "resonances", []) or []:
                 if getattr(r, "name", "") in pname:
                     return True
@@ -5219,6 +5222,24 @@ def _build_resonance_param_metadata(
                             break
                 if matched_res is not None:
                     break
+        elif w_model == "flatte_breit_wigner" and len(resonances) >= 2:
+            wave_name = _derive_two_bw_wave_name(w)
+            if wave_name in pname or any(r.name in pname for r in resonances[:2]):
+                matched_wave_l = getattr(w, "l", None)
+                if re.search(r"(?:_MassFlatte|_g_[a-zA-Z0-9]+|_k_fl|_globalphase_flatte)$", pname):
+                    matched_res = resonances[0]
+                    matched_res_idx = 1
+                elif re.search(r"(?:_MassBW|_WidthBW|_k_bw|_globalphase_bw)$", pname):
+                    matched_res = resonances[1]
+                    matched_res_idx = 2
+                else:
+                    for idx_r, r in enumerate(resonances[:2], start=1):
+                        if r.name in pname:
+                            matched_res = r
+                            matched_res_idx = idx_r
+                            break
+                if matched_res is not None:
+                    break
         else:
             for r in resonances:
                 if r.name and r.name in pname:
@@ -5241,32 +5262,32 @@ def _build_resonance_param_metadata(
     label = format_mcmc_parameter_label(pname, short=False)
     role_order = (6, 9, 999, pname)
 
-    m_mass = re.search(r"_Mass([0-9]*)$", pname)
-    m_width = re.search(r"_Width([0-9]*)$", pname)
+    m_mass = re.search(r"_Mass(Flatte|BW|[0-9]*)$", pname)
+    m_width = re.search(r"_Width(BW|[0-9]*)$", pname)
     if m_mass:
         role = "mass"
         unit = r"$\mathrm{GeV}/c^2$"
         idx_s = m_mass.group(1)
-        idx_sub = f"_{{{idx_s}}}" if idx_s else ""
+        idx_sub = f"_{{{idx_s}}}" if idx_s.isdigit() else ""
         if matched_res is not None:
             init_val = getattr(matched_res, "mass", None)
             limits = getattr(matched_res, "mass_limits", None)
             label = _safe_mathtext_label(f"$M({res_tex_inner})$", pname)
         else:
             label = _safe_mathtext_label(f"$M{idx_sub}$", pname)
-        role_order = (0, 0, int(idx_s) if idx_s else 0, pname)
+        role_order = (0, 0, int(idx_s) if idx_s.isdigit() else (matched_res_idx or 0), pname)
     elif m_width:
         role = "width"
         unit = r"$\mathrm{GeV}/c^2$"
         idx_s = m_width.group(1)
-        idx_sub = f"_{{{idx_s}}}" if idx_s else ""
+        idx_sub = f"_{{{idx_s}}}" if idx_s.isdigit() else ""
         if matched_res is not None:
             init_val = getattr(matched_res, "width", None)
             limits = getattr(matched_res, "width_limits", None)
             label = _safe_mathtext_label(rf"$\Gamma({res_tex_inner})$", pname)
         else:
             label = _safe_mathtext_label(rf"$\Gamma{idx_sub}$", pname)
-        role_order = (1, 0, int(idx_s) if idx_s else 0, pname)
+        role_order = (1, 0, int(idx_s) if idx_s.isdigit() else (matched_res_idx or 0), pname)
     elif "_g_" in pname or pname.endswith("_g"):
         role = "coupling_g"
         g_match = re.search(r"g_([a-zA-Z0-9]+)$", pname)
@@ -5307,7 +5328,7 @@ def _build_resonance_param_metadata(
             refl_c, l_s, m_s, rest = m_wave.group(1), m_wave.group(2), m_wave.group(3), (m_wave.group(4) or "")
             amp_sym = format_amplitude_symbol(f"{refl_c}_{l_s}_{m_s}")
             refl_rank = 0 if refl_c == "a" else 1
-            if rest == "k" or rest.endswith("_k") or re.search(r"_k[0-9]+$", rest):
+            if rest == "k" or rest.endswith("_k") or re.search(r"_k[0-9]+$", rest) or re.search(r"_k_(?:fl|bw)$", rest):
                 role = "coupling"
                 k_m = re.search(r"k([0-9]*)$", rest)
                 k_sub = f"_{{{k_m.group(1)}}}" if (k_m and k_m.group(1)) else ""

@@ -155,7 +155,7 @@ def parse_wave_config(wave_dict: Dict[str, Any]) -> WaveConfig:
     # Assign default explicit formulas if not specified
     if not formula:
         if model_type == ModelType.BREIT_WIGNER:
-            formula = "k / (M^2 - s - i * M * width)"
+            formula = "bw(k, Mass, Width)"
             if not parameters:
                 parameters = ["k", "Mass", "Width"]
         elif model_type == ModelType.BARRIER_BREIT_WIGNER:
@@ -163,21 +163,21 @@ def parse_wave_config(wave_dict: Dict[str, Any]) -> WaveConfig:
             if not parameters:
                 parameters = ["k", "Mass", "Width"]
         elif model_type == ModelType.TWO_BREIT_WIGNER:
-            formula = "k1 / (M1^2 - s - i * M1 * w1) + (k2 / (M2^2 - s - i * M2 * w2)) * exp(i * phase)"
+            formula = "bw(k1, Mass1, Width1) * exp(i * phase1) + bw(k2, Mass2, Width2) * exp(i * phase2)"
             if not parameters:
-                parameters = ["k1", "Mass1", "Width1", "k2", "Mass2", "Width2"]
+                parameters = ["k1", "Mass1", "Width1", "k2", "Mass2", "Width2", "phase1", "phase2"]
         elif model_type == ModelType.BARRIER_TWO_BREIT_WIGNER:
             formula = f"barrier_bw_etapi(k1, Mass1, Width1, {barrier_l}) * exp(i * phase1) + barrier_bw_etapi(k2, Mass2, Width2, {barrier_l}) * exp(i * phase2)"
             if not parameters:
                 parameters = ["k1", "Mass1", "Width1", "phase1", "k2", "Mass2", "Width2", "phase2"]
         elif model_type == ModelType.FLATTE:
-            formula = "k / (M0^2 - s - i * (g_etapi^2 * rho_etapi + g_KK^2 * rho_KK + g_etaprimepi^2 * rho_etaprimepi))"
+            formula = "flatte(k, Mass, g_etapi, g_KK, g_etaprimepi)"
             if not parameters:
                 parameters = ["k", "Mass", "g_etapi", "g_KK", "g_etaprimepi"]
         elif model_type == ModelType.FLATTE_BREIT_WIGNER:
-            formula = "k_fl / (M0^2 - s - i * (g_etapi^2 * rho_etapi + g_KK^2 * rho_KK)) + k_bw / (M_bw^2 - s - i * M_bw * width_bw)"
+            formula = "flatte(k_fl, MassFlatte, g_etapi, g_KK, g_etaprimepi) * exp(i * phase_flatte) + bw(k_bw, MassBW, WidthBW) * exp(i * phase_bw)"
             if not parameters:
-                parameters = ["k_fl", "MassFlatte", "g_etapi", "g_KK", "g_etaprimepi", "k_bw", "MassBW", "WidthBW"]
+                parameters = ["k_fl", "MassFlatte", "g_etapi", "g_KK", "g_etaprimepi", "k_bw", "MassBW", "WidthBW", "phase_flatte", "phase_bw"]
         elif model_type == ModelType.POLYNOMIAL:
             formula = "sum_{n=0}^{order} (re_n + i*im_n) * z^n"
     elif not parameters:
@@ -188,6 +188,8 @@ def parse_wave_config(wave_dict: Dict[str, Any]) -> WaveConfig:
             parameters = ["k1", "Mass1", "Width1", "phase1", "k2", "Mass2", "Width2", "phase2"]
         elif model_type == ModelType.FLATTE:
             parameters = ["k", "Mass", "g_etapi", "g_KK", "g_etaprimepi"]
+        elif model_type == ModelType.FLATTE_BREIT_WIGNER:
+            parameters = ["k_fl", "MassFlatte", "g_etapi", "g_KK", "g_etaprimepi", "k_bw", "MassBW", "WidthBW", "phase_flatte", "phase_bw"]
 
     poly_order = wave_dict.get("poly_order", -1)
 
