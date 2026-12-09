@@ -6,16 +6,14 @@ test_*.root
 test_output/
 macros/**/test_output/
 plots*
-/data/*
-!/data/theory_pred/
-!/data/theory_pred/**
-!python/moments2amplitudes/data/
-!python/moments2amplitudes/data/**
+/data/
+python/mom2amp/data/
 brufit*
 *.root
 
-# Analysis output directories
+# Analysis output and legacy config directories
 Moments.out/
+Moments.config/
 
 # Python cache & packaging artifacts
 __pycache__/
@@ -55,6 +53,7 @@ scratch/
 
 # Jupyter notebooks
 *.ipynb
+notebook/
 .ipynb_checkpoints/
 
 # OS files

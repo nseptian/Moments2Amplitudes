@@ -11,10 +11,10 @@ try:
 except ImportError:
     HAS_ROOT = False
 
-import BruFitResults as BFR
+import momentfit.results as BFR
 
 
-@unittest.skipUnless(HAS_ROOT, "ROOT is required for BruFitResults tests")
+@unittest.skipUnless(HAS_ROOT, "ROOT is required for momentfit.results tests")
 class TestBruFitMCMCWeights(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()

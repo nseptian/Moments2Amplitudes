@@ -1,10 +1,12 @@
-# Comparison configuration: same model as the constrained S-Flatte fit, but
-# g_KK is allowed to float without its Gaussian constraint.
+# Fit configuration: S-wave a0(980) Flatte + order-1 conformal polynomial.
+# Bare mass constrained to Bugg PRD 78, 074023 (0.9874 +- 0.0032 GeV); couplings
+# g_etapi and g_KK float freely within limits without Gaussian constraints
+# (g_etaprimepi fixed to 0.0 after converging to ~0 across all t-bins).
 
 project:
-  name: "SFlattePolyOrder1_FreeGKK_DTwoBreitWigner_FitA21700_FromL4"
-  tag: "sflattepolyorder1_freegkk_dtwobreitwigner_fita21700_froml4"
-  description: "Comparison fit: S-wave a0(980) Flatte + order-1 conformal polynomial with unconstrained g_KK, zero P-wave, and D-wave a2(1320)+a2(1700) seeded from the L=4 fit"
+  name: "SFlattePolyOrder1_FitGEtaPi_FitGKK_DTwoBreitWigner_FitA21700_FromL4"
+  tag: "sflattepolyorder1_fitgetapi_fitgkk_dtwobreitwigner_fita21700_froml4"
+  description: "S-wave a0(980) Flatte (Bugg-constrained mass, free g_etapi/g_KK, fixed g_etaprimepi=0) + order-1 conformal polynomial, zero P-wave, and D-wave a2(1320)+a2(1700) seeded from L=4 fit"
 
 system:
   name: "EtaPi0"
@@ -37,28 +39,25 @@ waves:
     name: "S-wave"
     type: "mass_dependent"
     model: "flatte"
-    formula: "sqrt(rho_system) * k / (Mass^2 - s - i * (g_etapi^2 * rho_etapi + g_KK^2 * rho_KK + g_etaprimepi^2 * rho_etaprimepi)) * exp(i * phase)"
+    formula: "sqrt(rho_system) * flatte(k, Mass, g_etapi, g_KK, g_etaprimepi) * exp(i * phase)"
     parameters: ["k", "Mass", "g_etapi", "g_KK", "g_etaprimepi", "phase"]
     poly_order: 1
     resonances:
       - name: "a0_980"
-        mass: 1.1 # Starting value from narrow mass range fit without polynomial
+        mass: 0.9874              # CBAR/Bugg (PRD 78, 074023): 987.4 +- 1.0 (stat) +- 3.0 (syst) MeV
         mass_fixed: false
-        mass_limits: [0.90, 1.2]
-        g_etapi: 0.25
+        mass_limits: [0.90, 1.15]
+        g_etapi: 0.257            # Starting value from narrow-range FreeCoupling mean (free to float)
         g_etapi_fixed: false
-        g_etapi_limits: [0.1, 0.5]
-        g_KK: 0.85  # Starting value from narrow mass range fit without polynomial
+        g_etapi_limits: [0.1, 1.0]
+        g_KK: 0.79                # Starting value from narrow-range FreeCoupling mean (free to float)
         g_KK_fixed: false
         g_KK_limits: [0.0, 2.0]
-        g_etaprimepi: 0.0
+        g_etaprimepi: 0.0         # Converged to ~0.0 across all t-bins in logs_SFlatte_FreeCoupling
         g_etaprimepi_fixed: true
         g_etaprimepi_limits: [0.0, 2.0]
         gaussian_constraints:
-          mass: [1.1, 0.05]
-          g_etapi: [0.25, 0.005]
-          g_KK: [0.85, 0.2]
-          # g_etaprimepi: [0.356, 0.020] # CBAR/Bugg (PRD 78, 074023)
+          mass: [0.9874, 0.0032]  # CBAR/Bugg (PRD 78, 074023): 987.4 +- 1.0 (stat) +- 3.0 (syst) MeV
         phase: 0.0
         phase_fixed: false
         shared_phase: true
@@ -131,7 +130,7 @@ multi_start:
   skip_existing: true
   n_threads: 50
   n_tbin_workers: 5
-  output_dir: "logs_SFlattePolyOrder1_FreeGKK_DTwoBreitWigner_FitA21700_FromL4"
+  output_dir: "logs_SFlattePolyOrder1_FitGEtaPi_FitGKK_DTwoBreitWigner_FitA21700_FromL4"
   plateau_delta_chi2: 0.1
   seed_offset: 1
 
@@ -141,8 +140,8 @@ mcmc_propagation:
   target_entries: 200
   n_workers: 8
   n_tbin_workers: 5
-  output_file: "mcmc_propagation_sflattepolyorder1_freegkk_dtwobreitwigner_fita21700_froml4_results.root"
-  log_dir: "logs_SFlattePolyOrder1_FreeGKK_DTwoBreitWigner_FitA21700_FromL4/mcmc_fits"
+  output_file: "mcmc_propagation_sflattepolyorder1_fitgetapi_fitgkk_dtwobreitwigner_fita21700_froml4_results.root"
+  log_dir: "logs_SFlattePolyOrder1_FitGEtaPi_FitGKK_DTwoBreitWigner_FitA21700_FromL4/mcmc_fits"
 
 plotting:
   enabled: true

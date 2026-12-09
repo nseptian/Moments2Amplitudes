@@ -7,9 +7,9 @@ import tempfile
 import shutil
 from pathlib import Path
 from unittest.mock import patch, MagicMock
-from moments2amplitudes.config import load_config
-from moments2amplitudes.driver import generate_root_macro, run_mcmc_propagation_tbins
-from moments2amplitudes.schema import FitConfig, SystemParticleConfig
+from mom2amp.config import load_config
+from mom2amp.driver import generate_root_macro, run_mcmc_propagation_tbins
+from mom2amp.schema import FitConfig, SystemParticleConfig
 
 
 class TestDriverMacro(unittest.TestCase):
@@ -26,7 +26,6 @@ class TestDriverMacro(unittest.TestCase):
             "configs/s_flatte_d_bw.yaml",
             "configs/s_piecewise_d_bw.yaml",
             "configs/a2CS_SFlattePoly_PBreitWigner_DTwoBreitWigner.yaml",
-            "configs/a2CS_SFlattePoly_PBreitWigner_DTwoBreitWigner_Barrier.yaml",
             "configs/a2CS_SPD_Kinematic_Barrier.yaml",
         ]
 
@@ -155,7 +154,7 @@ class TestDriverMacro(unittest.TestCase):
         self.assertIn("fitter.FitMCMCTree(paramManager, moms, outFile, startEntry, nEntriesToFit, stride, outDir);", content)
 
     def test_macro_generation_barrier_breit_wigner(self):
-        cfg = load_config(Path("configs/a2CS_D_BreitWigner_Kinematic.yaml"))
+        cfg = load_config(Path("configs/a2CS_D_BreitWigner.yaml"))
         d_wave = next(w for w in cfg.waves if w.l == 2)
         d_wave.formula = "sqrt(rho_etapi) * barrier_bw_etapi(k, M, width, 2)"
         macro_path = self.temp_dir / "macro_test_barrier_bw.C"
@@ -197,25 +196,25 @@ class TestDriverMacro(unittest.TestCase):
         self.assertIn("paramManager.SetParameterInitialValue(kName, 0.0);", content)
         self.assertIn("paramManager.FixParameter(kName);", content)
 
-    @patch("moments2amplitudes.driver.ensure_aclic_updated")
-    @patch("moments2amplitudes.driver.execute_root_command")
+    @patch("mom2amp.driver.ensure_aclic_updated")
+    @patch("mom2amp.driver.execute_root_command")
     @patch("subprocess.run")
     def test_auto_stride_different_bin_totals(self, mock_subp, mock_exec, mock_aclic):
-        from moments2amplitudes.driver import run_mcmc_propagation
+        from mom2amp.driver import run_mcmc_propagation
         mock_subp.return_value.returncode = 0
         mock_exec.return_value = (0, "")
         cfg = load_config(Path("configs/a2CS_published_model.yaml"))
         cfg.mcmc_propagation.burn_in = 0
 
         # Scenario 1: By default auto-stride passes eff_stride=0 to trigger C++ runtime adaptive thinning
-        from moments2amplitudes.rundir import get_run_directory
+        from mom2amp.rundir import get_run_directory
         with tempfile.TemporaryDirectory() as td:
             rundir = get_run_directory(cfg, td)
             rundir.ensure_directories()
             for w in range(4):
                 (rundir.mcmc_workers_dir / f"mcmc_worker_{w}.root").touch()
             (rundir.root / "central_best_params.root").touch()
-            with patch("moments2amplitudes.driver.run_all_diagnostics_and_plots"):
+            with patch("mom2amp.driver.run_all_diagnostics_and_plots"):
                 run_mcmc_propagation(cfg, run_dir=td, n_workers=4, target_entries=200)
             self.assertEqual(mock_exec.call_count, 4)
             # Verify workers partitioned in draw space [0, 200) across 4 workers: [0, 50), [50, 100), [100, 150), [150, 200)
@@ -237,15 +236,15 @@ class TestDriverMacro(unittest.TestCase):
             for w in range(4):
                 (rundir.mcmc_workers_dir / f"mcmc_worker_{w}.root").touch()
             (rundir.root / "central_best_params.root").touch()
-            with patch("moments2amplitudes.driver.run_all_diagnostics_and_plots"):
+            with patch("mom2amp.driver.run_all_diagnostics_and_plots"):
                 run_mcmc_propagation(cfg, run_dir=td, n_workers=4, target_entries=200, stride=3)
             self.assertEqual(mock_exec.call_count, 4)
             for call in mock_exec.call_args_list:
                 args_tuple = call[0][1]
                 self.assertEqual(args_tuple[6], 3)  # eff_stride = 3
 
-    @patch("moments2amplitudes.driver.ensure_aclic_updated")
-    @patch("moments2amplitudes.driver.run_mcmc_propagation")
+    @patch("mom2amp.driver.ensure_aclic_updated")
+    @patch("mom2amp.driver.run_mcmc_propagation")
     def test_run_mcmc_propagation_tbins(self, mock_run, mock_aclic):
         mock_run.return_value = {"output_file": "results.root", "successful_fits": 10}
         cfg = FitConfig()
@@ -259,10 +258,10 @@ class TestDriverMacro(unittest.TestCase):
         self.assertIn("t020032", results["tbins"])
         self.assertEqual(mock_run.call_count, 2)
 
-    @patch("moments2amplitudes.cli.run_mcmc_propagation_tbins")
+    @patch("mom2amp.cli.run_mcmc_propagation_tbins")
     def test_cli_propagate_command(self, mock_prop_tbins):
         import argparse
-        from moments2amplitudes.cli import cmd_propagate
+        from mom2amp.cli import cmd_propagate
         mock_prop_tbins.return_value = {"success": True, "tbins": {}}
         args = argparse.Namespace(
             config="configs/d_breit_wigner.yaml",
@@ -285,10 +284,10 @@ class TestDriverMacro(unittest.TestCase):
         self.assertEqual(kwargs["target_entries"], 50)
         self.assertEqual(kwargs["tbins"], ["t010020", "t020032"])
 
-    @patch("moments2amplitudes.cli.plot_tbins_parallel")
+    @patch("mom2amp.cli.plot_tbins_parallel")
     def test_cli_plot_only_propagated(self, mock_plot_parallel):
         import argparse
-        from moments2amplitudes.cli import cmd_plot
+        from mom2amp.cli import cmd_plot
         mock_plot_parallel.return_value = {"success": True, "total_plots": 15}
         args = argparse.Namespace(
             config="configs/d_breit_wigner.yaml",
@@ -311,10 +310,10 @@ class TestDriverMacro(unittest.TestCase):
         self.assertTrue(kwargs["only_propagated"])
         self.assertFalse(kwargs["only_distributions"])
 
-    @patch("moments2amplitudes.cli.plot_tbins_parallel")
+    @patch("mom2amp.cli.plot_tbins_parallel")
     def test_cli_plot_only_distributions(self, mock_plot_parallel):
         import argparse
-        from moments2amplitudes.cli import cmd_plot
+        from mom2amp.cli import cmd_plot
         mock_plot_parallel.return_value = {"success": True, "total_plots": 8}
         args = argparse.Namespace(
             config="configs/d_breit_wigner.yaml",
@@ -338,7 +337,7 @@ class TestDriverMacro(unittest.TestCase):
         self.assertFalse(kwargs["only_propagated"])
 
     def test_macro_generation_gaussian_constraints_single_and_two_bw(self):
-        cfg = load_config(Path("configs/a2CS_SPiecewise_DBreitWigner_Kinematic.yaml"))
+        cfg = load_config(Path("configs/a2CS_SPiecewise_DBreitWigner.yaml"))
         d_wave = next(w for w in cfg.waves if w.l == 2)
         d_wave.resonances[0].gaussian_constraints = {
             "mass": [1.3182, 0.0006],
@@ -371,7 +370,7 @@ class TestDriverMacro(unittest.TestCase):
         self.assertIn('if (!paramManager.SetGaussianConstraint("MD_shared_a2_1320_1700_Width2", 0.38, 0.05))', content2)
 
     def test_macro_generation_boundary_limit_checks_and_multistart_rejection(self):
-        from moments2amplitudes.driver import run_multi_start
+        from mom2amp.driver import run_multi_start
         cfg = load_config(Path("configs/d_breit_wigner.yaml"))
         macro_path = self.temp_dir / "macro_test_limit_check.C"
         generate_root_macro(cfg, macro_path)
@@ -399,9 +398,9 @@ class TestDriverMacro(unittest.TestCase):
             Path(log_path).write_text(out)
             return 0, out
 
-        with patch("moments2amplitudes.driver.ensure_aclic_updated"), \
-             patch("moments2amplitudes.driver.execute_root_command", side_effect=fake_exec), \
-             patch("moments2amplitudes.driver.plot_multistart_landscape"):
+        with patch("mom2amp.driver.ensure_aclic_updated"), \
+             patch("mom2amp.driver.execute_root_command", side_effect=fake_exec), \
+             patch("mom2amp.driver.plot_multistart_landscape"):
             res = run_multi_start(cfg)
             self.assertFalse(res["converged"])
 
@@ -516,6 +515,63 @@ waves:
         self.assertIn("mdRule_2.couplingMax = 120.0;", content)
         self.assertIn('paramManager.SetGaussianConstraint("MD_shared_a2_1320_1700_Mass2", 1.706, 0.014)', content)
         self.assertIn('paramManager.SetGaussianConstraint("MD_shared_a2_1320_1700_Width2", 0.38, 0.055)', content)
+
+    def test_cleanup_empty_gen_bru_amps(self):
+        from mom2amp.driver import _cleanup_empty_gen_bru_amps
+
+        macro_path = self.temp_dir / "worker.C"
+        gen_dir = self.temp_dir / "genBruAmps"
+        gen_dir.mkdir()
+        _cleanup_empty_gen_bru_amps(macro_path)
+        self.assertFalse(gen_dir.exists())
+
+        # Non-empty directory must be preserved
+        gen_dir.mkdir()
+        toy_file = gen_dir / "Toy0.root"
+        toy_file.touch()
+        _cleanup_empty_gen_bru_amps(macro_path)
+        self.assertTrue(gen_dir.exists())
+        self.assertTrue(toy_file.exists())
+
+    def test_generate_macro_flatte_bw_a0980_a01450(self):
+        config_path = Path("configs/SFlatteBW_FitGEtaPi_FitGKK_DTwoBreitWigner_FitA21700_FromL4.yaml")
+        cfg = load_config(config_path)
+
+        macro_path = self.temp_dir / "driver_flatte_bw.C"
+        generate_root_macro(cfg, macro_path)
+        content = macro_path.read_text()
+
+        # Single combined S-wave registration (Flatte + Breit-Wigner)
+        self.assertIn('massDepConfig.massDependentWaves[0].push_back({"a0_980_1450", MassDependentFitter::MassDependenceConfig::ModelType::FlatteBreitWignerPlusPolynomial', content)
+        self.assertNotIn('"a0_980", MassDependentFitter', content)
+        self.assertNotIn('"a0_1450", MassDependentFitter', content)
+        self.assertIn('fitter.SetWaveCustomFormula(0, "a0_980_1450", eval_formula_0_a0_980_1450', content)
+        self.assertIn("m2pw::MassDependentFunction::Flatte(mass, k_fl, MassFlatte, g_etapi, g_KK, g_etaprimepi)", content)
+        self.assertIn("m2pw::MassDependentFunction::PeakNormalizedConstantWidthBarrierBreitWigner(mass, k_bw, MassBW, WidthBW, 0)", content)
+
+        # Shared parameter setup & Gaussian constraints for both a0(980) and a0(1450)
+        self.assertIn('paramManager.SetParameterInitialValue("MD_shared_a0_980_1450_MassFlatte", 0.9874);', content)
+        self.assertIn('paramManager.SetParameterInitialValue("MD_shared_a0_980_1450_g_etapi", 0.405);', content)
+        self.assertIn('paramManager.SetParameterInitialValue("MD_shared_a0_980_1450_g_KK", -99.0);', content)
+        self.assertIn('paramManager.FixParameter("MD_shared_a0_980_1450_g_KK");', content)
+        self.assertIn('paramManager.FixParameter("MD_shared_a0_980_1450_g_etaprimepi");', content)
+        self.assertIn('paramManager.SetParameterInitialValue("MD_shared_a0_980_1450_MassBW", 1.439);', content)
+        self.assertIn('paramManager.SetParameterInitialValue("MD_shared_a0_980_1450_WidthBW", 0.258);', content)
+        self.assertIn('paramManager.SetGaussianConstraint("MD_shared_a0_980_1450_MassFlatte", 0.9874, 0.0032)', content)
+        self.assertIn('paramManager.SetGaussianConstraint("MD_shared_a0_980_1450_g_etapi", 0.405, 0.014)', content)
+        self.assertIn('paramManager.SetGaussianConstraint("MD_shared_a0_980_1450_MassBW", 1.439, 0.034)', content)
+        self.assertIn('paramManager.SetGaussianConstraint("MD_shared_a0_980_1450_WidthBW", 0.258, 0.014)', content)
+        self.assertIn("mdRule_0.randomizeFloatingPhases = true;", content)
+
+        # Verify phase_fixed / phase_limits also target globalphase_flatte and globalphase_bw
+        s_wave = next(w for w in cfg.waves if w.l == 0)
+        s_wave.resonances[0].phase_fixed = True
+        s_wave.resonances[1].phase_limits = [-3.14, 3.14]
+        macro_path_ph = self.temp_dir / "driver_flatte_bw_phases.C"
+        generate_root_macro(cfg, macro_path_ph)
+        content_ph = macro_path_ph.read_text()
+        self.assertIn('"MD_shareda_a0_980_1450_globalphase_flatte"', content_ph)
+        self.assertIn('"MD_shareda_a0_980_1450_globalphase_bw"', content_ph)
 
 
 if __name__ == "__main__":

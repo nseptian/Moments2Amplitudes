@@ -5,7 +5,7 @@ Tests for Moments2Amplitudes data models and schema definitions.
 import unittest
 import tempfile
 from pathlib import Path
-from moments2amplitudes.schema import (
+from mom2amp.schema import (
     FitConfig,
     ProjectConfig,
     DatasetConfig,
@@ -205,6 +205,71 @@ class TestSchema(unittest.TestCase):
         # skip_existing
         ms_skip = MultiStartConfig(skip_existing=True)
         self.assertTrue(ms_skip.skip_existing)
+
+    def test_system_mass_label_formatting(self):
+        from mom2amp.schema import (
+            FitConfig,
+            SystemConfig,
+            SystemParticleConfig,
+            format_system_mass_label,
+            format_system_particles_latex,
+        )
+
+        # Default EtaPi0 config
+        cfg_default = FitConfig()
+        self.assertEqual(format_system_particles_latex(cfg_default), r"\eta\pi^0")
+        self.assertEqual(
+            format_system_mass_label(cfg_default),
+            r"$M(\eta\pi^0)\ [\mathrm{GeV}/c^2]$",
+        )
+
+        # Explicit Pi0Pi0 system with daughters
+        cfg_pi0pi0 = FitConfig(
+            system=SystemConfig(
+                name="Pi0Pi0",
+                mass_variable="Pi0Pi0_M",
+                t_variable="tDist",
+                daughters=[
+                    SystemParticleConfig("Pi0", 0.1349768),
+                    SystemParticleConfig("Pi0", 0.1349768),
+                ],
+            )
+        )
+        self.assertEqual(
+            format_system_mass_label(cfg_pi0pi0),
+            r"$M(\pi^0\pi^0)\ [\mathrm{GeV}/c^2]$",
+        )
+
+        # System name alone overrides default daughters if daughters were left as defaults
+        sys_name_only = SystemConfig(name="Pi0Pi0")
+        self.assertEqual(
+            format_system_mass_label(sys_name_only),
+            r"$M(\pi^0\pi^0)\ [\mathrm{GeV}/c^2]$",
+        )
+
+        # Custom charged kaon daughters
+        sys_kk = SystemConfig(
+            name="KK",
+            daughters=[
+                SystemParticleConfig("K+", 0.493677),
+                SystemParticleConfig("K-", 0.493677),
+            ],
+        )
+        self.assertEqual(
+            format_system_mass_label(sys_kk),
+            r"$M(K^+K^-)\ [\mathrm{GeV}/c^2]$",
+        )
+
+        # MomentFit-style subscript & unit normalization
+        self.assertEqual(format_system_particles_latex("EtaPrimePi0"), r"\eta'\pi^0")
+        self.assertEqual(
+            format_system_mass_label("Pi0Pi0", symbol="m", style="subscript", unit="GeV/#it{c}^{2}"),
+            r"$m_{\pi^0\pi^0}\ [\mathrm{GeV}/c^2]$",
+        )
+        self.assertEqual(
+            format_system_mass_label("Pi0Pi0", symbol="m", style="subscript", unit="GeV"),
+            r"$m_{\pi^0\pi^0}\ [\mathrm{GeV}]$",
+        )
 
 
 if __name__ == "__main__":

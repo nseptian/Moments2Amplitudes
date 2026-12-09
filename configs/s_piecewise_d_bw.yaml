@@ -60,7 +60,7 @@ waves:
     name: "D-wave"
     type: "mass_dependent"
     model: "breit_wigner"
-    formula: "k / (M^2 - s - i * M * width)"
+    formula: "bw(k, M, width)"
     parameters: ["k", "M", "width"]
     poly_order: -1
     resonances:

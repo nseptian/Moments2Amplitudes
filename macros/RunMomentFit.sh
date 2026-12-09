@@ -658,18 +658,19 @@ if [ -n "$CONFIG_FILE" ]; then
     [ "$SKIP_ACCEPTANCE" = true ] && RUNNER_ARGS+=(--skip-acceptance)
     [ "$FORCE_ACCEPTANCE" = true ] && RUNNER_ARGS+=(--force-acceptance)
     [ "$WATCH" = true ] && RUNNER_ARGS+=(--watch --interval "$INTERVAL")
-    [ "$FORCE" = true ] && RUNNER_ARGS+=(--force)
-    exec env PYTHONPATH="${SCRIPT_DIR}/../python:${PYTHONPATH}" "$PYTHON_BIN" -m moments2amplitudes.cli momentfit "${RUNNER_ARGS[@]}"
+    [ "$FORCE" = true ] && RUNNER_ARGS+=(--kill)
+    exec env PYTHONPATH="${SCRIPT_DIR}/../python:${PYTHONPATH}" "$PYTHON_BIN" -m momentfit.cli "${RUNNER_ARGS[@]}"
 fi
 
 if [ -z "$BRUFIT" ]; then
-    CURRENT_DIR="$(pwd)"
-    if [ -f "$SCRIPT_DIR/../set_env.sh" ]; then
-        source "$SCRIPT_DIR/../set_env.sh"
-    elif [ -d "$SCRIPT_DIR/../.deps/brufit" ]; then
+    if [ -f "$SCRIPT_DIR/../.env" ]; then
+        set -a
+        source "$SCRIPT_DIR/../.env"
+        set +a
+    fi
+    if [ -z "$BRUFIT" ] && [ -d "$SCRIPT_DIR/../.deps/brufit" ]; then
         export BRUFIT="$(cd "$SCRIPT_DIR/../.deps/brufit" && pwd)"
     fi
-    cd "$CURRENT_DIR" 2>/dev/null || true
 fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 

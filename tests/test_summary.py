@@ -6,9 +6,9 @@ import unittest
 import tempfile
 import shutil
 from pathlib import Path
-from moments2amplitudes.summary import format_parameter_label, FitSummary
-from moments2amplitudes.rundir import RunDirectory
-from moments2amplitudes.schema import FitConfig
+from mom2amp.summary import format_parameter_label, FitSummary
+from mom2amp.rundir import RunDirectory
+from mom2amp.schema import FitConfig
 
 
 class TestSummary(unittest.TestCase):
@@ -69,7 +69,7 @@ class TestSummary(unittest.TestCase):
         self.assertIn("| **Mass (a2_1320)** | `MD_a2_1320_Mass` | `1.31820` |", md_out)
 
     def test_filter_poly_when_poly_order_minus_one(self):
-        from moments2amplitudes.schema import WaveConfig, WaveType, ResonanceConfig
+        from mom2amp.schema import WaveConfig, WaveType, ResonanceConfig
         cfg = FitConfig()
         cfg.waves = [
             WaveConfig(

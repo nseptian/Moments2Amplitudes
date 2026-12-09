@@ -79,7 +79,7 @@ except Exception:
         HAS_ROOT = False
 
 import numpy as np
-import BruFitResults as FitResults
+import momentfit.results as FitResults
 
 
 TBIN_INDEX_MAP = {
@@ -390,9 +390,12 @@ def run_calculate_acceptance(
     # Command string with BruFit and ROOT environment sourcing (skip if already set up)
     env_source = ""
     if not os.environ.get("BRUFIT"):
-        set_env = os.path.join(repo_root, "set_env.sh")
-        if os.path.isfile(set_env):
-            env_source += f"source {set_env} && "
+        env_file = os.path.join(repo_root, ".env")
+        deps_brufit = os.path.join(repo_root, ".deps", "brufit")
+        if os.path.isfile(env_file):
+            env_source += f"set -a && source {env_file} && set +a && "
+        elif os.path.isdir(deps_brufit):
+            env_source += f"export BRUFIT={deps_brufit} && "
     deps_thisroot = os.path.join(repo_root, ".deps", "root", "bin", "thisroot.sh")
     if shutil.which("root") is None and os.path.isfile(deps_thisroot):
         env_source += f"source {deps_thisroot} && "

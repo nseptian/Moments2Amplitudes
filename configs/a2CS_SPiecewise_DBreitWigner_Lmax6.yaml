@@ -59,8 +59,11 @@ waves:
   - l: 2
     name: "D-wave"
     type: "mass_dependent"
-    model: "breit_wigner"
-    formula: "k / (M^2 - s - i * M * width)"
+    model: "barrier_breit_wigner"
+    barrier: true
+    barrier_l: 2
+    barrier_radius: 5.0677
+    formula: "sqrt(rho_system) * barrier_bw_etapi(k, M, width, 2)"
     parameters: ["k", "M", "width"]
     poly_order: -1
     resonances:
@@ -119,3 +122,7 @@ cross_section:
   luminosity_unit: "pb^-1"
   mass_limits: [0.8, 2.0]
   phase1_comparison: true
+  has_kinematic: true
+  has_barrier: true
+  barrier_l: 2
+  barrier_radius: 5.0677

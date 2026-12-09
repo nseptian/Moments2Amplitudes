@@ -2,7 +2,7 @@
 # Official installer bootstrap for Moments2Amplitudes.
 # 1. Installs Pixi if absent
 # 2. Installs the default Python 3.12 Pixi environment (including editable `mom2amp`)
-# 3. Launches guided setup (`pixi run mom2amp setup`) for ROOT 6.36, BruFit, and Moments
+# 3. Launches guided setup (`pixi run setup`) for ROOT 6.36, BruFit, and Moments
 
 set -euo pipefail
 
@@ -47,5 +47,5 @@ echo "[*] Installing Python 3.12 (`default`) and Python 3.9 (`py39`) Pixi enviro
 "${PIXI_BIN}" install --manifest-path "${REPO_ROOT}/pixi.toml"
 "${PIXI_BIN}" install --manifest-path "${REPO_ROOT}/pixi.toml" -e py39
 
-echo "[*] Launching guided environment setup (`mom2amp setup`)..."
-exec "${PIXI_BIN}" run --manifest-path "${REPO_ROOT}/pixi.toml" mom2amp setup "$@"
+echo "[*] Launching guided environment setup (`pixi run setup`)..."
+exec "${PIXI_BIN}" run --manifest-path "${REPO_ROOT}/pixi.toml" setup "$@"

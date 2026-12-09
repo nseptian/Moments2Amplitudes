@@ -3,8 +3,8 @@ Tests for mathematical formula translation into C++ expressions.
 """
 
 import unittest
-from moments2amplitudes.driver import translate_formula_to_cpp
-from moments2amplitudes.schema import SystemConfig, SystemParticleConfig
+from mom2amp.driver import translate_formula_to_cpp
+from mom2amp.schema import SystemConfig, SystemParticleConfig
 
 
 class TestFormula(unittest.TestCase):
@@ -159,6 +159,35 @@ class TestFormula(unittest.TestCase):
         self.assertIn("m2pw::MassDependentFunction::PeakNormalizedConstantWidthBarrierBreitWigner(mass, k2, Mass2, Width2, 2)", expr)
         self.assertIn("std::polar(1.0, phase1)", expr)
         self.assertIn("std::polar(1.0, phase2)", expr)
+
+    def test_translate_function_style_bw_and_flatte(self):
+        _, expr_bw = translate_formula_to_cpp("sqrt(rho_system) * bw(k, M, width)", ["k", "M", "width"])
+        self.assertIn("m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.1349768)", expr_bw)
+        self.assertIn("m2pw::MassDependentFunction::BreitWigner(mass, k, M, width)", expr_bw)
+
+        _, expr_pk = translate_formula_to_cpp("peak_bw(k, M, width)", ["k", "M", "width"])
+        self.assertIn("m2pw::MassDependentFunction::PeakNormalizedBreitWigner(mass, k, M, width)", expr_pk)
+
+        _, expr_fl = translate_formula_to_cpp(
+            "sqrt(rho_system) * flatte(k, Mass, g_etapi, g_KK, g_etaprimepi) * exp(i * phase)",
+            ["k", "Mass", "g_etapi", "g_KK", "g_etaprimepi", "phase"],
+        )
+        self.assertIn("m2pw::MassDependentFunction::Flatte(mass, k, Mass, g_etapi, g_KK, g_etaprimepi)", expr_fl)
+        self.assertIn("std::polar(1.0, phase)", expr_fl)
+
+        params_fl_bw = [
+            "k_fl", "MassFlatte", "g_etapi", "g_KK", "g_etaprimepi",
+            "k_bw", "MassBW", "WidthBW", "phase_flatte", "phase_bw",
+        ]
+        param_lines, expr_fl_bw = translate_formula_to_cpp(
+            "sqrt(rho_system) * (flatte(k_fl, MassFlatte, g_etapi, g_KK, g_etaprimepi) * exp(i * phase_flatte) + bw(k_bw, MassBW, WidthBW) * exp(i * phase_bw))",
+            params_fl_bw,
+        )
+        joined = "\n".join(param_lines)
+        self.assertIn("const double k_bw = (p.size() > 5) ? p[5] : 0.0;", joined)
+        self.assertIn("const double phase_bw = (p.size() > 9) ? p[9] : 0.0;", joined)
+        self.assertIn("m2pw::MassDependentFunction::Flatte(mass, k_fl, MassFlatte, g_etapi, g_KK, g_etaprimepi) * std::polar(1.0, phase_flatte)", expr_fl_bw)
+        self.assertIn("m2pw::MassDependentFunction::BreitWigner(mass, k_bw, MassBW, WidthBW) * std::polar(1.0, phase_bw)", expr_fl_bw)
 
 
 if __name__ == "__main__":

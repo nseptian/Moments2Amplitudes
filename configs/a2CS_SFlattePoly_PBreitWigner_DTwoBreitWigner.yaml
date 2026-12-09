@@ -1,14 +1,14 @@
-# Moments2Amplitudes Configuration: S-, P-, and D-Wave Combined Model Fit
+# Moments2Amplitudes Configuration: S-, P-, and D-Wave Combined Model Fit with Phase Space and Blatt-Weisskopf Barrier Factors
 # Waves:
 #   - L = 0: S-wave with coupled-channel a0(980) Flatté + order-2 conformal polynomial (non-resonant background)
-#   - L = 1: P-wave with 1 Breit-Wigner for pi1(1600)
-#   - L = 2: D-wave with Two Breit-Wigners for a2(1320) + a2(1700)
+#   - L = 1: P-wave with 1 Barrier Breit-Wigner for pi1(1600) (L=1 centrifugal barrier)
+#   - L = 2: D-wave with Two Barrier Breit-Wigners for a2(1320) + a2(1700) (L=2 centrifugal barrier)
 # Mass range: 0.86 - 1.78 GeV spanning a0(980), a2(1320), pi1(1600), and a2(1700)
 
 project:
   name: "a2CS_SFlattePoly_PBreitWigner_DTwoBreitWigner"
   tag: "s_flatte_poly_p_bw_d_two_bw"
-  description: "S-wave (a0(980) Flatté + poly order 2 for non-resonant S-wave physics) + P-wave (pi1(1600) Breit-Wigner) + D-wave (a2(1320) + a2(1700) Two Breit-Wigners)"
+  description: "S-wave (a0(980) Flatté + poly order 2) + P-wave (pi1(1600) Barrier Breit-Wigner L=1) + D-wave (a2(1320) + a2(1700) Two Barrier Breit-Wigners L=2) with sqrt(rho_system)"
 
 system:
   name: "EtaPi0"
@@ -42,7 +42,7 @@ waves:
     name: "S-wave"
     type: "mass_dependent"
     model: "flatte"
-    formula: "k / (Mass^2 - s - i * (g_etapi^2 * rho_etapi + g_KK^2 * rho_KK + g_etaprimepi^2 * rho_etaprimepi)) * exp(i * phase)"
+    formula: "sqrt(rho_system) * flatte(k, Mass, g_etapi, g_KK, g_etaprimepi) * exp(i * phase)"
     parameters: ["k", "Mass", "g_etapi", "g_KK", "g_etaprimepi", "phase"]
     poly_order: 2
     resonances:
@@ -65,12 +65,15 @@ waves:
     init:
       strategy: "random"
 
-  # L = 1: P-wave Breit-Wigner for pi1(1600)
+  # L = 1: P-wave Barrier Breit-Wigner for pi1(1600) (L=1)
   - l: 1
     name: "P-wave"
     type: "mass_dependent"
-    model: "breit_wigner"
-    formula: "k / (Mass^2 - s - i * Mass * Width)"
+    model: "barrier_breit_wigner"
+    barrier: true
+    barrier_l: 1
+    barrier_radius: 5.0677
+    formula: "sqrt(rho_system) * barrier_bw_etapi(k, Mass, Width, 1)"
     parameters: ["k", "Mass", "Width"]
     poly_order: -1
     resonances:
@@ -88,12 +91,15 @@ waves:
       # strategy: "random"
       fixed_zero: true
 
-  # L = 2: D-wave two Breit-Wigners: a2(1320) + a2(1700)
+  # L = 2: D-wave two Barrier Breit-Wigners: a2(1320) + a2(1700) (L=2)
   - l: 2
     name: "D-wave"
     type: "mass_dependent"
-    model: "two_breit_wigner"
-    formula: "(k1 / (Mass1^2 - s - i * Mass1 * Width1)) * exp(i * phase1) + (k2 / (Mass2^2 - s - i * Mass2 * Width2)) * exp(i * phase2)"
+    model: "barrier_two_breit_wigner"
+    barrier: true
+    barrier_l: 2
+    barrier_radius: 5.0677
+    formula: "sqrt(rho_system) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
     parameters: ["k1", "Mass1", "Width1", "phase1", "k2", "Mass2", "Width2", "phase2"]
     poly_order: -1
     resonances:
@@ -163,3 +169,7 @@ cross_section:
   mass_limits: [0.86, 1.78]
   phase1_comparison: true
   propagate_mcmc: true
+  has_kinematic: true
+  has_barrier: true
+  barrier_l: 2
+  barrier_radius: 5.0677

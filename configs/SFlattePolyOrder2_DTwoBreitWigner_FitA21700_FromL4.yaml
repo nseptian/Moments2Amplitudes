@@ -54,7 +54,7 @@ waves:
     name: "S-wave"
     type: "mass_dependent"
     model: "flatte"
-    formula: "sqrt(rho_system) * k / (Mass^2 - s - i * (g_etapi^2 * rho_etapi + g_KK^2 * rho_KK + g_etaprimepi^2 * rho_etaprimepi)) * exp(i * phase)"
+    formula: "sqrt(rho_system) * flatte(k, Mass, g_etapi, g_KK, g_etaprimepi) * exp(i * phase)"
     parameters: ["k", "Mass", "g_etapi", "g_KK", "g_etaprimepi", "phase"]
     poly_order: 2
     resonances:
@@ -165,7 +165,6 @@ mcmc_propagation:
 plotting:
   enabled: true
   style: "default"
-  reference_amplitude: "a_2_2"
   moments_vs_t: true
   moments_vs_t_sharey: false
   amplitudes_vs_t: true

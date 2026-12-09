@@ -1,7 +1,7 @@
 import os
 import unittest
 from pathlib import Path
-from moments2amplitudes.environment import (
+from common.environment import (
     resolve_rootsys,
     resolve_brufit,
     get_root_binary,

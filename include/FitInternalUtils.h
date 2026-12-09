@@ -253,11 +253,11 @@ namespace m2pw {
                 std::vector<T> assembled;
                 assembled.reserve(params.size() + 6);
                 assembled.push_back(params[0]);           // k_fl
+                assembled.push_back(sharedIt->second[0]); // MassFlatte
+                assembled.push_back(sharedIt->second[1]); // g_etapi
+                assembled.push_back(sharedIt->second[2]); // g_KK
+                assembled.push_back(sharedIt->second[3]); // g_etaprimepi
                 assembled.push_back(params[1]);           // k_bw
-                assembled.push_back(sharedIt->second[0]); // g_etapi
-                assembled.push_back(sharedIt->second[1]); // g_KK
-                assembled.push_back(sharedIt->second[2]); // g_etaprimepi
-                assembled.push_back(sharedIt->second[3]); // MassFlatte
                 assembled.push_back(sharedIt->second[4]); // MassBW
                 assembled.push_back(sharedIt->second[5]); // WidthBW
                 assembled.insert(assembled.end(), params.begin() + 2, params.end());
