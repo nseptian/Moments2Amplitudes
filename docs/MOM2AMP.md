@@ -304,7 +304,6 @@ plotting:
   amplitudes_vs_t_sharey: false
   show_grid: false           # Enable/disable background axis grids
   show_phase_ambiguity: true # Overlay reflected (pi - delta) phase branch
-  posterior_density_bands: true # Draw layered MCMC credible density bands
   distributions: true        # 1D posterior distributions of MCMC parameters and yields
   distribution_bins: 50      # Histogram bins for 1D MCMC posterior distributions
   overview_bins: 35          # Histogram bins for overview panels
@@ -326,8 +325,10 @@ cross_section:
   has_barrier: true         # Include Blatt-Weisskopf barrier & width model
   barrier_l: 2              # Orbital angular momentum L for barrier factor
   barrier_radius: 5.0677    # Barrier radius R in GeV^-1 (~1 fm)
-  theory_band_file: null    # Optional theory prediction band file for multi-t plots
-  phase1_comparison: true   # Overlay published Phase-1 PWA values
+  theoretical_model_file: "data/theory_pred/Bands_TMD_A2_cs.txt" # Optional theoretical model band file for multi-t plots
+  plot_theoretical_model: true   # Overlay theoretical model band on cross-section vs -t plots
+  external_values_file: "data/external_values/Phase1_A2_cs.txt" # Optional external measurement file for multi-t plots
+  plot_external_values: true     # Overlay external published values
   mcmc_file: null           # Optional explicit MCMC propagated ROOT file
   propagate_mcmc: true      # Propagate MCMC parameter posteriors into cross section
 

@@ -411,12 +411,13 @@ class TestPlotter(unittest.TestCase):
     def test_plot_phase_with_ambiguity(self):
         import numpy as np
         import matplotlib.pyplot as plt
+        from matplotlib.collections import LineCollection
+
         fig, ax = plt.subplots()
         masses = [1.1, 1.2, 1.3, 1.4, 1.5]
         y_nom = [0.2, 0.5, 1.1, 1.6, 2.0]
         mcmc_dict = {round(m, 4): [v - 0.1, v + 0.1] for m, v in zip(masses, y_nom)}
 
-        # 1. Test discrete 68% band (density_band=False)
         plot_phase_with_ambiguity(
             ax=ax,
             masses=masses,
@@ -426,7 +427,6 @@ class TestPlotter(unittest.TestCase):
             label="$\\pm\\phi$",
             mcmc_dict=mcmc_dict,
             show_ambiguity=True,
-            density_band=False,
         )
 
         # Verify lines: primary solid and sign-ambiguity dashed
@@ -437,28 +437,10 @@ class TestPlotter(unittest.TestCase):
         # Check y values: second line is negated
         np.testing.assert_allclose(lines[1].get_ydata(), -lines[0].get_ydata())
 
-        # Verify credible interval fills: two PolyCollections (positive and negative)
-        collections = ax.collections
-        self.assertEqual(len(collections), 2)
+        # Verify continuous posterior density bands via individual transparent traces (positive and negative)
+        self.assertEqual(len(ax.collections), 2)
+        self.assertTrue(all(isinstance(c, LineCollection) for c in ax.collections))
         plt.close(fig)
-
-        # 2. Test continuous posterior density band (density_band=True) via individual transparent traces
-        fig2, ax2 = plt.subplots()
-        plot_phase_with_ambiguity(
-            ax=ax2,
-            masses=masses,
-            y_nom=y_nom,
-            is_mass_dep=True,
-            color="black",
-            label="$\\pm\\phi$",
-            mcmc_dict=mcmc_dict,
-            show_ambiguity=True,
-            density_band=True,
-        )
-        from matplotlib.collections import LineCollection
-        self.assertEqual(len(ax2.collections), 2)
-        self.assertTrue(all(isinstance(c, LineCollection) for c in ax2.collections))
-        plt.close(fig2)
 
     def test_physics_linestyles_and_monochrome_colors(self):
         from mom2amp.plotter import PHYSICS_LINESTYLES, plot_amplitudes_and_bands

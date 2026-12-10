@@ -1457,41 +1457,6 @@ def compute_weighted_percentile(arr: np.ndarray, q: float, weights: Optional[np.
     return float(np.interp(target, cum_w, s_arr))
 
 
-def extract_credible_bounds(
-    masses: List[float],
-    mcmc_dict: Dict[float, List[float]],
-    nom_vals: List[float],
-    percentiles: Tuple[float, float] = (16.0, 84.0),
-    squared: bool = False,
-    mcmc_weights: Optional[Dict[float, List[float]]] = None,
-) -> Tuple[List[float], List[float]]:
-    """Extract lower and upper percentiles for credible interval band across mass bins."""
-    import numpy as np
-    lo, hi = [], []
-    p_lo, p_hi = percentiles
-    for idx, m in enumerate(masses):
-        m_round = round(m, 4)
-        samps = mcmc_dict.get(m_round)
-        wts = mcmc_weights.get(m_round) if mcmc_weights else None
-        if samps is None:
-            for mk, mv in mcmc_dict.items():
-                if abs(mk - m_round) < 0.005:
-                    samps = mv
-                    if mcmc_weights:
-                        wts = mcmc_weights.get(mk)
-                    break
-        if samps:
-            vals = np.array([v**2 for v in samps] if squared else samps, dtype=float)
-            w_arr = np.array(wts, dtype=float) if wts is not None else None
-            lo.append(compute_weighted_percentile(vals, p_lo, w_arr))
-            hi.append(compute_weighted_percentile(vals, p_hi, w_arr))
-        else:
-            ref = nom_vals[idx]**2 if squared else nom_vals[idx]
-            lo.append(ref)
-            hi.append(ref)
-    return lo, hi
-
-
 def plot_posterior_density_band(
     ax: Any,
     masses: List[float],
@@ -1647,19 +1612,17 @@ def plot_phase_with_ambiguity(
     zorder: int = 4,
     show_ambiguity: bool = True,
     linewidth: float = 2.0,
-    alpha_band: float = 0.32,
     base_alpha: Optional[float] = None,
     max_alpha: Optional[float] = None,
     linestyle_pos: str = "-",
     linestyle_neg: str = "--",
-    density_band: bool = True,
     mcmc_weights: Optional[Dict[float, List[float]]] = None,
 ) -> None:
     """
     Plot fitted phase vs mass including both positive and negative branches
     to represent partial wave sign ambiguities (phi -> -phi).
     Draws primary branch (solid) and sign-ambiguous mirrored branch (dashed)
-    along with their MCMC credible intervals or continuous posterior density bands.
+    along with their continuous MCMC posterior density bands.
     """
     import numpy as np
 
@@ -1681,71 +1644,18 @@ def plot_phase_with_ambiguity(
 
         # Split across branch cuts to avoid vertical connecting streaks
         m_plot, y_plot = split_phase_jumps(m_s, y_s)
-
-        # Primary branch
         ax.plot(m_plot, y_plot, linestyle=linestyle_pos, linewidth=linewidth, color=color, label=label, zorder=zorder)
 
-        # Primary MCMC credible band
-        if mcmc_dict is not None:
-            if density_band:
-                plot_posterior_density_band(
-                    ax=ax, masses=masses, mcmc_dict=mcmc_dict, is_mass_dep=True,
-                    color=color, squared=False, n_levels=20, base_alpha=eff_base_alpha,
-                    max_alpha=eff_max_alpha, fit_step=fit_step, zorder=zorder - 1, mirrored=False,
-                    mcmc_weights=mcmc_weights
-                )
-            else:
-                lo_68, hi_68 = extract_credible_bounds(masses, mcmc_dict, y_nom, (16.0, 84.0), mcmc_weights=mcmc_weights)
-                if len(masses) >= 4:
-                    m_s68, lo_s = smooth_curve(masses, np.unwrap(lo_68), num_points=200)
-                    m_s68, hi_s = smooth_curve(masses, np.unwrap(hi_68), num_points=200)
-                    ax.fill_between(m_s68, wrap_angle_pi(lo_s), wrap_angle_pi(hi_s), color=color, alpha=alpha_band, zorder=zorder - 1)
-                else:
-                    ax.fill_between(masses, lo_68, hi_68, color=color, alpha=alpha_band, zorder=zorder - 1)
-
-        # Sign-ambiguous branch (phi -> -phi)
         if show_ambiguity and not is_trivial_zero:
             m_plot_neg, y_plot_neg = split_phase_jumps(m_s, -y_s)
             ax.plot(m_plot_neg, y_plot_neg, linestyle=linestyle_neg, linewidth=linewidth, color=color, label=label_neg, zorder=zorder)
-            if mcmc_dict is not None:
-                if density_band:
-                    plot_posterior_density_band(
-                        ax=ax, masses=masses, mcmc_dict=mcmc_dict, is_mass_dep=True,
-                        color=color, squared=False, n_levels=20, base_alpha=eff_base_alpha,
-                        max_alpha=eff_max_alpha, fit_step=fit_step, zorder=zorder - 1, mirrored=True,
-                        mcmc_weights=mcmc_weights
-                    )
-                else:
-                    if len(masses) >= 4:
-                        ax.fill_between(m_s68, -wrap_angle_pi(hi_s), -wrap_angle_pi(lo_s), color=color, alpha=alpha_band, zorder=zorder - 1)
-                    else:
-                        ax.fill_between(masses, -hi_68, -lo_68, color=color, alpha=alpha_band, zorder=zorder - 1)
-
     else:
         edges = compute_bin_edges(masses, default_step=fit_step)
-
-        # Primary branch (stairs or step)
         if hasattr(ax, "stairs"):
             ax.stairs(y_nom, edges, linestyle=linestyle_pos, linewidth=linewidth, color=color, label=label, zorder=zorder)
         else:
             ax.step(masses, y_nom, where="mid", linestyle=linestyle_pos, linewidth=linewidth, color=color, label=label, zorder=zorder)
 
-        if mcmc_dict is not None:
-            if density_band:
-                plot_posterior_density_band(
-                    ax=ax, masses=masses, mcmc_dict=mcmc_dict, is_mass_dep=False,
-                    color=color, squared=False, n_levels=20, base_alpha=eff_base_alpha,
-                    max_alpha=eff_max_alpha, fit_step=fit_step, zorder=zorder - 1, mirrored=False,
-                    mcmc_weights=mcmc_weights
-                )
-            else:
-                lo_68, hi_68 = extract_credible_bounds(masses, mcmc_dict, y_nom, (16.0, 84.0), mcmc_weights=mcmc_weights)
-                x_step = np.repeat(edges, 2)[1:-1]
-                lo_step = np.repeat(lo_68, 2)
-                hi_step = np.repeat(hi_68, 2)
-                ax.fill_between(x_step, lo_step, hi_step, color=color, alpha=alpha_band, zorder=zorder - 1)
-
-        # Sign-ambiguous branch (phi -> -phi)
         if show_ambiguity and not is_trivial_zero:
             y_neg = [-v for v in y_nom]
             if hasattr(ax, "stairs"):
@@ -1753,16 +1663,20 @@ def plot_phase_with_ambiguity(
             else:
                 ax.step(masses, y_neg, where="mid", linestyle=linestyle_neg, linewidth=linewidth, color=color, label=label_neg, zorder=zorder)
 
-            if mcmc_dict is not None:
-                if density_band:
-                    plot_posterior_density_band(
-                        ax=ax, masses=masses, mcmc_dict=mcmc_dict, is_mass_dep=False,
-                        color=color, squared=False, n_levels=20, base_alpha=eff_base_alpha,
-                        max_alpha=eff_max_alpha, fit_step=fit_step, zorder=zorder - 1, mirrored=True,
-                        mcmc_weights=mcmc_weights
-                    )
-                else:
-                    ax.fill_between(x_step, -hi_step, -lo_step, color=color, alpha=alpha_band, zorder=zorder - 1)
+    if mcmc_dict is not None:
+        plot_posterior_density_band(
+            ax=ax, masses=masses, mcmc_dict=mcmc_dict, is_mass_dep=is_mass_dep,
+            color=color, squared=False, n_levels=20, base_alpha=eff_base_alpha,
+            max_alpha=eff_max_alpha, fit_step=fit_step, zorder=zorder - 1, mirrored=False,
+            mcmc_weights=mcmc_weights,
+        )
+        if show_ambiguity and not is_trivial_zero:
+            plot_posterior_density_band(
+                ax=ax, masses=masses, mcmc_dict=mcmc_dict, is_mass_dep=is_mass_dep,
+                color=color, squared=False, n_levels=20, base_alpha=eff_base_alpha,
+                max_alpha=eff_max_alpha, fit_step=fit_step, zorder=zorder - 1, mirrored=True,
+                mcmc_weights=mcmc_weights,
+            )
 
 
 def resolve_unnormalized_moments_file(
@@ -2784,7 +2698,7 @@ def plot_amplitudes_and_bands(
     rundir: Optional[RunDirectory] = None,
 ) -> List[Path]:
     """
-    Plot fitted amplitude magnitudes and phases vs mass with shaded MCMC 68%/95% credible intervals,
+    Plot fitted amplitude magnitudes and phases vs mass with MCMC posterior density bands,
     individual wave intensities/phases, wave overview panels, and 1D posterior distributions.
     Overlays H_0_0_0 (acceptance corrected yield) on amplitude intensities when available.
     """
@@ -2858,7 +2772,6 @@ def plot_amplitudes_and_bands(
         fit_step = float(np.median(np.diff(masses)))
 
     show_phase_ambiguity = getattr(config.plotting, "show_phase_ambiguity", True) if hasattr(config, "plotting") else True
-    density_bands = getattr(config.plotting, "posterior_density_bands", True) if hasattr(config, "plotting") else True
 
     # --- 1. Amplitude Magnitudes & Intensities Plot (Overlaid on H_0_0_0) with Phases in Bottom Panel ---
     if not only_distributions and magnitudes:
@@ -2936,23 +2849,6 @@ def plot_amplitudes_and_bands(
             if is_mass_dep:
                 m_smooth, y_smooth = smooth_curve(masses, y_sqr, num_points=200)
                 ax.plot(m_smooth, y_smooth, linestyle=ls, linewidth=1.8, color=c, label=label, zorder=4)
-
-                if k in mcmc_samples:
-                    if density_bands:
-                        plot_posterior_density_band(
-                            ax=ax, masses=masses, mcmc_dict=mcmc_samples[k],
-                            is_mass_dep=True, color=c, squared=True, n_levels=20,
-                            base_alpha=0.18, max_alpha=0.55, fit_step=fit_step, zorder=3,
-                            mcmc_weights=mcmc_weights.get(k)
-                        )
-                    else:
-                        lo_68, hi_68 = extract_credible_bounds(masses, mcmc_samples[k], y_nom, (16.0, 84.0), squared=True, mcmc_weights=mcmc_weights.get(k))
-                        if len(masses) >= 4:
-                            m_s, lo_smooth = smooth_curve(masses, lo_68, num_points=200)
-                            m_s, hi_smooth = smooth_curve(masses, hi_68, num_points=200)
-                            ax.fill_between(m_s, lo_smooth, hi_smooth, color=c, alpha=0.30, zorder=3)
-                        else:
-                            ax.fill_between(masses, lo_68, hi_68, color=c, alpha=0.30, zorder=3)
             else:
                 edges = compute_bin_edges(masses, default_step=fit_step)
                 if hasattr(ax, "stairs"):
@@ -2960,20 +2856,13 @@ def plot_amplitudes_and_bands(
                 else:
                     ax.step(masses, y_sqr, where="mid", linestyle=ls, linewidth=1.8, color=c, label=label, zorder=4)
 
-                if k in mcmc_samples:
-                    if density_bands:
-                        plot_posterior_density_band(
-                            ax=ax, masses=masses, mcmc_dict=mcmc_samples[k],
-                            is_mass_dep=False, color=c, squared=True, n_levels=20,
-                            base_alpha=0.18, max_alpha=0.55, fit_step=fit_step, zorder=3,
-                            mcmc_weights=mcmc_weights.get(k)
-                        )
-                    else:
-                        lo_68, hi_68 = extract_credible_bounds(masses, mcmc_samples[k], y_nom, (16.0, 84.0), squared=True, mcmc_weights=mcmc_weights.get(k))
-                        x_step = np.repeat(edges, 2)[1:-1]
-                        lo_step = np.repeat(lo_68, 2)
-                        hi_step = np.repeat(hi_68, 2)
-                        ax.fill_between(x_step, lo_step, hi_step, color=c, alpha=0.30, zorder=3)
+            if k in mcmc_samples:
+                plot_posterior_density_band(
+                    ax=ax, masses=masses, mcmc_dict=mcmc_samples[k],
+                    is_mass_dep=is_mass_dep, color=c, squared=True, n_levels=20,
+                    base_alpha=0.18, max_alpha=0.55, fit_step=fit_step, zorder=3,
+                    mcmc_weights=mcmc_weights.get(k),
+                )
 
         ax.set_xlim(masses[0] - fit_step * 0.6, masses[-1] + fit_step * 0.6)
         ylabel_str = f"Intensity / ({fit_step*1000:.0f} MeV/$c^2$)" if fit_step else "Intensity"
@@ -3018,12 +2907,10 @@ def plot_amplitudes_and_bands(
                     mcmc_dict=mcmc_rel,
                     fit_step=fit_step,
                     show_ambiguity=show_phase_ambiguity,
-                    alpha_band=0.30,
                     base_alpha=0.18,
                     max_alpha=0.55,
                     linestyle_pos=ls,
                     linestyle_neg=neg_ls,
-                    density_band=density_bands,
                     mcmc_weights=mcmc_weights.get(k),
                 )
                 drew_phase = True
@@ -3096,12 +2983,10 @@ def plot_amplitudes_and_bands(
                 mcmc_dict=mcmc_rel,
                 fit_step=fit_step,
                 show_ambiguity=show_phase_ambiguity,
-                alpha_band=0.30,
                 base_alpha=0.18,
                 max_alpha=0.55,
                 linestyle_pos=ls,
                 linestyle_neg=neg_ls,
-                density_band=density_bands,
                 mcmc_weights=mcmc_weights.get(k),
             )
             drew_phase = True
@@ -3163,53 +3048,25 @@ def plot_amplitudes_and_bands(
             if is_mass_dep:
                 m_s, y_s = smooth_curve(masses, y_nom, num_points=200)
                 ax.plot(m_s, y_s, "-", linewidth=2.0, color=c_wave, label=f"Nominal {label}", zorder=4)
-                if k in mcmc_samples:
-                    if density_bands:
-                        plot_posterior_density_band(
-                            ax=ax, masses=masses, mcmc_dict=mcmc_samples[k],
-                            is_mass_dep=True, color=c_wave, squared=False, n_levels=20,
-                            base_alpha=0.22, max_alpha=0.62, fit_step=fit_step, zorder=3,
-                            mcmc_weights=mcmc_weights.get(k)
-                        )
-                    else:
-                        lo_68, hi_68 = extract_credible_bounds(masses, mcmc_samples[k], y_nom, (16.0, 84.0), mcmc_weights=mcmc_weights.get(k))
-                        lo_95, hi_95 = extract_credible_bounds(masses, mcmc_samples[k], y_nom, (2.5, 97.5), mcmc_weights=mcmc_weights.get(k))
-                        m_s95, lo_95s = smooth_curve(masses, lo_95, num_points=200)
-                        m_s95, hi_95s = smooth_curve(masses, hi_95, num_points=200)
-                        m_s68, lo_68s = smooth_curve(masses, lo_68, num_points=200)
-                        m_s68, hi_68s = smooth_curve(masses, hi_68, num_points=200)
-                        ax.fill_between(m_s95, lo_95s, hi_95s, color=c_wave, alpha=0.16, label="MCMC 95% CI", zorder=2)
-                        ax.fill_between(m_s68, lo_68s, hi_68s, color=c_wave, alpha=0.32, label="MCMC 68% CI", zorder=3)
             else:
                 edges = compute_bin_edges(masses, default_step=fit_step)
                 if hasattr(ax, "stairs"):
                     ax.stairs(y_nom, edges, linewidth=2.0, color=c_wave, label=f"Nominal {label}", zorder=4)
                 else:
                     ax.step(masses, y_nom, where="mid", linewidth=2.0, color=c_wave, label=f"Nominal {label}", zorder=4)
-                if k in mcmc_samples:
-                    if density_bands:
-                        plot_posterior_density_band(
-                            ax=ax, masses=masses, mcmc_dict=mcmc_samples[k],
-                            is_mass_dep=False, color=c_wave, squared=False, n_levels=20,
-                            base_alpha=0.22, max_alpha=0.62, fit_step=fit_step, zorder=3,
-                            mcmc_weights=mcmc_weights.get(k)
-                        )
-                    else:
-                        lo_68, hi_68 = extract_credible_bounds(masses, mcmc_samples[k], y_nom, (16.0, 84.0), mcmc_weights=mcmc_weights.get(k))
-                        lo_95, hi_95 = extract_credible_bounds(masses, mcmc_samples[k], y_nom, (2.5, 97.5), mcmc_weights=mcmc_weights.get(k))
-                        x_step = np.repeat(edges, 2)[1:-1]
-                        lo_95s = np.repeat(lo_95, 2)
-                        hi_95s = np.repeat(hi_95, 2)
-                        lo_68s = np.repeat(lo_68, 2)
-                        hi_68s = np.repeat(hi_68, 2)
-                        ax.fill_between(x_step, lo_95s, hi_95s, color=c_wave, alpha=0.16, label="MCMC 95% CI", zorder=2)
-                        ax.fill_between(x_step, lo_68s, hi_68s, color=c_wave, alpha=0.32, label="MCMC 68% CI", zorder=3)
+            if k in mcmc_samples:
+                plot_posterior_density_band(
+                    ax=ax, masses=masses, mcmc_dict=mcmc_samples[k],
+                    is_mass_dep=is_mass_dep, color=c_wave, squared=False, n_levels=20,
+                    base_alpha=0.22, max_alpha=0.62, fit_step=fit_step, zorder=3,
+                    mcmc_weights=mcmc_weights.get(k),
+                )
 
             ax.set_xlim(masses[0] - fit_step * 0.6, masses[-1] + fit_step * 0.6)
             ax.set_xlabel(mass_xlabel, fontsize=11)
             ax.set_ylabel(f"Magnitude {label}", fontsize=11)
             ax.set_title(f"{config.project.name} - Amplitude {label}", fontsize=12, pad=8)
-            if density_bands and k in mcmc_samples:
+            if k in mcmc_samples:
                 from matplotlib.patches import Patch
                 handles, labels = ax.get_legend_handles_labels()
                 handles.append(Patch(color=c_wave, alpha=0.35))
@@ -3245,53 +3102,25 @@ def plot_amplitudes_and_bands(
             if is_mass_dep:
                 m_s, y_s = smooth_curve(masses, y_nom_sqr, num_points=200)
                 ax.plot(m_s, y_s, "-", linewidth=2.0, color=c_wave, label=f"Nominal {sqr_label}", zorder=4)
-                if k in mcmc_samples:
-                    if density_bands:
-                        plot_posterior_density_band(
-                            ax=ax, masses=masses, mcmc_dict=mcmc_samples[k],
-                            is_mass_dep=True, color=c_wave, squared=True, n_levels=20,
-                            base_alpha=0.22, max_alpha=0.62, fit_step=fit_step, zorder=3,
-                            mcmc_weights=mcmc_weights.get(k)
-                        )
-                    else:
-                        lo_68, hi_68 = extract_credible_bounds(masses, mcmc_samples[k], y_nom, (16.0, 84.0), squared=True, mcmc_weights=mcmc_weights.get(k))
-                        lo_95, hi_95 = extract_credible_bounds(masses, mcmc_samples[k], y_nom, (2.5, 97.5), squared=True, mcmc_weights=mcmc_weights.get(k))
-                        m_s95, lo_95s = smooth_curve(masses, lo_95, num_points=200)
-                        m_s95, hi_95s = smooth_curve(masses, hi_95, num_points=200)
-                        m_s68, lo_68s = smooth_curve(masses, lo_68, num_points=200)
-                        m_s68, hi_68s = smooth_curve(masses, hi_68, num_points=200)
-                        ax.fill_between(m_s95, lo_95s, hi_95s, color=c_wave, alpha=0.16, label="MCMC 95% CI", zorder=2)
-                        ax.fill_between(m_s68, lo_68s, hi_68s, color=c_wave, alpha=0.32, label="MCMC 68% CI", zorder=3)
             else:
                 edges = compute_bin_edges(masses, default_step=fit_step)
                 if hasattr(ax, "stairs"):
                     ax.stairs(y_nom_sqr, edges, linewidth=2.0, color=c_wave, label=f"Nominal {sqr_label}", zorder=4)
                 else:
                     ax.step(masses, y_nom_sqr, where="mid", linewidth=2.0, color=c_wave, label=f"Nominal {sqr_label}", zorder=4)
-                if k in mcmc_samples:
-                    if density_bands:
-                        plot_posterior_density_band(
-                            ax=ax, masses=masses, mcmc_dict=mcmc_samples[k],
-                            is_mass_dep=False, color=c_wave, squared=True, n_levels=20,
-                            base_alpha=0.22, max_alpha=0.62, fit_step=fit_step, zorder=3,
-                            mcmc_weights=mcmc_weights.get(k)
-                        )
-                    else:
-                        lo_68, hi_68 = extract_credible_bounds(masses, mcmc_samples[k], y_nom, (16.0, 84.0), squared=True, mcmc_weights=mcmc_weights.get(k))
-                        lo_95, hi_95 = extract_credible_bounds(masses, mcmc_samples[k], y_nom, (2.5, 97.5), squared=True, mcmc_weights=mcmc_weights.get(k))
-                        x_step = np.repeat(edges, 2)[1:-1]
-                        lo_95s = np.repeat(lo_95, 2)
-                        hi_95s = np.repeat(hi_95, 2)
-                        lo_68s = np.repeat(lo_68, 2)
-                        hi_68s = np.repeat(hi_68, 2)
-                        ax.fill_between(x_step, lo_95s, hi_95s, color=c_wave, alpha=0.16, label="MCMC 95% CI", zorder=2)
-                        ax.fill_between(x_step, lo_68s, hi_68s, color=c_wave, alpha=0.32, label="MCMC 68% CI", zorder=3)
+            if k in mcmc_samples:
+                plot_posterior_density_band(
+                    ax=ax, masses=masses, mcmc_dict=mcmc_samples[k],
+                    is_mass_dep=is_mass_dep, color=c_wave, squared=True, n_levels=20,
+                    base_alpha=0.22, max_alpha=0.62, fit_step=fit_step, zorder=3,
+                    mcmc_weights=mcmc_weights.get(k),
+                )
 
             ax.set_xlim(masses[0] - fit_step * 0.6, masses[-1] + fit_step * 0.6)
             ax.set_xlabel(mass_xlabel, fontsize=11)
             ax.set_ylabel(f"Intensity {sqr_label}", fontsize=11)
             ax.set_title(f"{config.project.name} - Intensity {sqr_label}", fontsize=12, pad=8)
-            if density_bands and k in mcmc_samples:
+            if k in mcmc_samples:
                 from matplotlib.patches import Patch
                 handles, labels = ax.get_legend_handles_labels()
                 handles.append(Patch(color=c_wave, alpha=0.35))
@@ -3350,52 +3179,24 @@ def plot_amplitudes_and_bands(
                 if is_mass_dep:
                     m_s, y_s = smooth_curve(masses, y_nom_sqr, num_points=200)
                     ax_top.plot(m_s, y_s, "-", linewidth=2.0, color=c_wave, label=f"Nominal {sqr_label}", zorder=4)
-                    if k in mcmc_samples:
-                        if density_bands:
-                            plot_posterior_density_band(
-                                ax=ax_top, masses=masses, mcmc_dict=mcmc_samples[k],
-                                is_mass_dep=True, color=c_wave, squared=True, n_levels=20,
-                                base_alpha=0.22, max_alpha=0.62, fit_step=fit_step, zorder=3,
-                                mcmc_weights=mcmc_weights.get(k)
-                            )
-                        else:
-                            lo_68, hi_68 = extract_credible_bounds(masses, mcmc_samples[k], y_nom, (16.0, 84.0), squared=True, mcmc_weights=mcmc_weights.get(k))
-                            lo_95, hi_95 = extract_credible_bounds(masses, mcmc_samples[k], y_nom, (2.5, 97.5), squared=True, mcmc_weights=mcmc_weights.get(k))
-                            m_s95, lo_95s = smooth_curve(masses, lo_95, num_points=200)
-                            m_s95, hi_95s = smooth_curve(masses, hi_95, num_points=200)
-                            m_s68, lo_68s = smooth_curve(masses, lo_68, num_points=200)
-                            m_s68, hi_68s = smooth_curve(masses, hi_68, num_points=200)
-                            ax_top.fill_between(m_s95, lo_95s, hi_95s, color=c_wave, alpha=0.16, label="MCMC 95% CI", zorder=2)
-                            ax_top.fill_between(m_s68, lo_68s, hi_68s, color=c_wave, alpha=0.32, label="MCMC 68% CI", zorder=3)
                 else:
                     edges = compute_bin_edges(masses, default_step=fit_step)
                     if hasattr(ax_top, "stairs"):
                         ax_top.stairs(y_nom_sqr, edges, linewidth=2.0, color=c_wave, label=f"Nominal {sqr_label}", zorder=4)
                     else:
                         ax_top.step(masses, y_nom_sqr, where="mid", linewidth=2.0, color=c_wave, label=f"Nominal {sqr_label}", zorder=4)
-                    if k in mcmc_samples:
-                        if density_bands:
-                            plot_posterior_density_band(
-                                ax=ax_top, masses=masses, mcmc_dict=mcmc_samples[k],
-                                is_mass_dep=False, color=c_wave, squared=True, n_levels=20,
-                                base_alpha=0.22, max_alpha=0.62, fit_step=fit_step, zorder=3,
-                                mcmc_weights=mcmc_weights.get(k)
-                            )
-                        else:
-                            lo_68, hi_68 = extract_credible_bounds(masses, mcmc_samples[k], y_nom, (16.0, 84.0), squared=True, mcmc_weights=mcmc_weights.get(k))
-                            lo_95, hi_95 = extract_credible_bounds(masses, mcmc_samples[k], y_nom, (2.5, 97.5), squared=True, mcmc_weights=mcmc_weights.get(k))
-                            x_step = np.repeat(edges, 2)[1:-1]
-                            lo_95s = np.repeat(lo_95, 2)
-                            hi_95s = np.repeat(hi_95, 2)
-                            lo_68s = np.repeat(lo_68, 2)
-                            hi_68s = np.repeat(hi_68, 2)
-                            ax_top.fill_between(x_step, lo_95s, hi_95s, color=c_wave, alpha=0.16, label="MCMC 95% CI", zorder=2)
-                            ax_top.fill_between(x_step, lo_68s, hi_68s, color=c_wave, alpha=0.32, label="MCMC 68% CI", zorder=3)
+                if k in mcmc_samples:
+                    plot_posterior_density_band(
+                        ax=ax_top, masses=masses, mcmc_dict=mcmc_samples[k],
+                        is_mass_dep=is_mass_dep, color=c_wave, squared=True, n_levels=20,
+                        base_alpha=0.22, max_alpha=0.62, fit_step=fit_step, zorder=3,
+                        mcmc_weights=mcmc_weights.get(k),
+                    )
 
                 ax_top.set_xlim(masses[0] - fit_step * 0.6, masses[-1] + fit_step * 0.6)
                 ax_top.set_ylabel(f"Intensity {sqr_label}", fontsize=11)
                 ax_top.set_title(f"{config.project.name} - Wave {label}", fontsize=12, pad=8)
-                if density_bands and k in mcmc_samples:
+                if k in mcmc_samples:
                     from matplotlib.patches import Patch
                     handles, labels = ax_top.get_legend_handles_labels()
                     handles.append(Patch(color=c_wave, alpha=0.35))
@@ -3429,10 +3230,8 @@ def plot_amplitudes_and_bands(
                     mcmc_dict=mcmc_rel_phi,
                     fit_step=fit_step,
                     show_ambiguity=show_phase_ambiguity,
-                    alpha_band=0.32,
                     base_alpha=0.20,
                     max_alpha=0.60,
-                    density_band=density_bands,
                     mcmc_weights=mcmc_weights.get(phase_k),
                 )
 
@@ -3632,10 +3431,8 @@ def plot_amplitudes_and_bands(
                 mcmc_dict=mcmc_rel,
                 fit_step=fit_step,
                 show_ambiguity=show_phase_ambiguity,
-                alpha_band=0.32,
                 base_alpha=0.20,
                 max_alpha=0.60,
-                density_band=density_bands,
                 mcmc_weights=mcmc_weights.get(k),
             )
 
@@ -3735,43 +3532,23 @@ def plot_amplitudes_and_bands(
                                 label=r"$H_0(0,0)$" if (i == 0) else None,
                             )
 
-                        # Wave intensity curve and credible bands
+                        # Wave intensity curve and posterior density bands
                         if is_mass_dep:
                             m_s, y_s = smooth_curve(masses, y_nom_sqr, num_points=200)
                             ax_int.plot(m_s, y_s, "-", linewidth=1.8, color="black", zorder=4)
-                            if k in mcmc_samples:
-                                if density_bands:
-                                    plot_posterior_density_band(
-                                        ax=ax_int, masses=masses, mcmc_dict=mcmc_samples[k],
-                                        is_mass_dep=True, color="black", squared=True, n_levels=20,
-                                        base_alpha=0.22, max_alpha=0.62, fit_step=fit_step, zorder=3,
-                                        mcmc_weights=mcmc_weights.get(k)
-                                    )
-                                else:
-                                    lo_68, hi_68 = extract_credible_bounds(masses, mcmc_samples[k], nominal_amps[k], (16.0, 84.0), squared=True, mcmc_weights=mcmc_weights.get(k))
-                                    m_s68, lo_s = smooth_curve(masses, lo_68, num_points=200)
-                                    m_s68, hi_s = smooth_curve(masses, hi_68, num_points=200)
-                                    ax_int.fill_between(m_s68, lo_s, hi_s, color="black", alpha=0.30, zorder=3)
                         else:
                             edges = compute_bin_edges(masses, default_step=fit_step)
                             if hasattr(ax_int, "stairs"):
                                 ax_int.stairs(y_nom_sqr, edges, linewidth=1.8, color="black", zorder=4)
                             else:
                                 ax_int.step(masses, y_nom_sqr, where="mid", linewidth=1.8, color="black", zorder=4)
-                            if k in mcmc_samples:
-                                if density_bands:
-                                    plot_posterior_density_band(
-                                        ax=ax_int, masses=masses, mcmc_dict=mcmc_samples[k],
-                                        is_mass_dep=False, color="black", squared=True, n_levels=20,
-                                        base_alpha=0.22, max_alpha=0.62, fit_step=fit_step, zorder=3,
-                                        mcmc_weights=mcmc_weights.get(k)
-                                    )
-                                else:
-                                    lo_68, hi_68 = extract_credible_bounds(masses, mcmc_samples[k], nominal_amps[k], (16.0, 84.0), squared=True, mcmc_weights=mcmc_weights.get(k))
-                                    x_step = np.repeat(edges, 2)[1:-1]
-                                    lo_s = np.repeat(lo_68, 2)
-                                    hi_s = np.repeat(hi_68, 2)
-                                    ax_int.fill_between(x_step, lo_s, hi_s, color="black", alpha=0.30, zorder=3)
+                        if k in mcmc_samples:
+                            plot_posterior_density_band(
+                                ax=ax_int, masses=masses, mcmc_dict=mcmc_samples[k],
+                                is_mass_dep=is_mass_dep, color="black", squared=True, n_levels=20,
+                                base_alpha=0.22, max_alpha=0.62, fit_step=fit_step, zorder=3,
+                                mcmc_weights=mcmc_weights.get(k),
+                            )
 
                         ax_int.set_title(sqr_label, fontsize=10.5, pad=4)
                         ax_int.set_xlim(masses[0] - fit_step * 0.6, masses[-1] + fit_step * 0.6)
@@ -3833,10 +3610,8 @@ def plot_amplitudes_and_bands(
                                     mcmc_dict=mcmc_rel_phi,
                                     fit_step=fit_step,
                                     show_ambiguity=show_phase_ambiguity,
-                                    alpha_band=0.30,
                                     base_alpha=0.20,
                                     max_alpha=0.60,
-                                    density_band=density_bands,
                                     mcmc_weights=mcmc_weights.get(pk),
                                 )
                             else:
@@ -6626,7 +6401,6 @@ def plot_amplitudes_across_tbins(
         fit_mass_step = float(np.median(np.diff(ref_masses)))
 
     show_phase_ambiguity = getattr(config.plotting, "show_phase_ambiguity", True) if hasattr(config, "plotting") else True
-    density_bands = getattr(config.plotting, "posterior_density_bands", True) if hasattr(config, "plotting") else True
 
     # --- 1. Individual Partial Wave Intensity vs -t ---
     for k in magnitudes:
@@ -6658,52 +6432,20 @@ def plot_amplitudes_across_tbins(
                     ax.plot(m_s, y_s, "-", linewidth=2.0, color="black", label=f"Nominal {sqr_label}", zorder=4)
                 else:
                     ax.plot(masses, y_sqr, "-", linewidth=2.0, color="black", label=f"Nominal {sqr_label}", zorder=4)
-
-                if mcmc_dict:
-                    if density_bands:
-                        plot_posterior_density_band(
-                            ax=ax, masses=masses, mcmc_dict=mcmc_dict,
-                            is_mass_dep=True, color="black", squared=True, n_levels=20,
-                            base_alpha=0.22, max_alpha=0.62, fit_step=fit_mass_step, zorder=3,
-                            mcmc_weights=mcmc_w,
-                        )
-                    else:
-                        lo_68, hi_68 = extract_credible_bounds(masses, mcmc_dict, y_nom, (16.0, 84.0), squared=True, mcmc_weights=mcmc_w)
-                        lo_95, hi_95 = extract_credible_bounds(masses, mcmc_dict, y_nom, (2.5, 97.5), squared=True, mcmc_weights=mcmc_w)
-                        if len(masses) >= 4:
-                            m_s, lo_95s = smooth_curve(masses, lo_95, num_points=200)
-                            m_s, hi_95s = smooth_curve(masses, hi_95, num_points=200)
-                            m_s, lo_68s = smooth_curve(masses, lo_68, num_points=200)
-                            m_s, hi_68s = smooth_curve(masses, hi_68, num_points=200)
-                            ax.fill_between(m_s, lo_95s, hi_95s, color="black", alpha=0.16, label="MCMC 95% CI", zorder=2)
-                            ax.fill_between(m_s, lo_68s, hi_68s, color="black", alpha=0.32, label="MCMC 68% CI", zorder=3)
-                        else:
-                            ax.fill_between(masses, lo_95, hi_95, color="black", alpha=0.16, label="MCMC 95% CI", zorder=2)
-                            ax.fill_between(masses, lo_68, hi_68, color="black", alpha=0.32, label="MCMC 68% CI", zorder=3)
             else:
                 edges = compute_bin_edges(masses, default_step=fit_mass_step)
                 if hasattr(ax, "stairs"):
                     ax.stairs(y_sqr, edges, linewidth=2.0, color="black", label=f"Nominal {sqr_label}", zorder=4)
                 else:
                     ax.step(masses, y_sqr, where="mid", linewidth=2.0, color="black", label=f"Nominal {sqr_label}", zorder=4)
-                if mcmc_dict:
-                    if density_bands:
-                        plot_posterior_density_band(
-                            ax=ax, masses=masses, mcmc_dict=mcmc_dict,
-                            is_mass_dep=False, color="black", squared=True, n_levels=20,
-                            base_alpha=0.22, max_alpha=0.62, fit_step=fit_mass_step, zorder=3,
-                            mcmc_weights=mcmc_w,
-                        )
-                    else:
-                        lo_68, hi_68 = extract_credible_bounds(masses, mcmc_dict, y_nom, (16.0, 84.0), squared=True, mcmc_weights=mcmc_w)
-                        lo_95, hi_95 = extract_credible_bounds(masses, mcmc_dict, y_nom, (2.5, 97.5), squared=True, mcmc_weights=mcmc_w)
-                        x_step = np.repeat(edges, 2)[1:-1]
-                        lo_95s = np.repeat(lo_95, 2)
-                        hi_95s = np.repeat(hi_95, 2)
-                        lo_68s = np.repeat(lo_68, 2)
-                        hi_68s = np.repeat(hi_68, 2)
-                        ax.fill_between(x_step, lo_95s, hi_95s, color="black", alpha=0.16, label="MCMC 95% CI", zorder=2)
-                        ax.fill_between(x_step, lo_68s, hi_68s, color="black", alpha=0.32, label="MCMC 68% CI", zorder=3)
+
+            if mcmc_dict:
+                plot_posterior_density_band(
+                    ax=ax, masses=masses, mcmc_dict=mcmc_dict,
+                    is_mass_dep=is_mass_dep, color="black", squared=True, n_levels=20,
+                    base_alpha=0.22, max_alpha=0.62, fit_step=fit_mass_step, zorder=3,
+                    mcmc_weights=mcmc_w,
+                )
 
             ax.set_xlim(masses[0] - fit_mass_step * 0.6, masses[-1] + fit_mass_step * 0.6)
             ax.set_xlabel(mass_xlabel, fontsize=10.5)
@@ -6792,10 +6534,8 @@ def plot_amplitudes_across_tbins(
                 mcmc_dict=mcmc_rel,
                 fit_step=fit_mass_step,
                 show_ambiguity=show_phase_ambiguity,
-                alpha_band=0.32,
                 base_alpha=0.20,
                 max_alpha=0.60,
-                density_band=density_bands,
                 mcmc_weights=mcmc_w,
             )
 
@@ -6897,34 +6637,14 @@ def plot_amplitudes_across_tbins(
                 else:
                     ax.step(masses, y_nom_sum, where="mid", linewidth=2.2, color="black", label=f"Nominal {title_name}", zorder=4)
 
-            # MCMC band
+            # MCMC posterior density band
             summed_mcmc = _compute_summed_mcmc(wave_subset, t_info, masses)
             if summed_mcmc:
-                if density_bands:
-                    plot_posterior_density_band(
-                        ax=ax, masses=masses, mcmc_dict=summed_mcmc,
-                        is_mass_dep=is_mass_dep, color="black", squared=False, n_levels=20,
-                        base_alpha=0.22, max_alpha=0.62, fit_step=fit_mass_step, zorder=3,
-                    )
-                else:
-                    lo_68, hi_68 = extract_credible_bounds(masses, summed_mcmc, y_nom_sum, (16.0, 84.0), squared=False)
-                    lo_95, hi_95 = extract_credible_bounds(masses, summed_mcmc, y_nom_sum, (2.5, 97.5), squared=False)
-                    if is_mass_dep and len(masses) >= 4:
-                        m_s, lo_95s = smooth_curve(masses, lo_95, num_points=200)
-                        m_s, hi_95s = smooth_curve(masses, hi_95, num_points=200)
-                        m_s, lo_68s = smooth_curve(masses, lo_68, num_points=200)
-                        m_s, hi_68s = smooth_curve(masses, hi_68, num_points=200)
-                        ax.fill_between(m_s, lo_95s, hi_95s, color="black", alpha=0.16, label="MCMC 95% CI", zorder=2)
-                        ax.fill_between(m_s, lo_68s, hi_68s, color="black", alpha=0.32, label="MCMC 68% CI", zorder=3)
-                    else:
-                        edges = compute_bin_edges(masses, default_step=fit_mass_step)
-                        x_step = np.repeat(edges, 2)[1:-1]
-                        lo_95s = np.repeat(lo_95, 2)
-                        hi_95s = np.repeat(hi_95, 2)
-                        lo_68s = np.repeat(lo_68, 2)
-                        hi_68s = np.repeat(hi_68, 2)
-                        ax.fill_between(x_step, lo_95s, hi_95s, color="black", alpha=0.16, label="MCMC 95% CI", zorder=2)
-                        ax.fill_between(x_step, lo_68s, hi_68s, color="black", alpha=0.32, label="MCMC 68% CI", zorder=3)
+                plot_posterior_density_band(
+                    ax=ax, masses=masses, mcmc_dict=summed_mcmc,
+                    is_mass_dep=is_mass_dep, color="black", squared=False, n_levels=20,
+                    base_alpha=0.22, max_alpha=0.62, fit_step=fit_mass_step, zorder=3,
+                )
 
             ax.set_xlim(masses[0] - fit_mass_step * 0.6, masses[-1] + fit_mass_step * 0.6)
             ax.set_xlabel(mass_xlabel, fontsize=10.5)
@@ -7427,8 +7147,10 @@ def run_all_diagnostics_and_plots(
                 [cs_res],
                 rundir.plots_dir,
                 formats=formats,
-                phase1_comparison=config.cross_section.phase1_comparison,
-                theory_band_file=config.cross_section.theory_band_file,
+                plot_external_values=config.cross_section.plot_external_values,
+                external_values_file=config.cross_section.external_values_file,
+                plot_theoretical_model=config.cross_section.plot_theoretical_model,
+                theoretical_model_file=config.cross_section.theoretical_model_file,
                 style=effective_style,
             )
             plot_files.extend(cs_plots)

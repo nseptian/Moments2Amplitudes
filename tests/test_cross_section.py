@@ -17,6 +17,7 @@ from mom2amp.cross_section import (
     format_cross_section_table,
     propagate_mcmc_cross_section,
     find_mcmc_root_file,
+    plot_cross_section_vs_t,
 )
 import numpy as np
 
@@ -309,6 +310,106 @@ class TestCrossSection(unittest.TestCase):
         self.assertIn("sqrt(rho_etapi) enabled", table)
         res.phase_space_factor = "rho_Pi0Pi0"
         self.assertIn("sqrt(rho_Pi0Pi0) enabled", format_cross_section_table(res))
+
+    def test_plot_cross_section_vs_t_theoretical_model_toggle(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import matplotlib.pyplot as plt
+
+        res_a2 = CrossSectionResult(
+            resonance="a2_1320",
+            mass=1.318,
+            mass_error=0.001,
+            width=0.107,
+            width_error=0.002,
+            t_min=0.1,
+            t_max=0.2,
+            t_center=0.15,
+            delta_t=0.1,
+            luminosity=257.4,
+            branching_ratio=0.0565,
+            den_factor=1e6,
+            pos_refl_yield=100000.0,
+            pos_refl_yield_err=5000.0,
+            neg_refl_yield=50000.0,
+            neg_refl_yield_err=2500.0,
+            total_yield=150000.0,
+            total_yield_err=5590.0,
+            cs_pos=0.06876,
+            cs_pos_err=0.00344,
+            cs_neg=0.03438,
+            cs_neg_err=0.00172,
+            cs_total=0.10314,
+            cs_total_err=0.00385,
+            pos_refl_fraction=100000.0 / 150000.0,
+            wave_yields={},
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            model_file = tmp_path / "custom_model.txt"
+            model_file.write_text("# t min max\n0.10 0.20 0.30\n0.20 0.15 0.25\n")
+            ext_file = tmp_path / "custom_ext.txt"
+            ext_file.write_text("# t_center tot tot_stat tot_syst\n0.15 0.25 0.02 0.03\n0.25 0.12 0.01 0.02\n")
+
+            captured_labels = []
+            orig_subplots = plt.subplots
+
+            def spy_subplots(*args, **kwargs):
+                fig, ax = orig_subplots(*args, **kwargs)
+                orig_savefig = fig.savefig
+
+                def record_and_save(*s_args, **s_kwargs):
+                    _, lbls = ax.get_legend_handles_labels()
+                    captured_labels.append(list(lbls))
+                    return orig_savefig(*s_args, **s_kwargs)
+
+                fig.savefig = record_and_save
+                return fig, ax
+
+            with patch.object(plt, "subplots", side_effect=spy_subplots):
+                # 1. plot_theoretical_model=False: must NOT plot model band even when file is passed
+                plot_cross_section_vs_t(
+                    [res_a2],
+                    tmp_path / "no_model",
+                    formats=("png",),
+                    plot_external_values=True,
+                    plot_theoretical_model=False,
+                    theoretical_model_file=str(model_file),
+                )
+                lbls1 = captured_labels[-1]
+                self.assertFalse(any("Theoretical Model" in l for l in lbls1), lbls1)
+                self.assertTrue(any("Published PWA" in l for l in lbls1), lbls1)
+
+                # 2. plot_external_values=False + plot_theoretical_model=True: plots model band only
+                plot_cross_section_vs_t(
+                    [res_a2],
+                    tmp_path / "model_only",
+                    formats=("png",),
+                    plot_external_values=False,
+                    external_values_file=str(ext_file),
+                    plot_theoretical_model=True,
+                    theoretical_model_file=str(model_file),
+                )
+                lbls2 = captured_labels[-1]
+                self.assertTrue(any("Theoretical Model" in l for l in lbls2), lbls2)
+                self.assertFalse(any("Published PWA" in l for l in lbls2), lbls2)
+
+                # 3. Non-a2 resonance with plot_external_values=True and custom external_values_file plots external values
+                res_f2 = CrossSectionResult(**{**res_a2.__dict__, "resonance": "f2_1270"})
+                plot_cross_section_vs_t(
+                    [res_f2],
+                    tmp_path / "f2_custom_ext",
+                    formats=("png",),
+                    plot_external_values=True,
+                    external_values_file=str(ext_file),
+                    plot_theoretical_model=True,
+                    theoretical_model_file=None,
+                )
+                lbls3 = captured_labels[-1]
+                self.assertFalse(any("Theoretical Model" in l for l in lbls3), lbls3)
+                self.assertTrue(any("Published PWA" in l for l in lbls3), lbls3)
 
 
 if __name__ == "__main__":

@@ -116,7 +116,7 @@ pixi run momentfit configs/momentfit_nominal.yaml --calculate-acceptance --max-l
 pixi run momentfit --run-dir run/MomentFit_m080200_FixedCov_Lmax4_InitValueScale1.0_step1.0/ --calculate-acceptance macros/CalculateAcceptance.C
 
 # Consolidate existing per-bin CrossSection.Acceptance values for flat mass x t data
-pixi run momentfit configs/momentfit_pi0pi0_acceptance.yaml --stage calculate_acceptance
+pixi run momentfit configs/momentfit_pi0pi0.yaml --stage calculate_acceptance
 
 # Collect ESS/acceptance diagnostics and generate RunMomentFit_retry.sh
 pixi run momentfit configs/momentfit_nominal.yaml --collect --no-exec --max-l 8
@@ -137,7 +137,7 @@ pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type angular
 pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-moments H_0_0_0 H_0_2_0
 
 # Plot existing unnormalized Pi0Pi0 MCMC moments from the flat CutData layout
-pixi run momentfit configs/momentfit_pi0pi0_acceptance.yaml --plot
+pixi run momentfit configs/momentfit_pi0pi0.yaml --plot
 
 # Plot proposal covariance matrix (before vs after SPD alignment):
 pixi run momentfit configs/momentfit_nominal.yaml --plot-cov -t t010020 -l 8

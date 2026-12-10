@@ -40,4 +40,4 @@ where = ["python"]
 include = ["common*", "mom2amp*", "momentfit*"]
 
 [tool.setuptools.package-data]
-mom2amp = ["data/*", "data/theory_pred/*"]
+mom2amp = ["data/*", "data/theory_pred/*", "data/external_values/*"]

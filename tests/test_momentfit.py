@@ -616,7 +616,7 @@ class TestMomentFit(unittest.TestCase):
             )
 
     def test_pi0pi0_acceptance_config_sets_external_plot_source(self):
-        cfg = load_momentfit_config("configs/momentfit_pi0pi0_acceptance.yaml")
+        cfg = load_momentfit_config("configs/momentfit_pi0pi0.yaml")
         self.assertNotIn("linear_algebra", cfg.stages)
         self.assertFalse(cfg.plotting.plot_linear_algebra)
         self.assertFalse(cfg.plotting.plot_overlay)

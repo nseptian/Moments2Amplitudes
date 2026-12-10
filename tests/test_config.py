@@ -55,7 +55,7 @@ class TestConfig(unittest.TestCase):
     def test_pi0pi0_momentfit_aggregates_existing_acceptance(self):
         from momentfit.config import load_momentfit_config
 
-        cfg = load_momentfit_config(Path("configs/momentfit_pi0pi0_acceptance.yaml"))
+        cfg = load_momentfit_config(Path("configs/momentfit_pi0pi0.yaml"))
         self.assertEqual(cfg.moment_fit.acceptance_mode, "aggregate_results")
         self.assertEqual(cfg.analysis.mass_binning.variable, "Pi0Pi0_M")
         self.assertEqual(cfg.analysis.t_variable, "tDist")
@@ -564,6 +564,51 @@ waves:
         # Negative spread invalid
         cfg.waves[1].init.spread = -0.1
         self.assertTrue(any("spread" in e for e in validate_config(cfg)))
+
+    def test_cross_section_theoretical_model_and_phase1_parsing(self):
+        import tempfile
+
+        base_yaml = """
+project:
+  name: "TestCS"
+dataset:
+  t_bins: ["t010020"]
+waves: []
+cross_section:
+  enabled: true
+  resonance: "f2_1270"
+  plot_external_values: false
+  external_values_file: null
+  plot_theoretical_model: false
+  theoretical_model_file: "data/theory_pred/Bands_TMD_A2_cs.txt"
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
+            f.write(base_yaml)
+            f.flush()
+            cfg = load_config(f.name)
+        self.assertFalse(cfg.cross_section.plot_external_values)
+        self.assertFalse(cfg.cross_section.phase1_comparison)
+        self.assertIsNone(cfg.cross_section.external_values_file)
+        self.assertFalse(cfg.cross_section.plot_theoretical_model)
+        self.assertEqual(cfg.cross_section.theoretical_model_file, "data/theory_pred/Bands_TMD_A2_cs.txt")
+        self.assertEqual(cfg.cross_section.theory_band_file, "data/theory_pred/Bands_TMD_A2_cs.txt")
+
+        # Backward compatibility aliases: theory_band_file and phase1_comparison
+        alias_yaml = base_yaml.replace(
+            '  theoretical_model_file: "data/theory_pred/Bands_TMD_A2_cs.txt"',
+            '  theory_band_file: "custom/theory.txt"',
+        ).replace(
+            "  plot_external_values: false\n  external_values_file: null",
+            '  phase1_comparison: false\n  external_values_file: "custom/external.txt"',
+        )
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
+            f.write(alias_yaml)
+            f.flush()
+            cfg_alias = load_config(f.name)
+        self.assertEqual(cfg_alias.cross_section.theoretical_model_file, "custom/theory.txt")
+        self.assertEqual(cfg_alias.cross_section.theory_band_file, "custom/theory.txt")
+        self.assertFalse(cfg_alias.cross_section.plot_external_values)
+        self.assertEqual(cfg_alias.cross_section.external_values_file, "custom/external.txt")
 
 
 if __name__ == "__main__":

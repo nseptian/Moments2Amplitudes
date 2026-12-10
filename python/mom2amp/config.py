@@ -719,7 +719,6 @@ def load_config(file_path: Union[str, Path]) -> FitConfig:
         formats=plot_dict.get("formats", ["png", "pdf"]),
         style=str(plot_dict.get("style", "default")),
         show_phase_ambiguity=bool(plot_dict.get("show_phase_ambiguity", True)),
-        posterior_density_bands=bool(plot_dict.get("posterior_density_bands", True)),
         distributions=bool(plot_dict.get("distributions", True)),
         moments_vs_t=bool(plot_dict.get("moments_vs_t", True)),
         moments_vs_t_sharey=bool(plot_dict.get("moments_vs_t_sharey", False)),
@@ -756,6 +755,12 @@ def load_config(file_path: Union[str, Path]) -> FitConfig:
     # CrossSection
     cs_dict = data.get("cross_section", {})
     mass_lims = cs_dict.get("mass_limits", [0.8, 2.0])
+    model_file_val = cs_dict.get("theoretical_model_file")
+    if model_file_val is None:
+        model_file_val = cs_dict.get("theory_band_file")
+    plot_ext_val = cs_dict.get("plot_external_values")
+    if plot_ext_val is None:
+        plot_ext_val = cs_dict.get("phase1_comparison", True)
     cross_section = CrossSectionConfig(
         enabled=bool(cs_dict.get("enabled", True)),
         resonance=cs_dict.get("resonance", "a2_1320"),
@@ -767,8 +772,10 @@ def load_config(file_path: Union[str, Path]) -> FitConfig:
         delta_t=float(cs_dict["delta_t"]) if "delta_t" in cs_dict and cs_dict["delta_t"] is not None else None,
         mass_limits=(float(mass_lims[0]), float(mass_lims[1])) if len(mass_lims) == 2 else (0.8, 2.0),
         mass_bin_width=float(cs_dict["mass_bin_width"]) if "mass_bin_width" in cs_dict and cs_dict["mass_bin_width"] is not None else None,
-        theory_band_file=cs_dict.get("theory_band_file"),
-        phase1_comparison=bool(cs_dict.get("phase1_comparison", True)),
+        theoretical_model_file=model_file_val,
+        plot_theoretical_model=bool(cs_dict.get("plot_theoretical_model", True)),
+        external_values_file=cs_dict.get("external_values_file"),
+        plot_external_values=bool(plot_ext_val),
         mcmc_file=cs_dict.get("mcmc_file"),
         propagate_mcmc=bool(cs_dict.get("propagate_mcmc", True)),
     )

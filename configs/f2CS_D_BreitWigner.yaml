@@ -113,4 +113,7 @@ cross_section:
   luminosity_unit: "pb^-1"
   mass_bin_width: 0.0344
   mass_limits: [0.8, 2.0]
-  phase1_comparison: false
+  plot_external_values: false
+  external_values_file: null
+  plot_theoretical_model: false
+  theoretical_model_file: null
