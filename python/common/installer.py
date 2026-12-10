@@ -41,7 +41,7 @@ from .environment import (
 ROOT_GIT_URL = "https://github.com/root-project/root.git"
 ROOT_DEFAULT_636_REF = "v6-36-14"
 BRUFIT_GIT_URL = "https://github.com/dglazier/brufit.git"
-BRUFIT_DEFAULT_BRANCH = "master"
+BRUFIT_DEFAULT_BRANCH = "negative"
 MOMENTS_GIT_URL = "https://github.com/bgrube/Moments.git"
 MOMENTS_DEFAULT_BRANCH = "main"
 

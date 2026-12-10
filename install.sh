@@ -25,7 +25,6 @@ download_pixi_installer() {
     local urls=(
         "https://pixi.sh/install.sh"
         "https://github.com/prefix-dev/pixi/releases/latest/download/install.sh"
-        "https://github.com/prefix-dev/pixi/releases/download/v0.86.0/install.sh"
     )
     local url
     for url in "${urls[@]}"; do
