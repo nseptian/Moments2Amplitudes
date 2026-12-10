@@ -942,6 +942,26 @@ def run_setup(
     return 0
 
 
+def _run_doctor_check(
+    cmd: Sequence[str],
+    env: Dict[str, str],
+    timeout: int,
+) -> Tuple[int, str, bool]:
+    """Run a doctor probe command without crashing on subprocess timeout."""
+    try:
+        res = subprocess.run(
+            list(cmd),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        return res.returncode, res.stdout, False
+    except subprocess.TimeoutExpired:
+        return 1, "", True
+
+
 def run_doctor(repo_root: Optional[Path] = None) -> int:
     """
     Verify runtime readiness across Python dependencies, `.env`/`.deps/` symlinks,
@@ -1021,49 +1041,49 @@ def run_doctor(repo_root: Optional[Path] = None) -> int:
             "-e",
             f'{avx2_note}gROOT->ProcessLine(".x {brufit}/macros/LoadBru.C"); gSystem->Exit(TClass::GetClass("RooHSSphHarmonic") ? 0 : 1);',
         ]
-        res = subprocess.run(macro_cmd, env=root_env, capture_output=True, text=True, timeout=30, check=False)
-        if res.returncode == 0:
+        rc, _, timed_out = _run_doctor_check(macro_cmd, env=root_env, timeout=60)
+        if rc == 0:
             print("  [OK]   ROOT + BruFit class load (`RooHSSphHarmonic`) passed")
         else:
-            failures.append("ROOT failed to load BruFit (`RooHSSphHarmonic`)")
-            print("  [FAIL] ROOT failed to load BruFit (`RooHSSphHarmonic`)")
+            msg = "ROOT + BruFit class load (`RooHSSphHarmonic`) timed out" if timed_out else "ROOT failed to load BruFit (`RooHSSphHarmonic`)"
+            failures.append(msg)
+            print(f"  [FAIL] {msg}")
 
         # PyROOT import check under configured Python 3.12 executable
         py_exe = _find_python312_executable(root)
         pyroot_env = dict(root_env)
         py_lib = str(Path(rootsys) / "lib")
         pyroot_env["PYTHONPATH"] = f"{py_lib}:{pyroot_env.get('PYTHONPATH', '')}".rstrip(":")
-        py_res = subprocess.run(
+        py_rc, py_out, py_timed_out = _run_doctor_check(
             [py_exe, "-c", "import ROOT; ROOT.gROOT.SetBatch(True); print(ROOT.gROOT.GetVersion())"],
             env=pyroot_env,
-            capture_output=True,
-            text=True,
-            timeout=20,
-            check=False,
+            timeout=60,
         )
-        if py_res.returncode == 0:
-            print(f"  [OK]   PyROOT ({Path(py_exe).name}) -> ROOT {py_res.stdout.strip()}")
+        if py_rc == 0:
+            print(f"  [OK]   PyROOT ({Path(py_exe).name}) -> ROOT {py_out.strip()}")
         else:
-            failures.append(f"PyROOT import failed with {py_exe}")
-            print(f"  [FAIL] PyROOT import failed with {py_exe}")
+            msg = f"PyROOT import timed out with {py_exe}" if py_timed_out else f"PyROOT import failed with {py_exe}"
+            failures.append(msg)
+            print(f"  [FAIL] {msg}")
 
     # 6. Pixi `py39` runtime and `Moments` checkout (Stage 1 linear algebra)
     py39_bin = root / ".pixi" / "envs" / "py39" / "bin" / "python"
     if py39_bin.is_file():
         py39_env = get_py39_env(str(root))
-        py39_res = subprocess.run(
+        py39_rc, py39_out, py39_timed_out = _run_doctor_check(
             [str(py39_bin), "-c", "import ROOT, iminuit, spherical, py3nj; ROOT.gROOT.SetBatch(True); print(ROOT.gROOT.GetVersion())"],
             env=py39_env,
-            capture_output=True,
-            text=True,
-            timeout=25,
-            check=False,
+            timeout=120,
         )
-        if py39_res.returncode == 0:
-            ver_out = (py39_res.stdout.strip().splitlines() or ["6.28"])[-1]
+        if py39_rc == 0:
+            ver_out = (py39_out.strip().splitlines() or ["6.28"])[-1]
             print(f"  [OK]   Pixi `py39` runtime (ROOT {ver_out}, iminuit, spherical, py3nj)")
         else:
-            msg = "Pixi `py39` runtime failed to import ROOT/iminuit/spherical/py3nj"
+            msg = (
+                "Pixi `py39` runtime import timed out"
+                if py39_timed_out
+                else "Pixi `py39` runtime failed to import ROOT/iminuit/spherical/py3nj"
+            )
             failures.append(msg)
             print(f"  [FAIL] {msg}")
     else:
