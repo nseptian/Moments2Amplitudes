@@ -220,6 +220,10 @@ class TestInstaller(unittest.TestCase):
                 os.environ["MOMS2AMPS"] = str(repo)
                 os.environ["CC"] = "/tmp/.pixi/envs/default/bin/x86_64-conda-linux-gnu-cc"
                 os.environ["CXX"] = "/tmp/.pixi/envs/default/bin/x86_64-conda-linux-gnu-c++"
+                os.environ["AR"] = "x86_64-conda-linux-gnu-ar"
+                os.environ["RANLIB"] = "x86_64-conda-linux-gnu-ranlib"
+                os.environ["LD"] = "x86_64-conda-linux-gnu-ld"
+                os.environ["HOST"] = "x86_64-conda-linux-gnu"
                 os.environ["PATH"] = "/tmp/.pixi/envs/default/bin:/usr/bin:/bin"
                 os.environ["LD_LIBRARY_PATH"] = "/tmp/.pixi/envs/default/lib:/usr/lib64"
                 os.environ.pop("ROOTSYS", None)
@@ -234,6 +238,10 @@ class TestInstaller(unittest.TestCase):
                 scrubbed = environment.get_clean_system_build_env()
                 self.assertNotIn("CC", scrubbed)
                 self.assertNotIn("CXX", scrubbed)
+                self.assertNotIn("AR", scrubbed)
+                self.assertNotIn("RANLIB", scrubbed)
+                self.assertNotIn("LD", scrubbed)
+                self.assertNotIn("HOST", scrubbed)
                 self.assertNotIn(".pixi", scrubbed["PATH"])
                 self.assertNotIn(".pixi", scrubbed.get("LD_LIBRARY_PATH", ""))
             finally:
