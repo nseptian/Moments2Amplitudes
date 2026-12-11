@@ -529,11 +529,17 @@ def cmd_cross_section(args: argparse.Namespace) -> int:
         first_p = Path(target_runs[0])
         project_plots_dir = first_p.parent / "plots" if (first_p.parent.is_dir() and first_p.name.startswith("t")) else RunDirectory(target_runs[0]).plots_dir
         project_plots_dir.mkdir(parents=True, exist_ok=True)
+        use_external = False if getattr(args, "no_external_values", False) else cfg.cross_section.plot_external_values
+        ext_file = getattr(args, "external_values_file", None) or cfg.cross_section.external_values_file
+        use_theory = False if getattr(args, "no_theoretical_model", False) else cfg.cross_section.plot_theoretical_model
+        model_file = getattr(args, "theoretical_model_file", None) or cfg.cross_section.theoretical_model_file
         plot_cross_section_vs_t(
             results,
             project_plots_dir,
-            phase1_comparison=not getattr(args, "no_phase1", False),
-            theory_band_file=getattr(args, "theory_band", None),
+            plot_external_values=use_external,
+            external_values_file=ext_file,
+            plot_theoretical_model=use_theory,
+            theoretical_model_file=model_file,
             style=getattr(args, "style", None) or getattr(cfg.plotting, "style", "default"),
         )
         return 0
@@ -565,11 +571,17 @@ def cmd_cross_section(args: argparse.Namespace) -> int:
     print(f"  - Markdown: {md_p}")
     print(f"  - JSON:     {json_p}")
 
+    use_external = False if getattr(args, "no_external_values", False) else cfg.cross_section.plot_external_values
+    ext_file = getattr(args, "external_values_file", None) or cfg.cross_section.external_values_file
+    use_theory = False if getattr(args, "no_theoretical_model", False) else cfg.cross_section.plot_theoretical_model
+    model_file = getattr(args, "theoretical_model_file", None) or cfg.cross_section.theoretical_model_file
     plot_cross_section_vs_t(
         [res],
         rundir.plots_dir,
-        phase1_comparison=not getattr(args, "no_phase1", False),
-        theory_band_file=getattr(args, "theory_band", None),
+        plot_external_values=use_external,
+        external_values_file=ext_file,
+        plot_theoretical_model=use_theory,
+        theoretical_model_file=model_file,
         style=getattr(args, "style", None) or getattr(cfg.plotting, "style", "default"),
     )
     return 0
@@ -682,7 +694,7 @@ def main():
     p_prop.add_argument("--output-file", type=str, default=None, help="Output merged ROOT file")
     _add_run_dir_argument(p_prop, help_text="Run directory")
     _add_tbin_argument(p_prop)
-    p_prop.add_argument("--plot", dest="draw_plots", action="store_true", help="Automatically draw propagated amplitude distributions and credible bands after propagation completes")
+    p_prop.add_argument("--plot", dest="draw_plots", action="store_true", help="Automatically draw propagated amplitude distributions and posterior density bands after propagation completes")
     p_prop.add_argument("--style", dest="style", type=str, default=None, help="Plot style for --plot (default: from config or 'default'; options: default, LHCb1, LHCb2, ROOT, ATLAS, CMS, ALICE, DUNE)")
     p_prop.add_argument("--reference-amplitude", dest="reference_amplitude", type=str, default=None, help="Reference / anchor amplitude name for relative phase plotting (e.g. 'a_2_1', 'a_2_2', 'a_0_0')")
 
@@ -697,9 +709,9 @@ def main():
     p_plot.add_argument("--moments", type=str, default=None, help="Moments to plot (e.g. 'all', 'L=2', 'H_0_0_0,H_0_2_0')")
     _add_tbin_argument(p_plot)
     p_plot.add_argument("--n-workers", "--tbin-workers", dest="n_workers", type=int, default=None, help="Number of parallel worker processes across t-bins")
-    p_plot.add_argument("--only-propagated", dest="only_propagated", action="store_true", help="Only draw plots derived from propagated MCMC results (credible bands, individual amplitudes, and posterior distributions)")
+    p_plot.add_argument("--only-propagated", dest="only_propagated", action="store_true", help="Only draw plots derived from propagated MCMC results (posterior density bands, individual amplitudes, and posterior distributions)")
     p_plot.add_argument("--only-distributions", dest="only_distributions", action="store_true", help="Only draw 1D posterior distributions of propagated MCMC parameters and yields")
-    p_plot.add_argument("--only-amplitudes", dest="only_amplitudes", action="store_true", help="Only draw amplitude curves and credible bands (individual amplitudes and wave overviews)")
+    p_plot.add_argument("--only-amplitudes", dest="only_amplitudes", action="store_true", help="Only draw amplitude curves and posterior density bands (individual amplitudes and wave overviews)")
     p_plot.add_argument("--chi2-landscape", dest="chi2_landscape", action="store_true", help="Plot combined multi-start Chi2 distribution landscapes across all t-bins side-by-side in one row")
     p_plot.add_argument("--moments-vs-t", dest="moments_vs_t", action="store_true", help="Plot each moment vs mass across all t-bins as a side-by-side plot (N_tbins x 1) to inspect evolution with -t")
     p_plot.add_argument("--moments-vs-t-sharey", dest="moments_vs_t_sharey", action="store_true", help="Share y-axis scale across all t-bins in moments-vs-t plots")
@@ -726,8 +738,10 @@ def main():
     p_cs.add_argument("--delta-t", type=float, default=None, help="Bin width delta t (GeV^2)")
     _add_run_dir_argument(p_cs, help_text="Run directory")
     p_cs.add_argument("--runs", nargs="*", default=None, help="Multiple run directories to calculate cross section across t-bins")
-    p_cs.add_argument("--theory-band", type=str, default=None, help="Path to theory prediction band file")
-    p_cs.add_argument("--no-phase1", action="store_true", help="Disable overlay of published Phase-1 values")
+    p_cs.add_argument("--theoretical-model", "--theory-band", dest="theoretical_model_file", type=str, default=None, help="Path to theoretical model prediction file")
+    p_cs.add_argument("--no-theoretical-model", action="store_true", help="Disable overlay of theoretical model band")
+    p_cs.add_argument("--external-values", dest="external_values_file", type=str, default=None, help="Path to external published cross-section values file")
+    p_cs.add_argument("--no-external-values", "--no-phase1", dest="no_external_values", action="store_true", help="Disable overlay of external published values")
     p_cs.add_argument("--mcmc-file", type=str, default=None, help="Path to MCMC propagated ROOT file for posterior statistical uncertainty")
     p_cs.add_argument("--no-mcmc", action="store_true", help="Disable MCMC uncertainty propagation even if MCMC file is found")
     _add_tbin_argument(p_cs)

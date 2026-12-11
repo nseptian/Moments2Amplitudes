@@ -188,5 +188,8 @@ cross_section:
   has_barrier: true
   barrier_l: 2
   barrier_radius: 5.0677
-  phase1_comparison: true
+  plot_external_values: true
+  external_values_file: "data/external_values/Phase1_A2_cs.txt"
+  plot_theoretical_model: true
+  theoretical_model_file: "data/theory_pred/Bands_TMD_A2_cs.txt"
   propagate_mcmc: true

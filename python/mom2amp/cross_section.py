@@ -1032,17 +1032,127 @@ def save_cross_section_reports(res: CrossSectionResult, output_dir: Path | str) 
     return txt_p, md_p, json_p
 
 
+def _resolve_reference_data_file(
+    explicit_path: Optional[str],
+    default_rel_path: Optional[str],
+    allow_default: bool,
+    kind_label: str,
+) -> Optional[Path]:
+    """Resolve an explicit or default bundled reference data file across workspace/package roots."""
+    pkg_root = Path(__file__).resolve().parent
+    repo_root = pkg_root.parent.parent
+
+    if explicit_path:
+        for cand in (
+            Path(explicit_path),
+            repo_root / explicit_path,
+            pkg_root / explicit_path,
+            pkg_root / "data" / explicit_path,
+        ):
+            if cand.is_file():
+                return cand
+        print(f"[WARNING] {kind_label} file not found: {explicit_path}")
+        return None
+
+    if allow_default and default_rel_path:
+        for cand in (
+            pkg_root / "data" / default_rel_path,
+            repo_root / "data" / default_rel_path,
+        ):
+            if cand.is_file():
+                return cand
+    return None
+
+
+def _load_external_values_file(file_path: Path) -> Dict[str, Any]:
+    """
+    Load external cross-section measurements from a whitespace-delimited text file.
+
+    Supported column layouts (ignoring '#' comments and an optional header row):
+      - 10 cols: t_center, pos, pos_stat, pos_syst, neg, neg_stat, neg_syst, tot, tot_stat, tot_syst
+      - 7 cols:  t_center, pos, pos_stat, neg, neg_stat, tot, tot_stat
+      - 4 cols:  t_center, tot, tot_stat, tot_syst
+      - 3 cols:  t_center, tot, tot_stat
+    """
+    import numpy as np
+
+    rows: List[List[float]] = []
+    for raw_line in file_path.read_text().splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        parts = line.replace(",", " ").split()
+        try:
+            vals = [float(p) for p in parts]
+        except ValueError:
+            # Skip a non-numeric header row
+            continue
+        rows.append(vals)
+
+    if not rows:
+        raise ValueError(f"No numeric rows found in external values file: {file_path}")
+
+    arr = np.atleast_2d(np.array(rows, dtype=float))
+    ncols = arr.shape[1]
+    if ncols == 10:
+        return {
+            "t": arr[:, 0].tolist(),
+            "pos": arr[:, 1].tolist(),
+            "pos_stat": arr[:, 2].tolist(),
+            "pos_syst": arr[:, 3].tolist(),
+            "neg": arr[:, 4].tolist(),
+            "neg_stat": arr[:, 5].tolist(),
+            "neg_syst": arr[:, 6].tolist(),
+            "tot": arr[:, 7].tolist(),
+            "tot_stat": arr[:, 8].tolist(),
+            "tot_syst": arr[:, 9].tolist(),
+        }
+    if ncols == 7:
+        zeros = [0.0] * arr.shape[0]
+        return {
+            "t": arr[:, 0].tolist(),
+            "pos": arr[:, 1].tolist(),
+            "pos_stat": arr[:, 2].tolist(),
+            "pos_syst": list(zeros),
+            "neg": arr[:, 3].tolist(),
+            "neg_stat": arr[:, 4].tolist(),
+            "neg_syst": list(zeros),
+            "tot": arr[:, 5].tolist(),
+            "tot_stat": arr[:, 6].tolist(),
+            "tot_syst": list(zeros),
+        }
+    if ncols in (3, 4):
+        zeros = [0.0] * arr.shape[0]
+        return {
+            "t": arr[:, 0].tolist(),
+            "pos": None,
+            "pos_stat": None,
+            "pos_syst": None,
+            "neg": None,
+            "neg_stat": None,
+            "neg_syst": None,
+            "tot": arr[:, 1].tolist(),
+            "tot_stat": arr[:, 2].tolist(),
+            "tot_syst": arr[:, 3].tolist() if ncols == 4 else zeros,
+        }
+    raise ValueError(f"Unsupported column count ({ncols}) in external values file: {file_path}")
+
+
 def plot_cross_section_vs_t(
     results: List[CrossSectionResult],
     output_dir: Path | str,
     formats: Tuple[str, ...] = ("png", "pdf"),
-    phase1_comparison: bool = True,
+    plot_external_values: Optional[bool] = None,
+    external_values_file: Optional[str] = None,
+    phase1_comparison: Optional[bool] = None,
+    plot_theoretical_model: bool = True,
+    theoretical_model_file: Optional[str] = None,
     theory_band_file: Optional[str] = None,
     style: Optional[str] = "default",
 ) -> List[Path]:
     """
     Plot differential cross-section dsigma/dt vs -t separated by reflectivity.
-    Overlays published Phase-1 PWA benchmarks and theoretical model bands.
+    Optionally overlays external published PWA measurements and theoretical model bands.
     Plots MCMC propagated posterior statistical uncertainties when available.
     """
     out_dir = Path(output_dir)
@@ -1076,142 +1186,115 @@ def plot_cross_section_vs_t(
     cs_tot = [r.cs_total for r in sorted_res]
 
     # Use MCMC propagated uncertainty if available, fallback to Minuit
-    has_mcmc_any = any(r.has_mcmc for r in sorted_res)
     cs_pos_err = [(r.cs_pos_mcmc_err if r.has_mcmc else r.cs_pos_err) for r in sorted_res]
     cs_neg_err = [(r.cs_neg_mcmc_err if r.has_mcmc else r.cs_neg_err) for r in sorted_res]
     cs_tot_err = [(r.cs_total_mcmc_err if r.has_mcmc else r.cs_total_err) for r in sorted_res]
 
     fig, ax = plt.subplots(figsize=(12, 6.5), dpi=300)
+    is_a2 = any("a2" in r.resonance.lower() for r in sorted_res)
 
-    # 1. Theoretical prediction band
-    th_file = theory_band_file
-    if not th_file or not Path(th_file).is_file():
-        candidates = [
-            Path(__file__).resolve().parent / "data" / "theory_pred" / "Bands_TMD_A2_cs.txt",
-            Path(__file__).resolve().parent.parent.parent / "data" / "theory_pred" / "Bands_TMD_A2_cs.txt",
-        ]
-        for cand in candidates:
-            if cand.is_file():
-                th_file = str(cand)
-                break
-
+    # 1. Theoretical prediction band (only loaded and plotted if plot_theoretical_model is True)
     th_data = None
-    if th_file and Path(th_file).is_file():
-        try:
-            th_data = np.loadtxt(th_file, skiprows=1)
-        except Exception as e:
-            print(f"[WARNING] Could not load theory band from {th_file}: {e}")
+    if plot_theoretical_model:
+        eff_model_file = theoretical_model_file if theoretical_model_file is not None else theory_band_file
+        th_file = _resolve_reference_data_file(
+            eff_model_file,
+            "theory_pred/Bands_TMD_A2_cs.txt",
+            allow_default=is_a2,
+            kind_label="Theoretical model",
+        )
+        if th_file is not None:
+            try:
+                th_data = np.loadtxt(th_file, skiprows=1)
+            except Exception as e:
+                print(f"[WARNING] Could not load theoretical model from {th_file}: {e}")
 
-    # 2. Overlay published Phase-1 benchmark values if requested and resonance is a2(1320)
-    has_phase1 = phase1_comparison and any("a2" in r.resonance.lower() for r in sorted_res)
-    if has_phase1:
+    # 2. External published measurements (only loaded and plotted if plot_external_values is True)
+    use_external = (
+        plot_external_values
+        if plot_external_values is not None
+        else (phase1_comparison if phase1_comparison is not None else True)
+    )
+    ext_data: Optional[Dict[str, Any]] = None
+    if use_external:
+        ext_file = _resolve_reference_data_file(
+            external_values_file,
+            "external_values/Phase1_A2_cs.txt",
+            allow_default=is_a2,
+            kind_label="External values",
+        )
+        if ext_file is not None:
+            try:
+                ext_data = _load_external_values_file(ext_file)
+            except Exception as e:
+                print(f"[WARNING] Could not load external values from {ext_file}: {e}")
+        elif not external_values_file and is_a2:
+            ext_data = {
+                "t": PHASE1_A2_TBIN_CENTERS,
+                "pos": PHASE1_A2_POS_REFL_VALS,
+                "pos_stat": PHASE1_A2_POS_REFL_STAT,
+                "pos_syst": PHASE1_A2_POS_REFL_SYST,
+                "neg": PHASE1_A2_NEG_REFL_VALS,
+                "neg_stat": PHASE1_A2_NEG_REFL_STAT,
+                "neg_syst": PHASE1_A2_NEG_REFL_SYST,
+                "tot": PHASE1_A2_TOTAL_VALS,
+                "tot_stat": PHASE1_A2_TOTAL_STAT,
+                "tot_syst": PHASE1_A2_TOTAL_SYST,
+            }
+
+    def _draw_stat_boxes(xs, vals, errs, color, alpha, box_half_w=0.007):
+        for xv, yv, ev in zip(xs, vals, errs):
+            ax.add_patch(
+                Rectangle(
+                    (xv - box_half_w, yv - ev),
+                    2 * box_half_w, 2 * ev,
+                    facecolor=color, edgecolor=color, alpha=alpha, linewidth=1, zorder=2,
+                )
+            )
+
+    has_external = ext_data is not None
+    if has_external:
         x_offset = 0.01
-        p1_x = [x - x_offset for x in PHASE1_A2_TBIN_CENTERS]
-        box_half_w = 0.007
+        ext_x = [x - x_offset for x in ext_data["t"]]
+        ext_series = [
+            (ext_data["tot"], ext_data["tot_stat"], ext_data["tot_syst"], "black", 0.15, "Total (Published PWA)"),
+        ]
+        if ext_data["pos"] is not None:
+            ext_series.append((ext_data["pos"], ext_data["pos_stat"], ext_data["pos_syst"], "red", 0.20, "Positive Reflectivity (Published PWA)"))
+        if ext_data["neg"] is not None:
+            ext_series.append((ext_data["neg"], ext_data["neg_stat"], ext_data["neg_syst"], "blue", 0.20, "Negative Reflectivity (Published PWA)"))
 
-        # Statistical uncertainties as shaded transparent boxes
-        for i, x in enumerate(p1_x):
-            rect_pos = Rectangle(
-                (x - box_half_w, PHASE1_A2_POS_REFL_VALS[i] - PHASE1_A2_POS_REFL_STAT[i]),
-                2 * box_half_w, 2 * PHASE1_A2_POS_REFL_STAT[i],
-                facecolor="red", edgecolor="red", alpha=0.20, linewidth=1, zorder=2
-            )
-            ax.add_patch(rect_pos)
-
-            rect_neg = Rectangle(
-                (x - box_half_w, PHASE1_A2_NEG_REFL_VALS[i] - PHASE1_A2_NEG_REFL_STAT[i]),
-                2 * box_half_w, 2 * PHASE1_A2_NEG_REFL_STAT[i],
-                facecolor="blue", edgecolor="blue", alpha=0.20, linewidth=1, zorder=2
-            )
-            ax.add_patch(rect_neg)
-
-            rect_tot = Rectangle(
-                (x - box_half_w, PHASE1_A2_TOTAL_VALS[i] - PHASE1_A2_TOTAL_STAT[i]),
-                2 * box_half_w, 2 * PHASE1_A2_TOTAL_STAT[i],
-                facecolor="black", edgecolor="black", alpha=0.15, linewidth=1, zorder=2
-            )
-            ax.add_patch(rect_tot)
-
-        # Published PWA central values (all circles)
-        ax.scatter(p1_x, PHASE1_A2_TOTAL_VALS, marker="o", color="black", label="Total (Published PWA)", zorder=3)
-        ax.scatter(p1_x, PHASE1_A2_POS_REFL_VALS, marker="o", color="red", label="Positive Reflectivity (Published PWA)", zorder=3)
-        ax.scatter(p1_x, PHASE1_A2_NEG_REFL_VALS, marker="o", color="blue", label="Negative Reflectivity (Published PWA)", zorder=3)
-
-        # Published PWA systematic uncertainties (open circles)
-        ax.errorbar(
-            p1_x, PHASE1_A2_TOTAL_VALS, yerr=PHASE1_A2_TOTAL_SYST,
-            fmt="o", mfc="none", mec="black", ecolor="black", capsize=3, linestyle="none", alpha=0.8, zorder=3
-        )
-        ax.errorbar(
-            p1_x, PHASE1_A2_POS_REFL_VALS, yerr=PHASE1_A2_POS_REFL_SYST,
-            fmt="o", mfc="none", mec="red", ecolor="red", capsize=3, linestyle="none", alpha=0.8, zorder=3
-        )
-        ax.errorbar(
-            p1_x, PHASE1_A2_NEG_REFL_VALS, yerr=PHASE1_A2_NEG_REFL_SYST,
-            fmt="o", mfc="none", mec="blue", ecolor="blue", capsize=3, linestyle="none", alpha=0.8, zorder=3
-        )
+        for vals, stat_e, syst_e, col, alph, lbl in ext_series:
+            _draw_stat_boxes(ext_x, vals, stat_e, col, alph)
+            ax.scatter(ext_x, vals, marker="o", color=col, label=lbl, zorder=3)
+            if syst_e and any(abs(s) > 0 for s in syst_e):
+                ax.errorbar(
+                    ext_x, vals, yerr=syst_e,
+                    fmt="o", mfc="none", mec=col, ecolor=col, capsize=3, linestyle="none", alpha=0.8, zorder=3,
+                )
 
     # 3. Current Extraction Points (inverted triangles with consistent uncertainty style)
-    curr_x = [x + (0.01 if has_phase1 else 0.0) for x in t_centers]
+    curr_x = [x + (0.01 if has_external else 0.0) for x in t_centers]
+    curr_series = [
+        (cs_tot, cs_tot_err, "black", 0.15, "Total (Moment Analysis)"),
+        (cs_pos, cs_pos_err, "red", 0.20, "Positive Reflectivity (Moment Analysis)"),
+        (cs_neg, cs_neg_err, "blue", 0.20, "Negative Reflectivity (Moment Analysis)"),
+    ]
 
-    if has_phase1:
-        # Match Phase-1 convention: statistical uncertainties as transparent boxes
-        for i, x in enumerate(curr_x):
-            rect_pos = Rectangle(
-                (x - box_half_w, cs_pos[i] - cs_pos_err[i]),
-                2 * box_half_w, 2 * cs_pos_err[i],
-                facecolor="red", edgecolor="red", alpha=0.20, linewidth=1, zorder=2
-            )
-            ax.add_patch(rect_pos)
-
-            rect_neg = Rectangle(
-                (x - box_half_w, cs_neg[i] - cs_neg_err[i]),
-                2 * box_half_w, 2 * cs_neg_err[i],
-                facecolor="blue", edgecolor="blue", alpha=0.20, linewidth=1, zorder=2
-            )
-            ax.add_patch(rect_neg)
-
-            rect_tot = Rectangle(
-                (x - box_half_w, cs_tot[i] - cs_tot_err[i]),
-                2 * box_half_w, 2 * cs_tot_err[i],
-                facecolor="black", edgecolor="black", alpha=0.15, linewidth=1, zorder=2
-            )
-            ax.add_patch(rect_tot)
-
-        ax.scatter(
-            curr_x, cs_tot,
-            marker="v", color="black",
-            label="Total (Moment Analysis)", zorder=5, alpha=0.85
-        )
-        ax.scatter(
-            curr_x, cs_pos,
-            marker="v", color="red",
-            label="Positive Reflectivity (Moment Analysis)", zorder=5, alpha=0.85
-        )
-        ax.scatter(
-            curr_x, cs_neg,
-            marker="v", color="blue",
-            label="Negative Reflectivity (Moment Analysis)", zorder=5, alpha=0.85
-        )
+    if has_external:
+        for vals, errs, col, alph, lbl in curr_series:
+            _draw_stat_boxes(curr_x, vals, errs, col, alph)
+            ax.scatter(curr_x, vals, marker="v", color=col, label=lbl, zorder=5, alpha=0.85)
     else:
-        ax.errorbar(
-            curr_x, cs_tot, yerr=cs_tot_err,
-            fmt="v", markersize=7, color="black", ecolor="black", capsize=3, elinewidth=1.6, alpha=0.85,
-            label="Total (Moment Analysis)", zorder=5
-        )
-        ax.errorbar(
-            curr_x, cs_pos, yerr=cs_pos_err,
-            fmt="v", markersize=7, color="red", ecolor="red", capsize=3, elinewidth=1.6, alpha=0.85,
-            label="Positive Reflectivity (Moment Analysis)", zorder=5
-        )
-        ax.errorbar(
-            curr_x, cs_neg, yerr=cs_neg_err,
-            fmt="v", markersize=7, color="blue", ecolor="blue", capsize=3, elinewidth=1.6, alpha=0.85,
-            label="Negative Reflectivity (Moment Analysis)", zorder=5
-        )
+        for vals, errs, col, _alph, lbl in curr_series:
+            ax.errorbar(
+                curr_x, vals, yerr=errs,
+                fmt="v", markersize=7, color=col, ecolor=col, capsize=3, elinewidth=1.6, alpha=0.85,
+                label=lbl, zorder=5,
+            )
 
     # 4. Theoretical Model Band (drawn with label matching notebook)
-    if th_data is not None:
+    if plot_theoretical_model and th_data is not None:
         t_th = th_data[:, 0]
         cs_min = th_data[:, 1]
         cs_max = th_data[:, 2] if th_data.shape[1] >= 3 else th_data[:, 1]
@@ -1224,9 +1307,9 @@ def plot_cross_section_vs_t(
 
     ax.set_xlabel(r"$-t$ ($\mathrm{GeV}^2$)", fontsize=16)
     ax.set_ylabel(r"$\frac{d\sigma}{dt}\ (\frac{\mu\mathrm{b}}{\mathrm{GeV}^2})$", fontsize=16)
-    max_t_extent = max(t_centers + (PHASE1_A2_TBIN_CENTERS if has_phase1 else []))
+    max_t_extent = max(t_centers + (ext_data["t"] if has_external else []))
     ax.set_xlim(0.08, max_t_extent + 0.12)
-    y_max = max(cs_tot + (PHASE1_A2_TOTAL_VALS if has_phase1 else [0.3])) * 1.35
+    y_max = max(cs_tot + (ext_data["tot"] if has_external else [0.3])) * 1.35
     ax.set_ylim(0, y_max)
     ax.legend(frameon=True, fontsize=11, loc="upper right")
 

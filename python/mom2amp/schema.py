@@ -455,7 +455,6 @@ class PlottingConfig:
     formats: List[str] = field(default_factory=lambda: ["png", "pdf"])
     style: str = "default"
     show_phase_ambiguity: bool = True
-    posterior_density_bands: bool = True
     distributions: bool = True
     moments_vs_t: bool = True
     moments_vs_t_sharey: bool = False
@@ -479,14 +478,24 @@ class CrossSectionConfig:
     delta_t: Optional[float] = None
     mass_limits: Tuple[float, float] = (0.8, 2.0)
     mass_bin_width: Optional[float] = None
-    theory_band_file: Optional[str] = None
-    phase1_comparison: bool = True
+    theoretical_model_file: Optional[str] = None
+    plot_theoretical_model: bool = True
+    external_values_file: Optional[str] = None
+    plot_external_values: bool = True
     mcmc_file: Optional[str] = None
     propagate_mcmc: bool = True
     has_kinematic: Optional[bool] = None
     has_barrier: Optional[bool] = None
     barrier_l: int = 2
     barrier_radius: float = 5.0677
+
+    @property
+    def theory_band_file(self) -> Optional[str]:
+        return self.theoretical_model_file
+
+    @property
+    def phase1_comparison(self) -> bool:
+        return self.plot_external_values
 
 
 @dataclass

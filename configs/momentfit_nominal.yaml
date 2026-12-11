@@ -13,19 +13,7 @@ stages:
   - export_covariance
   - moment_fit
   - plot
-
-# ------------------------------------------------------------------------------
-# Environment & Library Paths
-# ------------------------------------------------------------------------------
-environment:
-  pixi_manifest: "/d/home/septian/Moments2Amplitudes/pixi.toml"
-  moments_main_dir: "/d/grid17/septian/Moments-dev/Moments.Main"
-  mom2amp_dir: "/d/home/septian/Moments2Amplitudes"
-  etapi0_dir: "/d/home/septian/EtaPi0Analysis"
-  brufit_dir: "/d/grid17/septian/brufit_dev/brufit_negative"
-  root_sh: "/d/grid17/septian/root_v6-36-08_cuda_install/bin/thisroot.sh"
-  python_bin: "/d/home/septian/Moments2Amplitudes/.pixi/envs/default/bin/python"
-
+  
 # ------------------------------------------------------------------------------
 # Core Analysis & Kinematic Binning Configuration
 # ------------------------------------------------------------------------------

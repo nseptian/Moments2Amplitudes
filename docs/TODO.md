@@ -8,3 +8,7 @@
     - Multi-channel **K-matrix / P-vector** (e.g. coupled $\eta\pi$–$K\bar{K}$–$\eta'\pi$ or $\pi\pi$–$K\bar{K}$ S-wave and multi-pole D/P-wave fits)
     - **Chew–Mandelstam** analytic phase-space / dispersion functions
   - Export symbolic LaTeX equations from the same model AST into `fit_summary.md` / reports.
+
+## Documentation & Technical Manual
+
+- [ ] **Add examples** (end-to-end `momentfit` + `mom2amp` walkthroughs and figures in `docs/moments2amplitudes_technical_manual.tex`).

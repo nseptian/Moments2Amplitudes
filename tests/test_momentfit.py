@@ -616,7 +616,7 @@ class TestMomentFit(unittest.TestCase):
             )
 
     def test_pi0pi0_acceptance_config_sets_external_plot_source(self):
-        cfg = load_momentfit_config("configs/momentfit_pi0pi0_acceptance.yaml")
+        cfg = load_momentfit_config("configs/momentfit_pi0pi0.yaml")
         self.assertNotIn("linear_algebra", cfg.stages)
         self.assertFalse(cfg.plotting.plot_linear_algebra)
         self.assertFalse(cfg.plotting.plot_overlay)
@@ -1557,7 +1557,7 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
         run_dir.mkdir(parents=True, exist_ok=True)
 
         cfg_data = yaml.safe_load((root / "configs" / "momentfit_test.yaml").read_text(encoding="utf-8"))
-        cfg_data["environment"]["moments_main_dir"] = str(tmp / "moments_main")
+        cfg_data.setdefault("environment", {})["moments_main_dir"] = str(tmp / "moments_main")
         cfg_data["analysis"]["tbins"] = ["t010020"]
         cfg_data["analysis"]["max_l"] = [4]
         cfg_data["input_data"]["base_dir"] = str(tmp / "input_data")
