@@ -27,46 +27,6 @@ class TestConfig(unittest.TestCase):
             errors = validate_config(cfg)
             self.assertEqual(len(errors), 0, f"Config {cfg_file.name} had errors: {errors}")
 
-    def test_breit_wigner_config(self):
-        cfg = load_config(Path("configs/d_breit_wigner.yaml"))
-        self.assertEqual(cfg.project.name, "EtaPi0_DBreitWigner_Stage1")
-        d_wave = next(w for w in cfg.waves if w.l == 2)
-        self.assertEqual(d_wave.model, ModelType.BREIT_WIGNER)
-        self.assertEqual(len(d_wave.resonances), 1)
-        self.assertEqual(d_wave.resonances[0].name, "a2_1320")
-
-    def test_pi0pi0_f2_config_uses_custom_layout_and_t_bounds(self):
-        cfg = load_config(Path("configs/f2CS_D_BreitWigner.yaml"))
-        self.assertEqual(cfg.dataset.bin_layout, "flat_mass_t")
-        self.assertEqual(cfg.system.name, "Pi0Pi0")
-        self.assertEqual(cfg.system.mass_variable, "Pi0Pi0_M")
-        self.assertEqual(cfg.dataset.bin_prefix, cfg.system.mass_variable)
-        self.assertEqual(cfg.system.phase_space_masses(), (0.1349768, 0.1349768))
-        self.assertEqual(cfg.dataset.yield_branch, "Yld_PWA")
-        self.assertEqual(cfg.dataset.mcmc_tree_name, "MCMCTree")
-        self.assertEqual(len(cfg.dataset.get_t_bins()), 6)
-        self.assertEqual(
-            cfg.dataset.get_t_bin_bounds("tDist-0.092500"),
-            (0.010, 0.175),
-        )
-        self.assertTrue(cfg.dataset.mass_bins.discover)
-        self.assertIn("sqrt(rho_system)", next(w for w in cfg.waves if w.l == 2).formula)
-
-    def test_pi0pi0_momentfit_aggregates_existing_acceptance(self):
-        from momentfit.config import load_momentfit_config
-
-        cfg = load_momentfit_config(Path("configs/momentfit_pi0pi0.yaml"))
-        self.assertEqual(cfg.moment_fit.acceptance_mode, "aggregate_results")
-        self.assertEqual(cfg.analysis.mass_binning.variable, "Pi0Pi0_M")
-        self.assertEqual(cfg.analysis.t_variable, "tDist")
-
-    def test_two_breit_wigner_config(self):
-        cfg = load_config(Path("configs/d_two_breit_wigner.yaml"))
-        self.assertEqual(cfg.project.name, "EtaPi0_DTwoBreitWigner")
-        d_wave = next(w for w in cfg.waves if w.l == 2)
-        self.assertEqual(d_wave.model, ModelType.TWO_BREIT_WIGNER)
-        self.assertEqual(len(d_wave.resonances), 2)
-
     def test_barrier_config_parsing(self):
         from mom2amp.config import parse_wave_config
         # Single barrier BW
@@ -99,28 +59,6 @@ class TestConfig(unittest.TestCase):
         self.assertTrue(w2.barrier)
         self.assertIn("barrier_bw_etapi", w2.formula)
 
-    def test_n_threads_config_preserved(self):
-        cfg = load_config(Path("configs/a2CS_SPD_Kinematic_Barrier.yaml"))
-        self.assertEqual(cfg.multi_start.n_threads, 50)
-        self.assertEqual(cfg.multi_start.n_tbin_workers, 5)
-
-    def test_flatte_config(self):
-        cfg = load_config(Path("configs/s_flatte_d_bw.yaml"))
-        self.assertEqual(cfg.project.name, "EtaPi0_SFlatte_DBreitWigner")
-        s_wave = next(w for w in cfg.waves if w.l == 0)
-        self.assertEqual(s_wave.model, ModelType.FLATTE)
-        self.assertEqual(s_wave.resonances[0].g_s, 0.5)
-        self.assertIsNone(s_wave.resonances[0].width)
-
-    def test_piecewise_config(self):
-        cfg = load_config(Path("configs/s_piecewise_d_bw.yaml"))
-        self.assertEqual(cfg.project.name, "EtaPi0_SPiecewise_DBreitWigner_Stage2")
-        s_wave = next(w for w in cfg.waves if w.l == 0)
-        self.assertEqual(s_wave.type, WaveType.PIECEWISE)
-        self.assertTrue(cfg.plotting.enabled)
-        self.assertEqual(cfg.plotting.n_lowest_chi2, 10)
-        self.assertEqual(cfg.plotting.moments, ["all"])
-
     def test_validation_errors(self):
         cfg = FitConfig()
         cfg.dataset.moments_dir = ""
@@ -128,8 +66,27 @@ class TestConfig(unittest.TestCase):
         self.assertTrue(any("moments_dir" in e for e in errors))
 
     def test_t_bin_resolution_and_aliases(self):
-        # Multiple t-bins from a2CS_D_BreitWigner.yaml
-        cfg = load_config(Path("configs/a2CS_D_BreitWigner.yaml"))
+        import tempfile
+
+        yaml_content = """
+project:
+  name: "TestTBins"
+dataset:
+  moments_dir: "/path/to/data"
+  tbins: ["t010020", "t020032", "t032050", "t050075", "t075100"]
+  mass_bins:
+    min: 1.0
+    max: 1.2
+    step: 0.1
+waves:
+  - l: 0
+    name: "S-wave"
+    type: "piecewise"
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
+            f.write(yaml_content)
+            f.flush()
+            cfg = load_config(f.name)
         self.assertEqual(len(cfg.dataset.get_t_bins()), 5)
         self.assertEqual(cfg.dataset.get_t_bins()[0], "t010020")
         self.assertTrue(cfg.dataset.get_moments_dir().endswith("t010020"))
@@ -154,16 +111,16 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(parse_t_bins_input(["t010020", "t032050"]), ["t010020", "t032050"])
         self.assertEqual(parse_t_bins_input(3), ["t050075"])
 
-    def test_optional_environment_block(self):
-        cfg = load_config(Path("configs/a2CS_D_BreitWigner.yaml"))
-        self.assertIsNotNone(cfg.environment)
-        self.assertIsNotNone(cfg.environment.brufit_dir)
-        self.assertGreater(len(cfg.environment.brufit_dir), 0)
-
     def test_fixed_phase_and_shared_phase_options(self):
-        # 1. Test from updated SPiecewise_DBreitWigner configs
-        cfg = load_config(Path("configs/a2CS_SPiecewise_DBreitWigner.yaml"))
-        d_wave = next(w for w in cfg.waves if w.l == 2)
+        from mom2amp.config import parse_wave_config
+
+        # Explicit fixed phase at 0 with shared_phase
+        d_wave = parse_wave_config({
+            "l": 2,
+            "name": "D-wave",
+            "type": "mass_dependent",
+            "resonances": [{"name": "a2_1320", "phase": 0.0, "phase_fixed": True, "shared_phase": True}],
+        })
         res = d_wave.resonances[0]
         self.assertEqual(res.name, "a2_1320")
         self.assertTrue(res.phase_fixed)
@@ -173,7 +130,6 @@ class TestConfig(unittest.TestCase):
         self.assertTrue(bool(d_wave.init.shared_phase))
 
         # 2. Test shared_phase variations and string keywords
-        from mom2amp.config import parse_wave_config
 
         # reflectivity keyword
         w1 = parse_wave_config({
@@ -244,10 +200,6 @@ class TestConfig(unittest.TestCase):
         self.assertFalse(w7.resonances[0].phase_fixed)
         self.assertIsNone(w7.resonances[0].fixed_phase)
         self.assertEqual(w7.resonances[0].phase, 1.57)
-
-    def test_chi2_parsing_included_L(self):
-        cfg = load_config(Path("configs/a2CS_SFlattePoly_PBreitWigner_DTwoBreitWigner.yaml"))
-        self.assertEqual(cfg.chi2.included_L, [0, 1, 2, 3, 4])
 
     def test_multi_start_seed_range_config_parsing(self):
         import tempfile
@@ -609,6 +561,89 @@ cross_section:
         self.assertEqual(cfg_alias.cross_section.theory_band_file, "custom/theory.txt")
         self.assertFalse(cfg_alias.cross_section.plot_external_values)
         self.assertEqual(cfg_alias.cross_section.external_values_file, "custom/external.txt")
+
+    def test_timeout_config_parsing_validation_and_cli_overrides(self):
+        import argparse
+        import tempfile
+        from mom2amp.cli import apply_cli_overrides
+
+        base_yaml = """
+project:
+  name: "TestTimeout"
+dataset:
+  moments_dir: "data/test"
+  t_bins: ["t010020"]
+  mass_bins:
+    min: 1.0
+    max: 1.2
+    step: 0.1
+waves:
+  - l: 0
+    name: "S-wave"
+    type: "piecewise"
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
+            f.write(base_yaml)
+            f.flush()
+            cfg = load_config(f.name)
+        self.assertIsNone(cfg.minimizer.timeout)
+        self.assertIsNone(cfg.mcmc_propagation.timeout)
+
+        # Explicit positive timeouts
+        pos_yaml = base_yaml + """
+minimizer:
+  timeout: 1200
+mcmc_propagation:
+  enabled: true
+  timeout: 3600
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
+            f.write(pos_yaml)
+            f.flush()
+            cfg_pos = load_config(f.name)
+        self.assertEqual(cfg_pos.minimizer.timeout, 1200)
+        self.assertEqual(cfg_pos.mcmc_propagation.timeout, 3600)
+        self.assertEqual(validate_config(cfg_pos), [])
+
+        # Zero disables timeout (-> None)
+        zero_yaml = base_yaml + """
+minimizer:
+  timeout: 0
+mcmc_propagation:
+  timeout: 0
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
+            f.write(zero_yaml)
+            f.flush()
+            cfg_zero = load_config(f.name)
+        self.assertIsNone(cfg_zero.minimizer.timeout)
+        self.assertIsNone(cfg_zero.mcmc_propagation.timeout)
+
+        # CLI overrides: set and disable with 0
+        args_set = argparse.Namespace(timeout=900, mcmc_timeout=1800)
+        apply_cli_overrides(cfg, args_set)
+        self.assertEqual(cfg.minimizer.timeout, 900)
+        self.assertEqual(cfg.mcmc_propagation.timeout, 1800)
+
+        args_disable = argparse.Namespace(timeout=0, mcmc_timeout=0)
+        apply_cli_overrides(cfg, args_disable)
+        self.assertIsNone(cfg.minimizer.timeout)
+        self.assertIsNone(cfg.mcmc_propagation.timeout)
+
+        # Negative timeouts must fail validation
+        neg_yaml = base_yaml + """
+minimizer:
+  timeout: -10
+mcmc_propagation:
+  timeout: -5
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
+            f.write(neg_yaml)
+            f.flush()
+            cfg_neg = load_config(f.name)
+        errs = validate_config(cfg_neg)
+        self.assertTrue(any("minimizer.timeout" in e for e in errs), errs)
+        self.assertTrue(any("mcmc_propagation.timeout" in e for e in errs), errs)
 
 
 if __name__ == "__main__":

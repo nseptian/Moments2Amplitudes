@@ -272,6 +272,7 @@ minimizer:
   print_level: 0
   reject_at_limit: true      # Mark fit as not converged if any free parameter stops at its limit
   limit_tolerance: 1.0e-5    # Relative distance to [lower, upper] considered "at limit"
+  timeout: null              # Optional per-seed ROOT fit timeout in seconds (null/0 = unlimited)
 
 # Multi-Start Randomized Central Minimum Search
 multi_start:
@@ -342,6 +343,7 @@ mcmc_propagation:
   n_workers: 8
   output_file: "mcmc_propagation_spiecewise_results.root"
   log_dir: "logs_spiecewise/mcmc_fits"
+  timeout: null              # Optional per-worker MCMC propagation timeout in seconds (null/0 = unlimited)
 ```
 
 ---

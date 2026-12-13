@@ -90,6 +90,16 @@ def apply_cli_overrides(cfg: FitConfig, args: argparse.Namespace) -> None:
     if stride_arg is not None and getattr(cfg, "mcmc_propagation", None) is not None:
         cfg.mcmc_propagation.stride = stride_arg
 
+    timeout_arg = getattr(args, "timeout", None)
+    if timeout_arg is not None and getattr(cfg, "minimizer", None) is not None:
+        t_val = int(timeout_arg)
+        cfg.minimizer.timeout = None if t_val == 0 else t_val
+
+    mcmc_timeout_arg = getattr(args, "mcmc_timeout", None)
+    if mcmc_timeout_arg is not None and getattr(cfg, "mcmc_propagation", None) is not None:
+        mt_val = int(mcmc_timeout_arg)
+        cfg.mcmc_propagation.timeout = None if mt_val == 0 else mt_val
+
 
 def cmd_validate(args: argparse.Namespace) -> int:
     """Validate a YAML configuration file."""
@@ -136,7 +146,10 @@ def cmd_validate(args: argparse.Namespace) -> int:
     s_start, s_end = cfg.multi_start.get_seed_range()
     skip_str = ", skip_existing=True" if cfg.multi_start.skip_existing else ""
     print(f"  Multi-start:    {len(seeds)} trials (seeds {s_start}..{s_end}{skip_str}) on {threads_display} threads")
-    print(f"  MCMC Prop:      enabled={cfg.mcmc_propagation.enabled} ({cfg.mcmc_propagation.target_entries} entries on {cfg.mcmc_propagation.n_workers} workers)")
+    min_to_str = f"{cfg.minimizer.timeout}s" if cfg.minimizer.timeout is not None else "none (unlimited)"
+    mcmc_to_str = f"{cfg.mcmc_propagation.timeout}s" if cfg.mcmc_propagation.timeout is not None else "none (unlimited)"
+    print(f"  Minimizer:      {cfg.minimizer.algorithm} (seed timeout={min_to_str})")
+    print(f"  MCMC Prop:      enabled={cfg.mcmc_propagation.enabled} ({cfg.mcmc_propagation.target_entries} entries on {cfg.mcmc_propagation.n_workers} workers, timeout={mcmc_to_str})")
     brufit_disp = (
         (cfg.environment.brufit_dir if cfg.environment and cfg.environment.brufit_dir else None)
         or os.environ.get("BRUFIT", "not set (using system default)")
@@ -609,7 +622,11 @@ def cmd_compile(args: argparse.Namespace) -> int:
         return 0
 
     try:
-        ensure_aclic_updated(force=force)
+        compile_kwargs = {"force": force}
+        comp_timeout = getattr(args, "timeout", None)
+        if comp_timeout is not None:
+            compile_kwargs["timeout"] = float(comp_timeout)
+        ensure_aclic_updated(**compile_kwargs)
         return 0
     except Exception as e:
         print(f"[ERROR] Compilation failed: {e}")
@@ -659,6 +676,8 @@ def main():
     p_val.add_argument("--seed-end", dest="seed_end", type=int, default=None, help="Ending seed (inclusive)")
     p_val.add_argument("--skip-existing", dest="skip_existing", action="store_true", default=None, help="Skip seeds that have already completed in the output directory")
     p_val.add_argument("--no-skip-existing", dest="skip_existing", action="store_false", help="Force re-running existing seeds")
+    p_val.add_argument("--timeout", type=int, default=None, help="Per-seed ROOT fit timeout in seconds (0 disables timeout; default: from config or none)")
+    p_val.add_argument("--mcmc-timeout", dest="mcmc_timeout", type=int, default=None, help="Per-worker MCMC propagation timeout in seconds (0 disables timeout; default: from config or none)")
     _add_tbin_argument(p_val)
 
     # Fit (with optional --propagate)
@@ -672,6 +691,8 @@ def main():
     p_fit.add_argument("--no-skip-existing", dest="skip_existing", action="store_false", help="Force re-running existing seeds")
     p_fit.add_argument("--n-threads", type=int, default=None, help="Parallel worker threads per fit")
     p_fit.add_argument("--tbin-workers", type=int, default=None, help="Max concurrent t-bins running in parallel")
+    p_fit.add_argument("--timeout", type=int, default=None, help="Per-seed ROOT fit timeout in seconds (0 disables timeout; default: from config or none)")
+    p_fit.add_argument("--mcmc-timeout", dest="mcmc_timeout", type=int, default=None, help="Per-worker MCMC timeout in seconds with --propagate (0 disables timeout)")
     _add_run_dir_argument(p_fit, help_text="Run / output directory (supports {t_bin})")
     _add_tbin_argument(p_fit)
     p_fit.add_argument("--propagate", action="store_true", help="Also run MCMC uncertainty propagation after fit convergence")
@@ -691,6 +712,7 @@ def main():
     p_prop.add_argument("--tbin-workers", type=int, default=None, help="Max concurrent t-bins running in parallel")
     p_prop.add_argument("--target-entries", "--max-entries", dest="target_entries", type=int, default=None, help="Target number of posterior entries to propagate")
     p_prop.add_argument("--stride", type=int, default=None, help="MCMC thinning stride override (default: automatically calculated to span chain for target_entries)")
+    p_prop.add_argument("--timeout", dest="mcmc_timeout", type=int, default=None, help="Per-worker MCMC propagation timeout in seconds (0 disables timeout; default: from config or none)")
     p_prop.add_argument("--output-file", type=str, default=None, help="Output merged ROOT file")
     _add_run_dir_argument(p_prop, help_text="Run directory")
     _add_tbin_argument(p_prop)
@@ -752,6 +774,7 @@ def main():
     p_comp.add_argument("--clean", action="store_true", help="Clean stale ACLiC build artifacts before compiling")
     p_comp.add_argument("--force", "-f", action="store_true", help="Force unconditional recompilation")
     p_comp.add_argument("--check", action="store_true", help="Only check if libraries are up-to-date without compiling")
+    p_comp.add_argument("--timeout", type=float, default=None, help="Compilation/lock timeout in seconds (default: 300)")
 
     args = parser.parse_args()
     if not args.command:

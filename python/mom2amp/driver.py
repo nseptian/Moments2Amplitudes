@@ -1466,6 +1466,9 @@ def run_multi_start(
 
     seed_desc = f"{seeds[0]}-{seeds[-1]}" if seeds else "none"
     header_tag = f" {tag}" if tag else ""
+    raw_seed_timeout = getattr(config.minimizer, "timeout", None) if config and hasattr(config, "minimizer") else None
+    seed_timeout = int(raw_seed_timeout) if (raw_seed_timeout is not None and raw_seed_timeout > 0) else None
+    timeout_desc = f"{seed_timeout}s" if seed_timeout is not None else "none (unlimited)"
     print(f"\n=======================================================")
     print(f" Moments2Amplitudes Multi-Start Fit{header_tag}")
     print(f" Project:      {config.project.name}")
@@ -1473,6 +1476,7 @@ def run_multi_start(
         print(f" t-Bin:        {config.dataset.t_bin}")
     print(f" Total Trials: {starts} (Seed range: {seed_desc})")
     print(f" Threads:      {threads}")
+    print(f" Seed Timeout: {timeout_desc}")
     print(f" Run Dir:      {rundir.root}")
     print(f"=======================================================\n")
 
@@ -1509,9 +1513,6 @@ def run_multi_start(
             except Exception:
                 pass
 
-        seed_timeout = getattr(config.minimizer, "timeout", None) if config and hasattr(config, "minimizer") else None
-        if seed_timeout is None:
-            seed_timeout = 600
         ret_code, output = execute_root_command(
             macro_path,
             ("single", seed_val, 0, -1, str(rundir.fit_starts_dir), ""),
@@ -1926,6 +1927,7 @@ def run_mcmc_propagation(
     output_file: Optional[str] = None,
     run_dir: Optional[str] = None,
     tag: str = "",
+    timeout: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Run parallel MCMC posterior uncertainty propagation across workers and merge with hadd.
@@ -2004,6 +2006,9 @@ def run_mcmc_propagation(
     worker_outputs: List[str] = []
     import concurrent.futures
 
+    raw_mcmc_timeout = timeout if timeout is not None else (getattr(config.mcmc_propagation, "timeout", None) if hasattr(config, "mcmc_propagation") else None)
+    eff_mcmc_timeout = int(raw_mcmc_timeout) if (raw_mcmc_timeout is not None and raw_mcmc_timeout > 0) else None
+
     def run_worker_task(w_info: Tuple[int, int, int]) -> Dict[str, Any]:
         wid, wstart, wend = w_info
         log_f = rundir.get_mcmc_worker_log_file(wid)
@@ -2012,6 +2017,7 @@ def run_mcmc_propagation(
             ("mcmc", wid, wstart, wend, str(rundir.mcmc_workers_dir), str(best_params_file), eff_stride),
             log_f,
             config,
+            timeout=eff_mcmc_timeout,
         )
         out_root = str(rundir.mcmc_workers_dir / f"mcmc_worker_{wid}.root")
         n_draws = wend - wstart
@@ -2076,6 +2082,7 @@ def run_mcmc_propagation_tbins(
     output_file: Optional[str] = None,
     run_dir: Optional[str] = None,
     n_tbin_workers: Optional[int] = None,
+    timeout: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Run parallel MCMC posterior uncertainty propagation concurrently across multiple t-bins.
@@ -2097,6 +2104,7 @@ def run_mcmc_propagation_tbins(
             auto_stride=auto_stride,
             output_file=output_file,
             run_dir=run_dir,
+            timeout=timeout,
         )
 
     # Ensure C++ ACLiC shared libraries are compiled before MCMC workers start
@@ -2156,6 +2164,7 @@ def run_mcmc_propagation_tbins(
             output_file=t_outfile,
             run_dir=str(t_rundir.root),
             tag=f"[{t_name}]",
+            timeout=timeout,
         )
         res["t_bin"] = t_name
         return res

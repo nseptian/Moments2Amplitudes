@@ -360,6 +360,7 @@ class MinimizerConfig:
     print_level: int = 0
     reject_at_limit: bool = True
     limit_tolerance: float = 1.0e-5
+    timeout: Optional[int] = None
 
 
 def parse_seed_range(val: Any) -> Optional[Tuple[int, int]]:
@@ -509,6 +510,7 @@ class MCMCPropagationConfig:
     n_tbin_workers: Optional[int] = None
     output_file: str = "mcmc_propagation_results.root"
     log_dir: str = "logs_mcmc"
+    timeout: Optional[int] = None
 
     @property
     def max_entries(self) -> int:

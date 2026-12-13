@@ -655,7 +655,14 @@ def load_config(file_path: Union[str, Path]) -> FitConfig:
         waves.append(parse_wave_config(w))
 
     # Minimizer
+    def _parse_optional_timeout(raw_val: Any) -> Optional[int]:
+        if raw_val is None or isinstance(raw_val, bool):
+            return None
+        parsed = int(raw_val)
+        return None if parsed == 0 else parsed
+
     min_dict = data.get("minimizer", {})
+    min_timeout = _parse_optional_timeout(min_dict.get("timeout"))
     minimizer = MinimizerConfig(
         algorithm=min_dict.get("algorithm", "Minuit2"),
         strategy=int(min_dict.get("strategy", 1)),
@@ -665,6 +672,7 @@ def load_config(file_path: Union[str, Path]) -> FitConfig:
         print_level=int(min_dict.get("print_level", 0)),
         reject_at_limit=bool(min_dict.get("reject_at_limit", True)),
         limit_tolerance=float(min_dict.get("limit_tolerance", 1.0e-5)),
+        timeout=min_timeout,
     )
 
     # MultiStart
@@ -740,6 +748,7 @@ def load_config(file_path: Union[str, Path]) -> FitConfig:
     target_entries_val = mcmc_dict.get("target_entries", mcmc_dict.get("max_entries", 200))
     stride_val = mcmc_dict.get("stride")
     stride_parsed = int(stride_val) if stride_val is not None else None
+    mcmc_timeout = _parse_optional_timeout(mcmc_dict.get("timeout"))
     mcmc_propagation = MCMCPropagationConfig(
         enabled=bool(mcmc_dict.get("enabled", False)),
         mcmc_tree_path=mcmc_dict.get("mcmc_tree_path", ""),
@@ -750,6 +759,7 @@ def load_config(file_path: Union[str, Path]) -> FitConfig:
         n_tbin_workers=n_tbin_workers_mcmc,
         output_file=mcmc_dict.get("output_file", "mcmc_propagation_results.root"),
         log_dir=mcmc_dict.get("log_dir", "logs_mcmc"),
+        timeout=mcmc_timeout,
     )
 
     # CrossSection
@@ -974,6 +984,10 @@ def validate_config(config: FitConfig) -> List[str]:
                                 f"Wave L={wave.l} resonance '{res.name}' gaussian_constraints['{pk}'] values must be numeric."
                             )
 
+    # Minimizer validation
+    if config.minimizer.timeout is not None and config.minimizer.timeout < 0:
+        errors.append("minimizer.timeout must be >= 0 (use 0 or null to disable timeout).")
+
     # MultiStart validation
     if config.multi_start.enabled:
         if config.multi_start.n_starts < 1:
@@ -986,6 +1000,8 @@ def validate_config(config: FitConfig) -> List[str]:
             errors.append(f"Invalid multi_start seed configuration: {e}")
 
     # MCMC validation
+    if config.mcmc_propagation.timeout is not None and config.mcmc_propagation.timeout < 0:
+        errors.append("mcmc_propagation.timeout must be >= 0 (use 0 or null to disable timeout).")
     if config.mcmc_propagation.enabled:
         if config.mcmc_propagation.burn_in < 0:
             errors.append("mcmc_propagation burn_in must be non-negative.")
