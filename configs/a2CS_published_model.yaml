@@ -77,8 +77,8 @@ waves:
         mass_limits: [1.20, 1.45]
         width_limits: [0.05, 0.25]
         phase: 0.0
-        phase_fixed: false      # General phase set to 0.0 to fix as reference
-        shared_phase: false     # Shared phase among waves in the same reflectivity
+        phase_fixed: true      # General phase set to 0.0 to fix as reference
+        shared_phase: true     # Shared phase among waves in the same reflectivity
         gaussian_constraints:
           mass: [1.3182, 0.0006]  # PDG 2022: 1.3183 +- 0.0006 GeV
           width: [0.1111, 0.0306] # PDG 2022: 0.107 +- 0.005 GeV
@@ -94,6 +94,16 @@ waves:
         shared_phase: true     # Shared phase among waves in the same reflectivity
     init:
       strategy: "random"
+      magnitude:
+        strategy: "random"
+        min: 0.0
+        max: 200.0
+      phase:
+        strategy: "random"
+        min: -3.14159265
+        max: 3.14159265
+        value: 0.0
+        fixed: false
 
 minimizer:
   algorithm: "Minuit2"
