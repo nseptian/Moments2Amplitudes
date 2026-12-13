@@ -14,7 +14,7 @@ system:
       mass: 0.1349768
 
 dataset:
-  moments_dir: "/d/grid17/septian/ForNizar/data_sectorCut"
+  moments_dir: "/home/nseptian/work/pi0pi0_moments/ForNizar/data_sectorCut"
   t_bins:
     - "tDist-0.092500"
     - "tDist-0.257500"
@@ -114,7 +114,7 @@ multi_start:
 mcmc_propagation:
   enabled: false
   burn_in: 0
-  target_entries: 1000
+  target_entries: 200
   n_workers: 8
   n_tbin_workers: 6
   output_file: "mcmc_propagation_f2CS_spiecewise_dbw_vanhovecut_results.root"

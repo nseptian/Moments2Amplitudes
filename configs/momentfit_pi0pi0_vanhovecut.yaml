@@ -21,20 +21,19 @@ analysis:
     min: 0.28
     max: 2.0
     n_bins: 50
-    digits: 4
+    digits: 4 
 
 moment_fit:
   acceptance_mode: "aggregate_results"
-  acceptance_source_dir: "/d/grid17/septian/ForNizar/data_sectorCut/"
-  acceptance_output_file: "/d/grid17/septian/ForNizar/data_sectorCut/acceptance.root"
-  calculate_acceptance: "/d/grid17/septian/Moments2Amplitudes/macros/CalculateAcceptance.C"
+  acceptance_source_dir: "/home/nseptian/work/pi0pi0_moments/ForNizar/data_sectorCut"
+  acceptance_output_file: "/home/nseptian/work/pi0pi0_moments/ForNizar/data_sectorCut/acceptance.root"
 
 plotting:
-  output_dir: "/d/grid17/septian/Moments2Amplitudes/plots/momentfit_pi0pi0"
+  output_dir: "/home/nseptian/work/Moments2Amplitudes/plots/momentfit_pi0pi0"
   plot_linear_algebra: false
   plot_mcmc: true
   plot_overlay: false
-  mcmc_results_dir: "/d/grid17/septian/ForNizar/data_sectorCut/"
+  mcmc_results_dir: "/home/nseptian/work/pi0pi0_moments/ForNizar/data_sectorCut/"
   mcmc_results_layout: "flat_mass_t"
   mcmc_results_filename: "ResultsBruMcmcCovariance.root"
   mcmc_tree_name: "MCMCTree"
