@@ -40,6 +40,14 @@ logs_*/
 *.pdf
 *.png
 
+# LaTeX build artifacts
+*.aux
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+
 # Temporary files
 *.tmp
 *.swp

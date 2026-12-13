@@ -11,4 +11,4 @@
 
 ## Documentation & Technical Manual
 
-- [ ] **Add examples** (end-to-end `momentfit` + `mom2amp` walkthroughs and figures in `docs/moments2amplitudes_technical_manual.tex`).
+- [ ] **Add examples** (end-to-end `momentfit` + `mom2amp` walkthroughs and figures in `docs/moments2amplitudes_technical_notes.tex`).
