@@ -1,5 +1,6 @@
 # Moments2Amplitudes
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![DeepWiki](https://img.shields.io/badge/DeepWiki-nseptian%2FMoments2Amplitudes-blue)](https://deepwiki.com/nseptian/Moments2Amplitudes)
 
 An end-to-end **moment analysis and mass-dependent partial-wave amplitude modelling framework** uniting acceptance-corrected **moment estimation (`momentfit`)** with **amplitude fitting from moments (`mom2amp`)**.
@@ -168,3 +169,9 @@ pixi run test
 ## References
 - D. Glazier, [BruFit (`dglazier/brufit`)](https://github.com/dglazier/brufit) — For MCMC moments estimation
 - B. Grube, [Moments (`bgrube/Moments`)](https://github.com/bgrube/Moments) — Linear algebra method for acceptance-corrected angular moments
+
+---
+
+## License
+
+This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
