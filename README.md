@@ -1,6 +1,6 @@
 # Moments2Amplitudes
 
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/nseptian/Moments2Amplitudes)
+[![DeepWiki](https://img.shields.io/badge/DeepWiki-nseptian%2FMoments2Amplitudes-blue)](https://deepwiki.com/nseptian/Moments2Amplitudes)
 
 An end-to-end **moment analysis and mass-dependent partial-wave amplitude modelling framework** uniting acceptance-corrected **moment estimation (`momentfit`)** with **amplitude fitting from moments (`mom2amp`)**.
 
