@@ -215,7 +215,7 @@ class DiagnosticsConfig:
     min_ess_threshold: Optional[float] = None  # Optional floor on worst-moment ESS (None disables; use mean ESS)
     auto_retry: bool = False
     max_retries: int = 2
-    max_retry_iters: int = 200000
+    max_retry_iters: Optional[int] = None
     burnin_fraction: float = 0.10
     low_acceptance_threshold: float = 0.03
     gibbs_low_acceptance_threshold: float = 0.12
@@ -610,8 +610,8 @@ def validate_momentfit_config(cfg: MomentFitConfig, check_files: bool = True) ->
         diag_cfg = cfg.moment_fit.diagnostics
         if diag_cfg.ess_metric not in ("mean", "min"):
             errors.append(f"diagnostics.ess_metric must be 'mean' or 'min', got '{diag_cfg.ess_metric}'.")
-        if diag_cfg.max_retry_iters <= 0:
-            errors.append(f"diagnostics.max_retry_iters must be > 0, got {diag_cfg.max_retry_iters}.")
+        if diag_cfg.max_retry_iters is not None and diag_cfg.max_retry_iters <= 0:
+            errors.append(f"diagnostics.max_retry_iters must be > 0 (or null), got {diag_cfg.max_retry_iters}.")
         if not (0.0 <= diag_cfg.burnin_fraction < 0.5):
             errors.append(f"diagnostics.burnin_fraction must be in [0.0, 0.5), got {diag_cfg.burnin_fraction}.")
         if not (0.0 < diag_cfg.low_acceptance_threshold < diag_cfg.high_acceptance_threshold <= 1.0):

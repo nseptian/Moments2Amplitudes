@@ -54,7 +54,7 @@ def build_mcmc_and_diagnostics_flags(
         "--use-covariance" if mcmc_cfg.use_covariance else "--no-use-covariance",
         "--set-init-value" if mcmc_cfg.set_init_value else "--no-set-init-value",
         "--gj-frame" if mcmc_cfg.use_gj_frame else "--hel-frame",
-        "--max-retry-iters", str(diag_cfg.max_retry_iters),
+        *(["--max-retry-iters", str(diag_cfg.max_retry_iters)] if diag_cfg.max_retry_iters else []),
         "--burnin-fraction", str(diag_cfg.burnin_fraction),
         "--low-acceptance-threshold", str(diag_cfg.low_acceptance_threshold),
         "--gibbs-low-acceptance-threshold", str(diag_cfg.gibbs_low_acceptance_threshold),
@@ -216,7 +216,8 @@ def run_stage3(
     print(f" Init Scale / Step:  {cfg.moment_fit.mcmc.init_scale} / {cfg.moment_fit.mcmc.step}")
     print(f" Tuning / Neg PDF:   {cfg.moment_fit.mcmc.use_tuning} ({cfg.moment_fit.mcmc.tune_mode}) / {cfg.moment_fit.mcmc.allow_negative_pdf}")
     print(f" Fixed Covariance:   {cfg.moment_fit.mcmc.fixed_covariance} (Recondition retries: {cfg.moment_fit.diagnostics.recondition_covariance})")
-    print(f" Auto-Retry Loop:    {cfg.moment_fit.diagnostics.auto_retry} (ESS >= {cfg.moment_fit.diagnostics.ess_threshold}, max_iters={cfg.moment_fit.diagnostics.max_retry_iters})")
+    max_iters_label = cfg.moment_fit.diagnostics.max_retry_iters or "unbounded"
+    print(f" Auto-Retry Loop:    {cfg.moment_fit.diagnostics.auto_retry} (ESS >= {cfg.moment_fit.diagnostics.ess_threshold}, max_iters={max_iters_label})")
     print(f" Script:             {cfg.moment_fit.run_script}")
     print("=" * 70 + "\n")
 

@@ -58,7 +58,7 @@ SET_INIT_VALUE=true
 USE_GJ_FRAME=true
 NUM_CPU=1
 MCMC_SEED=111
-MAX_RETRY_ITERS=200000
+MAX_RETRY_ITERS=0
 BURNIN_FRACTION=0.10
 LOW_ACC_THRESH=0.03
 GIBBS_LOW_ACC_THRESH=0.12
@@ -171,7 +171,7 @@ Options:
   --gj-frame / --hel-frame        Decay frame (default: --gj-frame).
   --num-cpu <int>                 RooFit NumCPU per job (default: 1).
   --seed <int>                    gRandom RNG seed (default: 111).
-  --max-retry-iters <int>         Retry MCMC iteration cap (default: 200000).
+  --max-retry-iters <int>         Optional retry MCMC iteration cap (default: 0 = unbounded).
   --burnin-fraction <float>       Retry burn-in fraction of iterations (default: 0.10).
   --recondition-covariance / --no-recondition-covariance  Opt-in empirical covariance reconditioning (default: false).
   --calculate-acceptance [path]   Run acceptance calculation directly (with optional macro path).

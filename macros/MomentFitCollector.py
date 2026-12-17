@@ -36,15 +36,17 @@ from datetime import datetime
 
 # Default maximum concurrent jobs: half of available CPUs
 DEFAULT_MAX_PARALLEL = max(1, (os.cpu_count() or 2) // 2)
-MAX_RETRY_ITERS = 200000
+MAX_RETRY_ITERS = 0  # 0/None = unbounded (scale freely from tau and ESS)
 
 
-def _scale_retry_iters(current_iters: int, factor: float, floor_iters: int = 12000, max_iters: int = MAX_RETRY_ITERS) -> int:
-    """Increase MCMC iteration count monotonically toward max_iters."""
-    if current_iters >= max_iters:
+def _scale_retry_iters(current_iters: int, factor: float, floor_iters: int = 12000, max_iters: int | None = None) -> int:
+    """Increase MCMC iteration count monotonically (optionally capped by max_iters if > 0)."""
+    has_cap = max_iters is not None and max_iters > 0
+    if has_cap and current_iters >= max_iters:
         return current_iters
     scaled = int(round((current_iters * factor) / 1000.0) * 1000)
-    return min(max_iters, max(floor_iters, current_iters + 1000, scaled))
+    target = max(floor_iters, current_iters + 1000, scaled)
+    return min(max_iters, target) if has_cap else target
 
 
 def recommend_low_ess_params(
@@ -57,11 +59,12 @@ def recommend_low_ess_params(
     mean_tau: float | None,
     bin_acceptance: float | None,
     metric_name: str = "mean",
-    max_iters: int = MAX_RETRY_ITERS,
+    max_iters: int | None = None,
     bin_gibbs: int = 0,
     low_acceptance_threshold: float = 0.03,
     gibbs_low_acceptance_threshold: float = 0.12,
     high_acceptance_threshold: float = 0.35,
+    max_stepup_factor: float = 5.0,
 ) -> tuple[float, float, int, str]:
     """Compute retry (scale, step, iters, reason) for a converged bin with low ESS."""
     eff_post_samples = max(100, bin_iters - burn_in)
@@ -82,10 +85,13 @@ def recommend_low_ess_params(
     tau_ref = mean_tau if (mean_tau is not None and mean_tau > 1.0) else (eff_post_samples / max(1.0, eval_ess))
     needed_post = tau_ref * ess_threshold * 1.25
     needed_iters = int(round((burn_in + needed_post) / 1000.0) * 1000)
-    if bin_iters >= max_iters:
+    has_cap = max_iters is not None and max_iters > 0
+    if has_cap and bin_iters >= max_iters:
         rec_iters = bin_iters
     else:
-        rec_iters = min(max_iters, max(12000, needed_iters))
+        max_jump = int(round((max(12000, bin_iters) * max_stepup_factor) / 1000.0) * 1000)
+        target_iters = min(max_jump, max(12000, needed_iters))
+        rec_iters = min(max_iters, target_iters) if has_cap else target_iters
         if rec_iters <= bin_iters:
             rec_iters = _scale_retry_iters(bin_iters, factor=1.5, floor_iters=12000, max_iters=max_iters)
     rec_step = bin_step
@@ -117,16 +123,25 @@ def recommend_retry_gibbs_block_size(
     bin_acceptance: float | None,
     failure_type: str,
     gibbs_activation_acceptance: float = 0.05,
+    mean_tau: float | None = None,
+    gibbs_activation_tau: float = 500.0,
 ) -> int:
-    """Enable or refine blocked Gibbs updates when global covariance proposals accept poorly or stall."""
+    """Enable or refine blocked Gibbs updates when global covariance proposals accept poorly, have high tau, or stall."""
     if bin_gibbs > 0:
         if failure_type == "STUCK_COVARIANCE" or (bin_acceptance is not None and bin_acceptance < 0.02):
             return max(4, min(bin_gibbs, max(4, bin_gibbs // 2)))
         return bin_gibbs
 
+    high_tau_trigger = (
+        failure_type in ("LOW_ESS", "ZOMBIE_ROOT", "CORRUPT_ROOT", "FAILED_OTHER")
+        and max_l >= 6
+        and mean_tau is not None
+        and mean_tau > gibbs_activation_tau
+    )
     needs_gibbs = (
         failure_type == "STUCK_COVARIANCE"
         or (max_l >= 8 and failure_type in ("LOW_ESS", "ZOMBIE_ROOT", "CORRUPT_ROOT", "FAILED_OTHER"))
+        or high_tau_trigger
         or (
             failure_type in ("LOW_ESS", "ZOMBIE_ROOT", "CORRUPT_ROOT", "FAILED_OTHER")
             and bin_acceptance is not None
@@ -2349,6 +2364,7 @@ def evaluate_tbin(
                 bin_acceptance=bin_acceptance,
                 failure_type=failure_type,
                 gibbs_activation_acceptance=gibbs_activation_acceptance,
+                mean_tau=mean_tau,
             )
         )
         rec_burnin = burn_in if is_successful else compute_retry_burnin(burn_in, rec_iters, burnin_fraction)
@@ -2755,7 +2771,10 @@ def generate_retry_script(
         "# ==============================================================================",
         "set -e",
         "",
-        "# 1. Setup BruFit & Analysis Environment (skip if already set up)",
+        "# 1. Setup BruFit & Analysis Environment",
+        f'if [ -f "{os.path.join(repo_root, "scripts/pixi_activate_py312.sh")}" ]; then',
+        f'    source "{os.path.join(repo_root, "scripts/pixi_activate_py312.sh")}"',
+        'fi',
         'if [ -z "$BRUFIT" ]; then',
         f'    if [ -f "{os.path.join(repo_root, ".env")}" ]; then',
         f'        set -a && source "{os.path.join(repo_root, ".env")}" && set +a',
