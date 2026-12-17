@@ -289,7 +289,11 @@ def _resolve_source_cov_dir(base_cov_dir: str, tbin_name: str, max_l: int) -> st
         return cand if os.path.isdir(cand) else ""
     if tbin_name in base_cov_dir:
         return base_cov_dir.rstrip("/")
-    return os.path.join(base_cov_dir, tbin_name, f"All.maxL_{max_l}")
+    cand_with_maxl = os.path.join(base_cov_dir, tbin_name, f"All.maxL_{max_l}")
+    cand_tbin_only = os.path.join(base_cov_dir, tbin_name)
+    if os.path.isdir(cand_with_maxl) or not os.path.isdir(cand_tbin_only):
+        return cand_with_maxl
+    return cand_tbin_only
 
 
 def recondition_covariance_for_bin(

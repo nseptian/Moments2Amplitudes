@@ -442,8 +442,10 @@ def _build_collector_command(
         cmd.extend(["--macro-path", macro_path])
     elif cfg and hasattr(cfg.moment_fit, "macro_path"):
         cmd.extend(["--macro-path", cfg.moment_fit.macro_path])
-    if cfg and hasattr(cfg, "linear_algebra") and getattr(cfg.linear_algebra, "output_base_dir", None):
-        cmd.extend(["--cov-dir", cfg.linear_algebra.output_base_dir])
+    if cfg and hasattr(cfg, "linear_algebra"):
+        cov_dir = cfg.linear_algebra.get_cov_dir(l_val, cfg.analysis.beam_pol_label) if l_val is not None else cfg.linear_algebra.output_base_dir
+        if cov_dir:
+            cmd.extend(["--cov-dir", cov_dir])
     if cfg and hasattr(cfg.moment_fit, "data"):
         data_cfg = cfg.moment_fit.data
         if getattr(data_cfg, "base_dir", None):

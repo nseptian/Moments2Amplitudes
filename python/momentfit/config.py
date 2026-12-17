@@ -128,9 +128,28 @@ class LinearAlgebraConfig:
     calc_acc_ps_moments: bool = False
     openmp_threads: int = 4
     max_parallel_workers: int = 4
+    output_dir_template: Optional[str] = None
+    _m_min: float = 0.0
+    _m_max: float = 0.0
 
     def get_output_dir(self, tbin: str, max_l: int, beam_pol_label: str = "All") -> str:
+        if self.output_dir_template:
+            tag_min = int(round(self._m_min * 100))
+            tag_max = int(round(self._m_max * 100))
+            return self.output_dir_template.format(
+                tbin=tbin,
+                maxL=max_l,
+                beam_pol_label=beam_pol_label,
+                tag_min=tag_min,
+                tag_max=tag_max,
+            ).rstrip("/")
         return f"{self.output_base_dir}/{tbin}/{beam_pol_label}.maxL_{max_l}"
+
+    def get_cov_dir(self, max_l: int, beam_pol_label: str = "All") -> str:
+        if self.output_dir_template and "{tbin}" in self.output_dir_template:
+            sample = self.get_output_dir("__TBIN__", max_l, beam_pol_label)
+            return str(Path(sample).parent)
+        return self.output_base_dir
 
 
 @dataclass
@@ -331,8 +350,20 @@ class PlottingConfig:
     grid: bool = True                 # Multi-panel overview grid plots
     max_parallel_workers: int = 20  # Parallel t-bin/Lmax plot jobs
     style: str = "default"
+    output_dir_template: Optional[str] = None
+    _m_min: float = 0.0
+    _m_max: float = 0.0
 
     def get_output_dir(self, tbin: str, max_l: int) -> str:
+        if self.output_dir_template:
+            tag_min = int(round(self._m_min * 100))
+            tag_max = int(round(self._m_max * 100))
+            return self.output_dir_template.format(
+                tbin=tbin,
+                maxL=max_l,
+                tag_min=tag_min,
+                tag_max=tag_max,
+            ).rstrip("/")
         return f"{self.output_dir}/{tbin}/maxL_{max_l}"
 
 
@@ -444,6 +475,8 @@ def load_momentfit_config(config_path: Union[str, Path]) -> MomentFitConfig:
         cfg.input_data = _parse_dict_to_dataclass(InputDataConfig, data["input_data"])
     if "linear_algebra" in data:
         cfg.linear_algebra = _parse_dict_to_dataclass(LinearAlgebraConfig, data["linear_algebra"])
+    cfg.linear_algebra._m_min = cfg.analysis.mass_binning.min
+    cfg.linear_algebra._m_max = cfg.analysis.mass_binning.max
     if "export_covariance" in data:
         cfg.export_covariance = _parse_dict_to_dataclass(ExportCovarianceConfig, data["export_covariance"])
     if "moment_fit" in data:
@@ -473,6 +506,8 @@ def load_momentfit_config(config_path: Union[str, Path]) -> MomentFitConfig:
                 setattr(cfg.moment_fit, k, v)
     if "plotting" in data:
         cfg.plotting = _parse_dict_to_dataclass(PlottingConfig, data["plotting"])
+    cfg.plotting._m_min = cfg.analysis.mass_binning.min
+    cfg.plotting._m_max = cfg.analysis.mass_binning.max
 
     return cfg
 

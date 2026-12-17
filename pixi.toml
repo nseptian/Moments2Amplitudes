@@ -9,6 +9,7 @@ version = "0.2.0"
 mom2amp = "python -m mom2amp.cli"
 momentfit = "python -m momentfit.cli"
 setup = "python -m common.installer setup"
+uninstall = "python -m common.installer uninstall"
 doctor = "python -m common.installer doctor"
 test = "pytest -q tests/"
 

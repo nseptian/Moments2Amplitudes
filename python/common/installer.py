@@ -495,6 +495,119 @@ def write_dot_env(
     return env_path
 
 
+def install_global_cli_wrappers(
+    repo_root: Optional[Path] = None,
+    bin_dir: Optional[Path] = None,
+) -> List[Path]:
+    """Install standalone `momentfit` and `mom2amp` wrappers into ~/.local/bin."""
+    root = (Path(repo_root) if repo_root else get_repo_root()).resolve()
+    target_dir = Path(bin_dir) if bin_dir else (Path.home() / ".local" / "bin")
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    installed: List[Path] = []
+    for cmd_name, module_name in (("momentfit", "momentfit.cli"), ("mom2amp", "mom2amp.cli")):
+        wrapper_path = target_dir / cmd_name
+        script = (
+            "#!/usr/bin/env bash\n"
+            "set -e\n"
+            f'M2A_ROOT="{root}"\n'
+            "unset ROOTSYS LD_LIBRARY_PATH PYTHONPATH\n"
+            "export PYTHONNOUSERSITE=1\n"
+            'export PIXI_PROJECT_ROOT="$M2A_ROOT"\n'
+            'export MPLCONFIGDIR="${MPLCONFIGDIR:-/tmp}"\n'
+            'export PATH="$M2A_ROOT/.pixi/envs/default/bin:$PATH"\n'
+            "# shellcheck disable=SC1091\n"
+            'source "$M2A_ROOT/scripts/pixi_activate_py312.sh"\n'
+            f'exec "$M2A_ROOT/.pixi/envs/default/bin/python" -m {module_name} "$@"\n'
+        )
+        wrapper_path.write_text(script, encoding="utf-8")
+        wrapper_path.chmod(0o755)
+        installed.append(wrapper_path)
+    return installed
+
+
+def uninstall_global_cli_wrappers(
+    repo_root: Optional[Path] = None,
+    bin_dir: Optional[Path] = None,
+    force: bool = False,
+) -> List[Path]:
+    """Remove global `momentfit` and `mom2amp` wrappers installed for this repo."""
+    root = (Path(repo_root) if repo_root else get_repo_root()).resolve()
+    target_dir = Path(bin_dir) if bin_dir else (Path.home() / ".local" / "bin")
+    removed: List[Path] = []
+    marker = f'M2A_ROOT="{root}"'
+
+    for cmd_name in ("momentfit", "mom2amp"):
+        wrapper_path = target_dir / cmd_name
+        if not wrapper_path.exists() and not wrapper_path.is_symlink():
+            continue
+        if not force:
+            try:
+                content = wrapper_path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            if marker not in content:
+                continue
+        wrapper_path.unlink()
+        removed.append(wrapper_path)
+    return removed
+
+
+def run_uninstall(
+    repo_root: Optional[Path] = None,
+    bin_dir: Optional[Path] = None,
+    remove_deps: bool = False,
+    remove_env: bool = False,
+    remove_build: bool = False,
+    force: bool = False,
+    yes: bool = False,
+    input_fn: Callable[[str], str] = input,
+) -> int:
+    """Uninstall global CLI wrappers and optionally `.deps/` links, `.env`, and `.deps/build/`."""
+    root = (Path(repo_root) if repo_root else get_repo_root()).resolve()
+    print("=== Moments2Amplitudes Uninstaller ===")
+    print(f"Repository: {root}")
+
+    if not yes:
+        ans = input_fn("Proceed with uninstall? [y/N]: ").strip().lower()
+        if ans not in ("y", "yes"):
+            print("Cancelled.")
+            return 0
+
+    removed_wrappers = uninstall_global_cli_wrappers(repo_root=root, bin_dir=bin_dir, force=force)
+    if removed_wrappers:
+        for wp in removed_wrappers:
+            print(f"  [OK] Removed {wp}")
+    else:
+        print("  [SKIP] No matching global CLI wrappers found.")
+
+    if remove_deps:
+        deps_dir = get_deps_dir(root)
+        for name in ("root", "brufit", "moments"):
+            link = deps_dir / name
+            if link.is_symlink() or link.exists():
+                if link.is_symlink() or link.is_file():
+                    link.unlink()
+                else:
+                    shutil.rmtree(link)
+                print(f"  [OK] Removed {link}")
+
+    if remove_env:
+        env_path = root / ".env"
+        if env_path.is_file():
+            env_path.unlink()
+            print(f"  [OK] Removed {env_path}")
+
+    if remove_build:
+        build_dir = get_deps_dir(root) / "build"
+        if build_dir.exists():
+            shutil.rmtree(build_dir)
+            print(f"  [OK] Removed {build_dir}")
+
+    print("[UNINSTALL COMPLETE]")
+    return 0
+
+
 def _detect_root_candidates(repo_root: Path) -> List[str]:
     """Return ordered list of likely local ROOT 6.36 installation paths."""
     cands: List[str] = []
@@ -935,7 +1048,30 @@ def run_setup(
             print(f"  [WARN] ACLiC precompilation failed: {exc}")
             print("  Inspect with `pixi run mom2amp compile --force`.")
 
-    # 6. Run `doctor`
+    # 6. Install global CLI wrappers (`momentfit`, `mom2amp`) into ~/.local/bin
+    print("\n--- Installing global CLI wrappers ---")
+    try:
+        wrappers = install_global_cli_wrappers(repo_root=root)
+        for wp in wrappers:
+            print(f"  [OK] Installed {wp}")
+        path_entries = [os.path.normpath(p) for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+        if os.path.normpath(str(wrappers[0].parent)) not in path_entries:
+            print(f"  [WARN] {wrappers[0].parent} is not in PATH; add it to run `momentfit` globally.")
+    except Exception as exc:
+        print(f"  [WARN] Could not install global CLI wrappers: {exc}")
+    if not os.environ.get("M2A_SKIP_GLOBAL_WRAPPERS"):
+        print("\n--- Installing global CLI wrappers ---")
+        try:
+            wrappers = install_global_cli_wrappers(repo_root=root)
+            for wp in wrappers:
+                print(f"  [OK] Installed {wp}")
+            path_entries = [os.path.normpath(p) for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+            if os.path.normpath(str(wrappers[0].parent)) not in path_entries:
+                print(f"  [WARN] {wrappers[0].parent} is not in PATH; add it to run `momentfit` globally.")
+        except Exception as exc:
+            print(f"  [WARN] Could not install global CLI wrappers: {exc}")
+
+    # 7. Run `doctor`
     if not options.skip_doctor:
         return run_doctor(repo_root=root)
 
@@ -1174,8 +1310,38 @@ def doctor_cli(argv: Optional[Sequence[str]] = None) -> None:
     sys.exit(run_doctor())
 
 
+def uninstall_cli(argv: Optional[Sequence[str]] = None) -> None:
+    """Console entry point for `pixi run uninstall`."""
+    parser = argparse.ArgumentParser(
+        prog="uninstall",
+        description="Remove global CLI wrappers and optionally `.deps/` links, `.env`, and `.deps/build/`",
+    )
+    _add_uninstall_arguments(parser)
+    args = parser.parse_args(argv)
+    sys.exit(_run_uninstall_args(args))
+
+
+def _add_uninstall_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--deps", action="store_true", help="Also remove `.deps/{root,brufit,moments}` links")
+    parser.add_argument("--env", action="store_true", help="Also remove `.env`")
+    parser.add_argument("--all", action="store_true", help="Remove wrappers, `.deps/` links, `.env`, and `.deps/build/`")
+    parser.add_argument("--force", action="store_true", help="Remove wrappers even if they point to another repo")
+    parser.add_argument("--yes", "-y", action="store_true", help="Non-interactive confirmation")
+
+
+def _run_uninstall_args(args: argparse.Namespace) -> int:
+    all_flag = getattr(args, "all", False)
+    return run_uninstall(
+        remove_deps=all_flag or getattr(args, "deps", False),
+        remove_env=all_flag or getattr(args, "env", False),
+        remove_build=all_flag,
+        force=getattr(args, "force", False),
+        yes=getattr(args, "yes", False),
+    )
+
+
 def main(argv: Optional[Sequence[str]] = None) -> None:
-    """Unified entry point (`python -m common.installer {setup,doctor}`)."""
+    """Unified entry point (`python -m common.installer {setup,doctor,uninstall}`)."""
     parser = argparse.ArgumentParser(
         prog="python -m common.installer",
         description="Moments2Amplitudes environment installer and diagnostics",
@@ -1190,12 +1356,19 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         "doctor",
         help="Check Python, ROOT 6.36, BruFit, ACLiC, Pixi py39, and Moments readiness",
     )
+    p_uninstall = subparsers.add_parser(
+        "uninstall",
+        help="Remove global CLI wrappers and optionally `.deps/` links, `.env`, and `.deps/build/`",
+    )
+    _add_uninstall_arguments(p_uninstall)
 
     args = parser.parse_args(argv)
     if args.command == "setup":
         sys.exit(_run_setup_args(args))
     elif args.command == "doctor":
         sys.exit(run_doctor())
+    elif args.command == "uninstall":
+        sys.exit(_run_uninstall_args(args))
     parser.print_help()
     sys.exit(0)
 

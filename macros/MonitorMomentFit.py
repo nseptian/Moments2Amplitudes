@@ -668,7 +668,7 @@ def cancel_tbin_processes(
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if tbin_idx is not None:
-        for tbin_log in glob.glob(os.path.join(logs_dir, f"MomentFit*_tbin_{tbin_idx}.log")):
+        for tbin_log in glob.glob(os.path.join(logs_dir, f"tbin_{tbin_idx}.log")) + glob.glob(os.path.join(logs_dir, f"MomentFit*_tbin_{tbin_idx}.log")):
             try:
                 with open(tbin_log, "a", encoding="utf-8") as f:
                     f.write(f"\n=== Job canceled by user at {now_str} ===\n")

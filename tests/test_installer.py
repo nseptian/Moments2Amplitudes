@@ -2,6 +2,8 @@ import os
 import stat
 import subprocess
 import sys
+
+os.environ.setdefault("M2A_SKIP_GLOBAL_WRAPPERS", "1")
 import tempfile
 import unittest
 from pathlib import Path
@@ -300,7 +302,7 @@ class TestInstaller(unittest.TestCase):
 
         repo_root = Path(__file__).resolve().parent.parent
         env = dict(os.environ, PYTHONPATH=str(repo_root / "python"))
-        for subcmd in ("setup", "doctor"):
+        for subcmd in ("setup", "doctor", "uninstall"):
             proc = subprocess.run(
                 [sys.executable, "-m", "common.installer", subcmd, "--help"],
                 env=env,
@@ -309,6 +311,30 @@ class TestInstaller(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_install_and_uninstall_global_cli_wrappers(self):
+        from common.installer import install_global_cli_wrappers, run_uninstall
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            repo = tmp_path / "repo"
+            (repo / ".deps").mkdir(parents=True)
+            (repo / ".env").write_text("ROOTSYS=/tmp/root\n", encoding="utf-8")
+            bin_dir = tmp_path / "bin"
+            installed = install_global_cli_wrappers(repo_root=repo, bin_dir=bin_dir)
+            self.assertEqual([p.name for p in installed], ["momentfit", "mom2amp"])
+            for p, mod in zip(installed, ("momentfit.cli", "mom2amp.cli")):
+                self.assertTrue(p.is_file())
+                self.assertTrue(os.access(p, os.X_OK))
+                txt = p.read_text(encoding="utf-8")
+                self.assertIn(f'M2A_ROOT="{repo.resolve()}"', txt)
+                self.assertIn(f"-m {mod}", txt)
+
+            rc = run_uninstall(repo_root=repo, bin_dir=bin_dir, remove_env=True, yes=True)
+            self.assertEqual(rc, 0)
+            for p in installed:
+                self.assertFalse(p.exists())
+            self.assertFalse((repo / ".env").exists())
 
 
 if __name__ == "__main__":

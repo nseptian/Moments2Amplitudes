@@ -315,26 +315,46 @@ class MomentsMCMC:
 
     def get_normalized_moments_stats(self, fit_bin_index: int, var_name: str, burn_in: int = None) -> tuple[float, float]:
         """
-        Compute both mean and RMS error in a single histogram pass.
+        Compute both mean and RMS error directly from the cached NumPy chain
+        (avoiding ROOT Histo1D auto-binning clipping).
         
         Returns:
             (mean, error)
         """
         eff_burn_in = self.burn_in if burn_in is None else burn_in
+        data = self._get_bin_numpy_data(fit_bin_index)
+        if data is not None and var_name in data:
+            vals = np.asarray(data[var_name], dtype=np.float64)
+            weights = data.get("weight", None)
+            if weights is not None:
+                w = np.asarray(weights, dtype=np.float64)
+                if eff_burn_in > 0 and len(w) > 0:
+                    cum_w = np.cumsum(w)
+                    total_steps = cum_w[-1]
+                    eff_burn_steps = min(eff_burn_in, total_steps // 2) if eff_burn_in >= total_steps - 50 else eff_burn_in
+                    idx = int(np.searchsorted(cum_w, eff_burn_steps))
+                    if 0 < idx < len(w):
+                        vals = vals[idx:]
+                        w = w[idx:]
+                mu = float(np.average(vals, weights=w))
+                var = float(np.average((vals - mu) ** 2, weights=w))
+                return mu, float(np.sqrt(var))
+            if eff_burn_in > 0 and len(vals) > 50:
+                idx = min(eff_burn_in, len(vals) // 2) if eff_burn_in >= len(vals) - 50 else eff_burn_in
+                vals = vals[idx:]
+            return float(np.mean(vals)), float(np.std(vals))
         hist = self.get_normalized_moments_distribution(fit_bin_index, var_name, burn_in=eff_burn_in)
         if hist is not None:
             return float(hist.GetMean()), float(hist.GetRMS())
         raise ValueError(f"Failed to extract moment distribution for bin {fit_bin_index}")
 
     def get_normalized_moments_mean(self, fit_bin_index: int, var_name: str, burn_in: int = None) -> float:
-        eff_burn_in = self.burn_in if burn_in is None else burn_in
-        hist = self.get_normalized_moments_distribution(fit_bin_index, var_name, burn_in=eff_burn_in)
-        return float(hist.GetMean())
+        mean, _ = self.get_normalized_moments_stats(fit_bin_index, var_name, burn_in=burn_in)
+        return mean
 
     def get_normalized_moments_error(self, fit_bin_index: int, var_name: str, burn_in: int = None) -> float:
-        eff_burn_in = self.burn_in if burn_in is None else burn_in
-        hist = self.get_normalized_moments_distribution(fit_bin_index, var_name, burn_in=eff_burn_in)
-        return float(hist.GetRMS())
+        _, error = self.get_normalized_moments_stats(fit_bin_index, var_name, burn_in=burn_in)
+        return error
 
     def get_normalized_moments_vs_mass(self, var_name: str, burn_in: int = None, skip_failed: bool = True):
         """

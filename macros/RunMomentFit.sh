@@ -766,7 +766,7 @@ fi
 kill_tbin_fit() {
     local tbin_idx="$1"
     local pid_file="${LOGS_DIR}tbin_${tbin_idx}.pid"
-    local log_file="${LOGS_DIR}MomentFit_${MASS_TAG}_tbin_${tbin_idx}.log"
+    local log_file="${LOGS_DIR}tbin_${tbin_idx}.log"
     if [ ! -f "$log_file" ]; then
         local alt_log
         alt_log=$(ls -1 "${LOGS_DIR}"MomentFit*_tbin_"${tbin_idx}".log 2>/dev/null | head -n 1 || true)
@@ -950,7 +950,7 @@ if [ "$MODE" != "monitor_only" ] && [ "$MODE" != "no_fit" ] && [ "$MODE" != "col
     # Safety check: Detect if fit logs or results already exist for target t-bins
     EXISTING_LOGS=()
     for i in "${TBIN_LIST[@]}"; do
-        LOG_FILE="${LOGS_DIR}MomentFit_${MASS_TAG}_tbin_${i}.log"
+        LOG_FILE="${LOGS_DIR}tbin_${i}.log"
         if [ ! -f "$LOG_FILE" ]; then
             ALT_LOG=$(ls -1 "${LOGS_DIR}"MomentFit*_tbin_"${i}".log 2>/dev/null | head -n 1 || true)
             [ -n "$ALT_LOG" ] && LOG_FILE="$ALT_LOG"
@@ -1042,7 +1042,7 @@ if [ "$MODE" != "monitor_only" ] && [ "$MODE" != "no_fit" ] && [ "$MODE" != "col
     run_tbin_worker() {
         local i="$1"
         local tbin_name="${TBIN_INDEX_MAP[$i]:-tbin_${i}}"
-        local log_file="${LOGS_DIR}MomentFit_${MASS_TAG}_tbin_${i}.log"
+        local log_file="${LOGS_DIR}tbin_${i}.log"
         local pid_file="${LOGS_DIR}tbin_${i}.pid"
 
         local data_f="$CUSTOM_DATA_FILE"
@@ -1106,7 +1106,7 @@ if [ "$MODE" != "monitor_only" ] && [ "$MODE" != "no_fit" ] && [ "$MODE" != "col
 
     for i in "${TBIN_LIST[@]}"; do
         tbin_name="${TBIN_INDEX_MAP[$i]:-tbin_${i}}"
-        LOG_FILE="${LOGS_DIR}MomentFit_${MASS_TAG}_tbin_${i}.log"
+        LOG_FILE="${LOGS_DIR}tbin_${i}.log"
         PID_FILE="${LOGS_DIR}tbin_${i}.pid"
         echo "Launching parallel MomentFit pipeline for tbin_index = $i ($tbin_name, MaxL = $MAX_L, Scale = $INIT_SCALE, Step = $STEP)"
         echo "  -> Log: $LOG_FILE"
@@ -1119,7 +1119,7 @@ if [ "$MODE" != "monitor_only" ] && [ "$MODE" != "no_fit" ] && [ "$MODE" != "col
     echo ""
     echo "Parallel t-bin fit pipelines running in background (PIDs: ${PIDS[*]})."
     echo "To monitor real-time fit logs in another terminal:"
-    echo "  tail -f ${LOGS_DIR}MomentFit_${MASS_TAG}_tbin_*.log"
+    echo "  tail -f ${LOGS_DIR}tbin_*.log"
     echo "To inspect structured progress table anytime:"
     echo "  $0 --run-dir \"$RUN_DIR\" --monitor-only"
     echo "To cancel running job(s) anytime:"

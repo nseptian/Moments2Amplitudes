@@ -93,7 +93,7 @@ def build_moment_fit_command(
         "bash",
         cfg.moment_fit.run_script,
         "--run-dir", run_dir,
-        "--cov-dir", cfg.linear_algebra.output_base_dir,
+        "--cov-dir", cfg.linear_algebra.get_cov_dir(max_l, cfg.analysis.beam_pol_label),
         "--tbin", tbin_arg,
         "--max-l", str(max_l),
         "--m-min", str(m_min),

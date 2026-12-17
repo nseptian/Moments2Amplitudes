@@ -136,7 +136,15 @@ void MomentFit(
         }
     } else if (!moments_base_dir.Contains(tbin_name)) {
         if (!moments_base_dir.EndsWith("/")) moments_base_dir += "/";
-        moments_base_dir = Form("%s%s/All.maxL_%d", moments_base_dir.Data(), tbin_name.Data(), maxL);
+        TString cand_with_maxl = Form("%s%s/All.maxL_%d", moments_base_dir.Data(), tbin_name.Data(), maxL);
+        TString cand_tbin_only = Form("%s%s", moments_base_dir.Data(), tbin_name.Data());
+        if (!gSystem->AccessPathName(cand_with_maxl)) {
+            moments_base_dir = cand_with_maxl;
+        } else if (!gSystem->AccessPathName(cand_tbin_only)) {
+            moments_base_dir = cand_tbin_only;
+        } else {
+            moments_base_dir = cand_with_maxl;
+        }
     }
     if (moments_base_dir.EndsWith("/")) moments_base_dir.Remove(moments_base_dir.Length() - 1);
 
