@@ -43,16 +43,6 @@ void MomentFit(
     TString custom_weight_file = "",
     bool run_fit_flag = true
 ) {
-    if (tbin_index < 0 || tbin_index > 4) {
-        cout << "Invalid tbin_index. Please provide a value between 0 and 4:" << endl;
-        cout << "  0: t010020" << endl;
-        cout << "  1: t020032" << endl;
-        cout << "  2: t032050" << endl;
-        cout << "  3: t050075" << endl;
-        cout << "  4: t075100" << endl;
-        return;
-    }
-
     map<int, TString> tbins = {
         {0, "t010020"},
         {1, "t020032"},
@@ -60,7 +50,16 @@ void MomentFit(
         {3, "t050075"},
         {4, "t075100"}
     };
-    TString tbin_name = tbins[tbin_index];
+    const char* env_tbin_name = gSystem->Getenv("MOM2AMP_TBIN_NAME");
+    TString tbin_name;
+    if (env_tbin_name && strlen(env_tbin_name) > 0) {
+        tbin_name = env_tbin_name;
+    } else if (tbins.count(tbin_index)) {
+        tbin_name = tbins[tbin_index];
+    } else {
+        cout << "Invalid tbin_index (" << tbin_index << ") and MOM2AMP_TBIN_NAME not set." << endl;
+        return;
+    }
 
     MomentFitConfig config;
 
@@ -162,8 +161,9 @@ void MomentFit(
         config.output_dir = base_output_dir + tbin_name + "/";
     }
 
-    // 4. Configure mass binning
-    config.bin_variables = {"Mpi0eta"};
+    const char* env_mass_var = gSystem->Getenv("MOM2AMP_MASS_VAR");
+    TString mass_var = (env_mass_var && strlen(env_mass_var) > 0) ? env_mass_var : "Mpi0eta";
+    config.bin_variables = {mass_var};
     double full_bin_width = (m_max - m_min) / n_bins;
 
     if (target_bin_index >= 0) {
@@ -241,6 +241,14 @@ void MomentFit(
     // Tuning options
     config.mcmc_use_covariance_tuning = use_tuning;
     config.mcmc_tune_mode = env_str("MOM2AMP_TUNE_MODE", "MappedRhat");
+    config.cos_theta_branch = env_str("MOM2AMP_COSTH_BRANCH", "");
+    config.phi_branch = env_str("MOM2AMP_PHI_BRANCH", "");
+    config.tree_name = env_str("MOM2AMP_TREE_NAME", config.tree_name);
+    config.weight_species = env_str("MOM2AMP_WEIGHT_SPECIES", config.weight_species);
+    config.weight_name = env_str("MOM2AMP_WEIGHT_NAME", config.weight_name);
+    config.use_generated_mc = env_bool("MOM2AMP_USE_GENERATED_MC", config.use_generated_mc);
+    config.pol_min = env_double("MOM2AMP_POL_MIN", config.pol_min);
+    config.pol_max = env_double("MOM2AMP_POL_MAX", config.pol_max);
     config.mcmc_rhat_window = env_int("MOM2AMP_RHAT_WINDOW", 1000);
     config.mcmc_rhat_target = env_double("MOM2AMP_RHAT_TARGET", 1.05);
     config.mcmc_ess_fraction = env_double("MOM2AMP_ESS_FRACTION", 0.02);
@@ -264,11 +272,11 @@ void MomentFit(
         double bin_low = m_min + target_bin_index * full_bin_width;
         double bin_high = m_min + (target_bin_index + 1) * full_bin_width;
         double center = (bin_low + bin_high) / 2.0;
-        config.covariance_file = Form("%s/BruCovMatrix_Mpi0eta_%.3f.root", moments_base_dir.Data(), center);
-        config.init_value_file = Form("%s/covariance_matrix_Mpi0eta_%.3f.root", moments_base_dir.Data(), center);
+        config.covariance_file = Form("%s/BruCovMatrix_%s_%.3f.root", moments_base_dir.Data(), mass_var.Data(), center);
+        config.init_value_file = Form("%s/covariance_matrix_%s_%.3f.root", moments_base_dir.Data(), mass_var.Data(), center);
     } else {
-        config.covariance_file = moments_base_dir + "/BruCovMatrix_Mpi0eta_%.3f.root";
-        config.init_value_file = moments_base_dir + "/covariance_matrix_Mpi0eta_%.3f.root";
+        config.covariance_file = moments_base_dir + Form("/BruCovMatrix_%s_%%.3f.root", mass_var.Data());
+        config.init_value_file = moments_base_dir + Form("/covariance_matrix_%s_%%.3f.root", mass_var.Data());
     }
 
     // 8. Data files
@@ -348,8 +356,8 @@ void MomentFit(
             double bin_low = m_min + target_bin_index * full_bin_width;
             double bin_high = m_min + (target_bin_index + 1) * full_bin_width;
             double center = (bin_low + bin_high) / 2.0;
-            TString cov_file = Form("%s/BruCovMatrix_Mpi0eta_%.3f.root", moments_base_dir.Data(), center);
-            TString init_file = Form("%s/covariance_matrix_Mpi0eta_%.3f.root", moments_base_dir.Data(), center);
+            TString cov_file = Form("%s/BruCovMatrix_%s_%.3f.root", moments_base_dir.Data(), mass_var.Data(), center);
+            TString init_file = Form("%s/covariance_matrix_%s_%.3f.root", moments_base_dir.Data(), mass_var.Data(), center);
             TString bName = fitter.Bins().BinName(0);
 
             fixedMcmc->SetBinFile(bName, cov_file);
@@ -366,8 +374,8 @@ void MomentFit(
             double b_width = (config.bin_max[0] - config.bin_min[0]) / fit_bins;
             for (int i = 0; i < fit_bins; ++i) {
                 double center = config.bin_min[0] + (i + 0.5) * b_width;
-                TString cov_file = Form("%s/BruCovMatrix_Mpi0eta_%.3f.root", moments_base_dir.Data(), center);
-                TString init_file = Form("%s/covariance_matrix_Mpi0eta_%.3f.root", moments_base_dir.Data(), center);
+                TString cov_file = Form("%s/BruCovMatrix_%s_%.3f.root", moments_base_dir.Data(), mass_var.Data(), center);
+                TString init_file = Form("%s/covariance_matrix_%s_%.3f.root", moments_base_dir.Data(), mass_var.Data(), center);
                 TString bName = fitter.Bins().BinName(i);
 
                 fixedMcmc->SetBinFile(bName, cov_file);
@@ -399,7 +407,7 @@ void MomentFit(
             if (init_file.Contains("%.3f")) {
                 int mid_idx = config.n_bins[0] / 2;
                 double mid_center = config.bin_min[0] + (mid_idx + 0.5) * ((config.bin_max[0] - config.bin_min[0]) / config.n_bins[0]);
-                init_file = Form("%s/covariance_matrix_Mpi0eta_%.3f.root", moments_base_dir.Data(), mid_center);
+                init_file = Form("%s/covariance_matrix_%s_%.3f.root", moments_base_dir.Data(), mass_var.Data(), mid_center);
             }
             TFile* ifile = TFile::Open(init_file);
             if (ifile && !ifile->IsZombie()) {

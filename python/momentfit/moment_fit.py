@@ -226,10 +226,10 @@ def run_stage3(
         tbin_arg = "all"
     elif len(tbins) == 1 and tbins[0] in TBIN_INDEX_MAP:
         tbin_arg = str(TBIN_INDEX_MAP[tbins[0]])
+    elif all(t in TBIN_INDEX_MAP for t in tbins):
+        tbin_arg = " ".join(str(TBIN_INDEX_MAP[t]) for t in tbins)
     else:
-        # Pass mapped numeric indices joined by space or names
-        indices = [str(TBIN_INDEX_MAP[t]) for t in tbins if t in TBIN_INDEX_MAP]
-        tbin_arg = " ".join(indices) if indices else "all"
+        tbin_arg = " ".join(tbins)
 
     all_success = True
 
@@ -275,10 +275,36 @@ def run_stage3(
         env = os.environ.copy()
         if "BRUFIT" not in env:
             env["BRUFIT"] = cfg.environment.brufit_dir
+        if os.path.isdir("/usr/lib64"):
+            ld_path = env.get("LD_LIBRARY_PATH", "")
+            if "/usr/lib64" not in ld_path.split(":"):
+                env["LD_LIBRARY_PATH"] = f"{ld_path}:/usr/lib64" if ld_path else "/usr/lib64"
         if getattr(cfg.moment_fit, "calculate_acceptance", ""):
             env["MOM2AMP_CALCULATE_ACCEPTANCE"] = str(cfg.moment_fit.calculate_acceptance)
 
-        ret = subprocess.run(cmd, env=env)
+        # Subsystem / column / data metadata for MomentFit.C & RunMomentFit.sh
+        env["MOM2AMP_MASS_VAR"] = cfg.analysis.mass_binning.variable
+        theta_expr = str(cfg.input_data.columns.get("theta", "") or "")
+        if "acos(" in theta_expr and theta_expr.endswith(")"):
+            costh_branch = theta_expr.split("acos(", 1)[1][:-1].strip()
+        else:
+            costh_branch = theta_expr.strip()
+        if costh_branch:
+            env["MOM2AMP_COSTH_BRANCH"] = costh_branch
+        phi_expr = str(cfg.input_data.columns.get("phi", "") or "").strip()
+        if phi_expr:
+            env["MOM2AMP_PHI_BRANCH"] = phi_expr
+        if hasattr(cfg.moment_fit, "data"):
+            data_cfg = cfg.moment_fit.data
+            if data_cfg.tree_name:
+                env["MOM2AMP_TREE_NAME"] = str(data_cfg.tree_name)
+            if data_cfg.weight_species:
+                env["MOM2AMP_WEIGHT_SPECIES"] = str(data_cfg.weight_species)
+            if data_cfg.weight_name:
+                env["MOM2AMP_WEIGHT_NAME"] = str(data_cfg.weight_name)
+            env["MOM2AMP_USE_GENERATED_MC"] = "true" if data_cfg.use_generated_mc else "false"
+
+        ret = subprocess.run(cmd, env=env, cwd=cfg.environment.mom2amp_dir)
         elapsed = time.time() - start_time
 
         if ret.returncode != 0:

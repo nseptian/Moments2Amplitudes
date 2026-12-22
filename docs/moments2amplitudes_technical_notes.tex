@@ -1,0 +1,469 @@
+\documentclass[11pt,a4paper]{article}
+
+% --- Packages ---
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsfonts,amsthm}
+\usepackage{bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{cite}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, calc, fit}
+\usepackage{hyperref}
+
+% --- Hyperref Setup ---
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    citecolor=blue!70!black,
+    urlcolor=blue!70!black,
+    pdftitle={Moments2Amplitudes: Moment and Partial-Wave Analysis Framework for Two-pseudoscalar Meson Polarized-photoproduction},
+    pdfauthor={Nizar Septian}
+}
+
+% --- Page Style ---
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small \textsc{Moments2Amplitudes}}
+\rhead{\small \textsc{GlueX Collaboration}}
+\cfoot{\thepage}
+
+% --- Code Listing Setup ---
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.97,0.97,0.98}
+
+\lstdefinelanguage{yaml}{
+    keywords={true,false,null,y,n},
+    keywordstyle=\color{blue!80!black}\bfseries,
+    basicstyle=\ttfamily\footnotesize,
+    sensitive=false,
+    comment=[l]{\#},
+    commentstyle=\color{codegreen}\ttfamily,
+    stringstyle=\color{codepurple}\ttfamily,
+    morestring=[b]',
+    morestring=[b]"
+}
+
+\lstdefinestyle{mystyle}{
+    backgroundcolor=\color{backcolour},
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{blue!80!black}\bfseries,
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,
+    breaklines=true,
+    captionpos=b,
+    keepspaces=true,
+    numbers=left,
+    numbersep=5pt,
+    showspaces=false,
+    showstringspaces=false,
+    showtabs=false,
+    tabsize=2,
+    frame=single,
+    rulecolor=\color{gray!30}
+}
+\lstset{style=mystyle}
+
+% --- Math Definitions ---
+\newcommand{\chiSq}{\chi^2}
+\newcommand{\vect}[1]{\mathbf{#1}}
+\newcommand{\matr}[1]{\mathbf{#1}}
+\newcommand{\dd}{\mathrm{d}}
+\newcommand{\ee}{\mathrm{e}}
+\newcommand{\ii}{\mathrm{i}}
+
+% =========================================================================
+\title{
+    \vspace{-1.5cm}
+    \textbf{\Large Moments2Amplitudes: Complete Moment and Partial-Wave Analysis Framework for Two-pseudoscalar Meson Polarized-photoproduction}
+}
+\author{
+    \textbf{Nizar Septian} \\
+    \small for GlueX Collaboration \\
+    \small \url{https://github.com/nseptian/Moments2Amplitudes}
+}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Partial-wave analysis (PWA) in two-pseudoscalar meson photoproduction, depending on the choice of waveset, can suffer from mathematical ambiguities that, when amplitudes are fitted independently in each mass bin, induce bin-to-bin fluctuations across invariant mass. Angular moments, by contrast, are acceptance-corrected experimental observables that can be extracted directly from data in a nearly model-independent manner up to a chosen angular moments ($L_\mathrm{max}$) truncation; because they enter linearly in the intensity function and form an orthogonal basis, a unique solution is expected. We present \textsc{Moments2Amplitudes}, an end-to-end, declarative framework for meson spectroscopy that connects acceptance-corrected angular moment extraction (\texttt{momentfit}) with continuous mass-dependent partial-wave amplitude modeling (\texttt{mom2amp}). In the first stage, \textsc{Moments2Amplitudes} combines linear-algebra moment estimation with Markov Chain Monte Carlo (MCMC) sampling to obtain the posterior distribution of the acceptance-corrected moments. In the second stage, physical partial-wave models---spanning resonant line shapes, coupled-channel effects, and smooth non-resonant backgrounds---are fitted globally across invariant mass using multi-start optimization, followed by full posterior uncertainty propagation and cross-section extraction.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+% =========================================================================
+\section{Introduction and Physical Motivation}
+\label{sec:intro}
+% =========================================================================
+
+In meson photoproduction experiments such as GlueX at Jefferson Lab, a central physics goal is the search for and characterization of conventional and exotic light mesons produced by linearly polarized photon beams off nuclear targets, e.g., $\gamma p \to X p \to (\eta \pi^0) p$ or $(\pi^0 \pi^0) p$. The decay angular distribution of the final-state pseudoscalar pair encodes the spin-parity quantum numbers ($J^{PC}$) and interference patterns of intermediate resonant states.
+
+Rather than fitting partial-wave amplitudes directly to unbinned event data in a single monolithic step, \textsc{Moments2Amplitudes} separates the analysis into two coupled, declarative stages:
+\begin{enumerate}[leftmargin=2em]
+    \item \textbf{Moment Estimation (\texttt{momentfit}):} Provides an automated workflow to measure the posterior distribution of acceptance-corrected spherical harmonic moments $H_\alpha(L, M)$ ($\alpha \in \{0, 1, 2\}$) and their full covariance matrices $\matr{V}$ from experimental event data and phase-space Monte Carlo. Linear-algebra moment estimates provide correlated SPD proposal distributions that guide BruFit MCMC sampling of the unbinned extended likelihood.
+    \item \textbf{Mass-Dependent Amplitude Fitting (\texttt{mom2amp}):} Continuous mass-dependent partial-wave models are fitted simultaneously across mass bins to the extracted moments and their full covariance matrices via \texttt{Minuit2}, followed by posterior uncertainty propagation across the MCMC chains. The declarative formula interface supports ongoing exploration of alternative lineshape parameterizations and background descriptions.
+\end{enumerate}
+
+% =========================================================================
+\section{Stage 1: Linear-Algebra-Guided MCMC Moment Extraction (\texttt{momentfit})}
+\label{sec:momentfit}
+% =========================================================================
+
+\subsection{Polarized Photoproduction Angular Expansion}
+For a two-pseudoscalar decay in the Gottfried-Jackson (or helicity) frame with decay angles $\Omega = (\theta, \phi)$ and photon linear polarization angle $\Phi$ (degree of polarization $P_\gamma$), the acceptance-corrected intensity $I(\Omega, \Phi)$ is expanded in unnormalized angular moments $H_\alpha(L, M)$:
+\begin{multline}
+    I(\Omega, \Phi) = \sum_{L=0}^{L_{\max}} \sum_{M=0}^{L} \left(\frac{2L+1}{4\pi}\right) \Big[ H_0(L, M) D^{L*}_{M0}(\Omega) \\
+    - P_\gamma \big( H_1(L, M) \cos(2\Phi) + H_2(L, M) \sin(2\Phi) \big) \operatorname{Re} D^{L*}_{M0}(\Omega) \Big],
+    \label{eq:angular_intensity}
+\end{multline}
+where $D^L_{M0}(\Omega)$ are Wigner $D$-functions (with appropriate phase conventions for real/imaginary components in $H_1, H_2$). In BruFit, moments are internally scaled by a factor of two relative to the standard linear-algebra convention, $\bar{H}_\alpha(L, M) = 2 H_\alpha(L, M)$, so that $\bar{H}_0(0,0) = 2Y$ where $Y$ is the acceptance-corrected event yield.
+
+\subsection{Linear Algebra Guidance and SPD Covariance Regularization}
+In \texttt{momentfit}, Stage~1 (\texttt{linear\_algebra}) invokes the upstream \texttt{Moments} package inside an isolated Python~3.9 / ROOT~6.28 Pixi environment (\texttt{py39}) to compute deterministic acceptance integral matrices and unnormalized physics moments from data and phase-space Monte Carlo trees.
+
+Stage~2 (\texttt{export\_covariance}) rescales the moments to BruFit's $\bar{H} = 2H$ convention and conditions the statistical covariance matrix $\matr{\Sigma}$ in each mass bin via eigenvalue decomposition:
+\begin{equation}
+    \matr{\Sigma} = \matr{Q} \operatorname{diag}(\lambda_1, \dots, \lambda_d) \matr{Q}^T, \qquad \tilde{\lambda}_i = \max(\lambda_i, \lambda_{\min}),
+\end{equation}
+where $\matr{\Sigma}_{\text{SPD}} = \matr{Q} \operatorname{diag}(\tilde{\lambda}_1, \dots, \tilde{\lambda}_d) \matr{Q}^T$ is verified by Cholesky factorization. This guarantees strict positive-definiteness for stable proposal generation.
+
+\subsection{Guided BruFit MCMC, Diagnostics, and Targeted Retries}
+Stage~3 (\texttt{moment\_fit}) executes \texttt{RunMomentFit.sh} / \texttt{MomentFit.C} against ROOT~6.36 and BruFit using \texttt{BruMcmcFixedCovariance}, initializing the chain at the linear-algebra moments with $\matr{\Sigma}_{\text{SPD}}$ as the correlated proposal matrix (or optionally adaptive \texttt{BruMcmcCovariance}). Real-time monitoring (\texttt{MonitorMomentFit.py}) provides automated BruFit binner restoration, bounded-memory 2D-FFT Effective Sample Size (ESS) and autocorrelation diagnostics, and targeted single-bin retry script generation (\texttt{MomentFitCollector.py}) for any mass bin failing ESS or acceptance criteria. Stage~4 (\texttt{plot\_moments.py}) produces Linear Algebra vs.\ MCMC moment overlays and Data vs.\ Fit angular distributions with $\chi^2/\text{NDF}$ and pull panels.
+
+% =========================================================================
+\section{Stage 2: Mass-Dependent Amplitude Formalism (\texttt{mom2amp})}
+\label{sec:formalism}
+% =========================================================================
+
+\subsection{Reflectivity Basis and Bilinear Moment Relations}
+In the reflectivity basis, production amplitudes are eigenstates of naturality $\epsilon = \pm 1$ (corresponding to natural and unnatural parity exchange in the $t$-channel):
+\begin{equation}
+    V_{\ell m}^{(\epsilon)}(m) = \frac{1}{\sqrt{2}} \left[ A_{\ell m}(m) - \epsilon (-1)^m A_{\ell, -m}(m) \right], \quad m \ge 0.
+\end{equation}
+By convention, natural-parity amplitudes ($\epsilon = +1$) are denoted $a_{\ell m}$ and unnatural-parity amplitudes ($\epsilon = -1$) are denoted $b_{\ell m}$. The theoretical moments $\vect{H}_{\text{theo}}(m)$ are bilinear combinations of the partial-wave amplitudes:
+\begin{equation}
+    H_\alpha(L, M) = \sum_{\ell, m} \sum_{\ell', m'} \mathcal{C}_\alpha(\ell, m; \ell', m' \mid L, M) \left[ a_{\ell m}(m) a^*_{\ell' m'}(m) + b_{\ell m}(m) b^*_{\ell' m'}(m) \right],
+    \label{eq:moments_bilinear}
+\end{equation}
+where $\mathcal{C}_\alpha$ are Clebsch-Gordan angular coupling coefficients.
+
+% \subsection{Mass-Dependent Amplitude Parameterizations}
+% All resonant and continuum line shapes are implemented in \texttt{m2pw::MassDependentFunction} (\texttt{include/MassDependentFunction.h}).
+%
+% \subsubsection{Two-Body Phase-Space Factor and Breakup Momentum}
+% For a two-body system with daughter masses $m_1, m_2$ (configured via \texttt{system.daughters}), the breakup momentum $q(m)$ and two-body phase-space factor $\rho_{\text{system}}(m)$ above threshold $m > m_1 + m_2$ ($s = m^2$) are:
+% \begin{equation}
+%     q(m) = \frac{1}{2m} \sqrt{\left[s - (m_1 + m_2)^2\right] \left[s - (m_1 - m_2)^2\right]}, \qquad \rho_{\text{system}}(m) = \frac{2 q(m)}{m}.
+% \end{equation}
+% When \texttt{sqrt(rho\_system)} (or \texttt{sqrt(rho\_etapi)}) appears in a YAML wave \texttt{formula}, the amplitude is multiplied by $\sqrt{\rho(m)}$ so that intensities vanish smoothly at the reaction threshold.
+%
+% \subsubsection{Relativistic Breit-Wigner}
+% For an isolated resonance with pole mass $M_0$, constant width $\Gamma_0$, and coupling $k$, the standard and peak-normalized Breit-Wigner propagators are:
+% \begin{equation}
+%     F_{\text{BW}}(m; k, M_0, \Gamma_0) = \frac{k}{M_0^2 - s - \ii M_0 \Gamma_0}, \qquad F_{\text{BW}}^{\text{peak}}(m; k, M_0, \Gamma_0) = \frac{k M_0 \Gamma_0}{M_0^2 - s - \ii M_0 \Gamma_0}.
+% \end{equation}
+%
+% \subsubsection{Centrifugal Blatt-Weisskopf Barrier Factors}
+% \label{sec:blatt_weisskopf}
+% For decays with orbital angular momentum $L$ and interaction radius $R$ (default $R = 5.0677\text{ GeV}^{-1} \approx 1\text{ fm}$), defining $z = (q R)^2$, the Blatt-Weisskopf barrier penetration factors $B_L(q, R)$ are:
+% \begin{align}
+%     B_0(q, R) &= 1, & B_1(q, R) &= \sqrt{\frac{2z}{1 + z}}, \\
+%     B_2(q, R) &= \sqrt{\frac{13z^2}{z^2 + 3z + 9}}, & B_3(q, R) &= \sqrt{\frac{277z^3}{z^3 + 6z^2 + 45z + 225}}, \\
+%     B_4(q, R) &= \sqrt{\frac{12746z^4}{z^4 + 10z^3 + 135z^2 + 1575z + 11025}}. &&
+% \end{align}
+% The mass-dependent dynamic width $\Gamma_L(m)$ is given by:
+% \begin{equation}
+%     \Gamma_L(m) = \Gamma_0 \left(\frac{M_0}{m}\right) \left(\frac{q(m)}{q(M_0)}\right) \left[\frac{B_L(q(m), R)}{B_L(q(M_0), R)}\right]^2.
+%     \label{eq:dynamic_width}
+% \end{equation}
+% \texttt{EvaluateBarrierBreitWigner} unifies four barrier variants controlled by dynamic vs.\ constant width and peak normalization ($N_0 = M_0 \Gamma_0$ or $1$):
+% \begin{equation}
+%     F_{\text{BBW}}(m) = \frac{k \, N_0 \, [B_L(q(m), R) / B_L(q(M_0), R)]}{M_0^2 - s - \ii M_0 \Gamma(m)},
+%     \label{eq:barrier_bw}
+% \end{equation}
+% corresponding to \texttt{barrier\_bw\_etapi}, \texttt{peak\_barrier\_bw\_etapi}, \texttt{const\_barrier\_bw\_etapi}, and \texttt{peak\_const\_barrier\_bw\_etapi} (where constant $\Gamma(m) = \Gamma_0$ is suited to broad multi-channel states such as $a_2(1700)$ and $\pi_1(1600)$).
+%
+% \subsubsection{Coupled-Channel Flatt\'e Distribution}
+% For near-threshold scalar resonances such as $a_0(980)$, \texttt{MassDependentFunction::Flatte} models the coupled $\eta\pi$, $K\bar{K}$, and $\eta'\pi$ channels:
+% \begin{equation}
+%     F_{\text{Flatt\'e}}(m) = \frac{k}{M_0^2 - s - \ii \left[ g_{\eta\pi}^2 \rho_{\eta\pi}(m) + g_{K\bar{K}}^2 \rho_{K\bar{K}}(m) + g_{\eta'\pi}^2 \rho_{\eta'\pi}(m) \right]}.
+%     \label{eq:flatte}
+% \end{equation}
+% When $g_{K\bar{K}} < 0$ or $g_{\eta'\pi} < 0$ is passed, fixed Crystal Barrel (CBAR) coupling ratios $(g_{\eta\pi}/g_{K\bar{K}})^2 = 1.05$ and $(g_{\eta'\pi}/g_{\eta\pi})^2 = 0.772$ are applied relative to $g_{\eta\pi}^2$.
+%
+% \subsubsection{Coherent Multi-Resonance Sums and Custom Formulas}
+% Overlapping states in the same partial wave are combined coherently with relative production phases $\phi_r$, including \texttt{two\_breit\_wigner}, \texttt{barrier\_two\_breit\_wigner} (e.g., $a_2(1320) + a_2(1700)$), and \texttt{flatte\_breit\_wigner} (e.g., $a_0(980) + a_0(1450)$). Users may also supply arbitrary algebraic combinations of built-in lineshapes via \texttt{model: "custom"}, which \texttt{driver.py} compiles into a C++ lambda.
+%
+% \subsubsection{Conformal Mapping Polynomial Continuum}
+% Non-resonant continuum backgrounds can be added coherently via a conformal polynomial of order $N$ (\texttt{poly\_order}). Mapping $s = m^2$ relative to threshold $s_{\min} = m_{\text{th}}^2$ and expansion point $s_0 = m_{\text{exp}}^2$:
+% \begin{equation}
+%     z(s) = \frac{\sqrt{s - s_{\min}} - \sqrt{s_0 - s_{\min}}}{\sqrt{s - s_{\min}} + \sqrt{s_0 - s_{\min}}}, \qquad A_{\text{poly}}(m) = \sum_{j=0}^{N} \left( c_j^{\text{re}} + \ii c_j^{\text{im}} \right) z(s)^j.
+%     \label{eq:conformal_poly}
+% \end{equation}
+% Setting \texttt{poly\_order: -1} deactivates the polynomial block ($A_{\text{poly}} \equiv 0$) and omits its parameters from \texttt{ParameterManager} and \texttt{mom2amp summary}.
+%
+% \subsubsection{Piecewise Wave Parameterization}
+% In regions without clear pole dominance (e.g., the low-mass $S$-wave), a wave may be parameterized bin-by-bin (\texttt{type: "piecewise"}):
+% \begin{equation}
+%     S(m_k) = |S_k| \ee^{\ii \phi_k},
+% \end{equation}
+% where $|S_k|$ and $\phi_k$ are independent free parameters in each mass bin $m_k$.
+
+\subsection{Statistical Inference: Full-Covariance \texorpdfstring{$\chi^2$}{Chi-squared}, Singular Fallback, and Priors}
+From the Stage~1 BruFit \texttt{MCMCTree}, \texttt{MomentHelper::ComputeMCMCCovariance} reconstructs physical unnormalized moment samples per chain step $j$:
+\begin{equation}
+    H_{i, j} = \frac{Y_j \cdot h_{i, j}}{\eta}, \qquad H_{0, j} = \frac{2 Y_j}{\eta},
+\end{equation}
+where $Y_j$ is the yield, $h_{i,j}$ are normalized moments, and $\eta$ is the phase-space acceptance integral, yielding the empirical $M \times M$ sample covariance matrix $V^{(k)}$ in mass bin $k$:
+\begin{equation}
+    V^{(k)}_{ab} = \frac{1}{N - 1} \sum_{j=1}^{N} \left(H_{a,j}^{(k)} - \bar{H}_a^{(k)}\right)\left(H_{b,j}^{(k)} - \bar{H}_b^{(k)}\right).
+\end{equation}
+
+The global objective function minimized by \texttt{Chi2Engine} across $K$ mass bins, including optional Gaussian parameter constraints (\texttt{gaussian\_constraints}), is:
+\begin{equation}
+    \chi^2(\boldsymbol{\theta}) = \sum_{k=1}^{K} \left[ \vect{H}_{\text{theo}}(m_k; \boldsymbol{\theta}) - \vect{H}_{\text{data}}^{(k)} \right]^T \matr{W}_k \left[ \vect{H}_{\text{theo}}(m_k; \boldsymbol{\theta}) - \vect{H}_{\text{data}}^{(k)} \right] + \sum_{p \in \mathcal{P}_{\text{prior}}} \left(\frac{\theta_p - \mu_p}{\sigma_p}\right)^2,
+    \label{eq:chi2_full}
+\end{equation}
+where $\matr{W}_k = (V^{(k)})^{-1}$ when \texttt{use\_covariance: true}. When fitting restricted moment subsets (such as $H_4$ alone in a pure $D$-wave fit), $V^{(k)}$ may be singular or ill-conditioned. \texttt{Chi2Engine} performs LU decomposition via \texttt{TDecompLU} and, if inversion fails or $\det(V^{(k)}) \le 0$, automatically falls back to diagonal weighting $(\matr{W}_k)_{aa} = 1 / V^{(k)}_{aa}$ for that bin without interrupting \texttt{Minuit2}.
+
+% =========================================================================
+\section{Framework Architecture and Engineering Design}
+\label{sec:architecture}
+% =========================================================================
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    node distance=1.0cm and 1.1cm,
+    s1block/.style={rectangle, draw, fill=cyan!10, text width=3.3cm, text centered, rounded corners, minimum height=1.15cm, font=\small},
+    block/.style={rectangle, draw, fill=blue!10, text width=3.3cm, text centered, rounded corners, minimum height=1.15cm, font=\small},
+    cblock/.style={rectangle, draw, fill=green!15, text width=3.3cm, text centered, rounded corners, minimum height=1.15cm, font=\small},
+    pblock/.style={rectangle, draw, fill=orange!15, text width=3.3cm, text centered, rounded corners, minimum height=1.15cm, font=\small},
+    line/.style={draw, -Latex, thick}
+]
+    % Row 1: Declarative Stage 2 Orchestration
+    \node [block] (yaml) {\textbf{Declarative YAML}\\ \texttt{schema.py} \& \texttt{config.py}};
+    \node [block, right=of yaml] (driver) {\textbf{Python Orchestrator}\\ \texttt{driver.py} \& \texttt{rundir.py}};
+    \node [cblock, right=of driver] (macro) {\textbf{Synthesized Macro}\\ \texttt{worker.C} (ACLiC)};
+
+    % Row 2: Stage 1 (momentfit) feeding into C++ Engine
+    \node [s1block, below=of yaml] (la) {\textbf{Stage 1: \texttt{momentfit}}\\ \texttt{Moments} (\texttt{py39})\\ SPD Cov.\ Export};
+    \node [s1block, right=of la] (brufit) {\textbf{BruFit MCMC}\\ \texttt{RunMomentFit.sh}\\ \texttt{ResultsBruMcmc*.root}};
+    \node [cblock, right=of brufit] (engine) {\textbf{C++ Fitting Engine}\\ \texttt{Chi2Engine} / \texttt{MCMCFitter}\\ ROOT / \texttt{Minuit2}};
+
+    % Row 3: Outputs & Diagnostics
+    \node [pblock, below=of brufit] (output) {\textbf{Run Directory}\\ \texttt{nominal\_best.root}\\ Posterior ROOT Trees};
+    \node [pblock, left=of output] (diag) {\textbf{Physics Diagnostics}\\ \texttt{summary.py}, \texttt{plotter.py}\\ \texttt{cross\_section.py}};
+
+    % Paths (no crossings or overlaps)
+    \path [line] (yaml) -- (driver);
+    \path [line] (driver) -- (macro);
+    \path [line] (macro) -- (engine);
+    \path [line] (la) -- (brufit);
+    \path [line] (brufit) -- (engine);
+    \path [line] (engine) |- (output);
+    \path [line] (output) -- (diag);
+\end{tikzpicture}
+\caption{End-to-end architecture of \textsc{Moments2Amplitudes}. \texttt{momentfit} extracts SPD-regularized BruFit MCMC moments; \texttt{mom2amp} validates declarative YAML hypotheses, synthesizes ACLiC C++ macros executed in isolated subprocesses, and produces summary reports, diagnostic figures, and cross sections.}
+\label{fig:architecture}
+\end{figure}
+
+The \textsc{Moments2Amplitudes} codebase (\url{https://github.com/nseptian/Moments2Amplitudes}) is organized into three Python packages under \texttt{python/} (\texttt{common}, \texttt{momentfit}, \texttt{mom2amp}) and a pre-compiled C++ core under \texttt{include/} and \texttt{src/}, managed reproducibly via Pixi (\texttt{default} Python~3.12 and \texttt{py39} Python~3.9 environments) with dependency resolution through \texttt{.env} and \texttt{.deps/\{root,brufit,moments\}}.
+
+\subsection{Declarative Configuration Schema}
+Analyses are specified in YAML documents validated by dataclasses in \texttt{python/mom2amp/schema.py}. Listing~\ref{lst:yaml_sample} shows an excerpt from \texttt{configs/a2CS\_SPiecewise\_DBreitWigner.yaml}, configuring a piecewise $S$-wave alongside a Blatt-Weisskopf barrier $D$-wave initialized from a prior Stage~1 fit.
+
+\begin{lstlisting}[language=yaml, caption={Configuration excerpt from \texttt{configs/a2CS\_SPiecewise\_DBreitWigner.yaml}.}, label={lst:yaml_sample}]
+project:
+  name: "EtaPi0_SPiecewise_DBreitWigner"
+
+system:
+  name: "EtaPi0"
+  mass_variable: "Mpi0eta"
+  t_variable: "t"
+  daughters:
+    - {name: "Eta", mass: 0.547853}
+    - {name: "Pi0", mass: 0.1349768}
+
+dataset:
+  moments_dir: "/path/to/MomentFit"
+  tbins: ["t010020", "t020032", "t032050", "t050075", "t075100"]
+  results_filename: "ResultsBruMcmcFixedCovariance.root"
+  bin_prefix: "Mpi0eta"
+  mass_bins: {min: 1.06, max: 1.58, step: 0.04}
+  use_covariance: true
+
+chi2:
+  included_L: [0, 2, 4]
+  max_l: 4
+
+waves:
+  - l: 0
+    name: "S-wave"
+    type: "piecewise"
+    init:
+      strategy: "random"
+      magnitude: {strategy: "random", min: 0.0, max: 200.0}
+      phase: {strategy: "fixed", value: 0.0, fixed: false}
+  - l: 1
+    name: "P-wave"
+    type: "piecewise"
+    init: {fixed_zero: true}
+  - l: 2
+    name: "D-wave"
+    type: "mass_dependent"
+    model: "barrier_breit_wigner"
+    barrier: true
+    barrier_l: 2
+    barrier_radius: 5.0677
+    formula: "sqrt(rho_system) * barrier_bw_etapi(k, M, width, 2)"
+    parameters: ["k", "M", "width"]
+    poly_order: -1
+    resonances:
+      - name: "a2_1320"
+        mass: 1.318
+        width: 0.107
+        mass_fixed: true
+        width_fixed: true
+        phase: 0.0
+        phase_fixed: true
+        shared_phase: true
+    init:
+      strategy: "from_file"
+      file_path: "logs_a2CS_dbw/{tbin}/fit/nominal_best.root"
+\end{lstlisting}
+
+\subsection{Dynamic C++ Macro Synthesis and Modular Engine}
+At runtime, \texttt{driver.py} synthesizes a C++ worker macro (\texttt{worker.C}) that registers analytic moment equations (Eq.~\ref{eq:moments_bilinear}), custom formula lambdas, and parameter initialization rules, and executes it via an isolated ROOT subprocess:
+\begin{equation}
+    \texttt{root -l -b -q macros/Load.C worker.C+(mode, seed, \dots)}
+\end{equation}
+Because Python communicates strictly through exit codes, ROOT output files, and standardized stdout tokens, Python never loads PyROOT in-memory during fitting. Table~\ref{tab:cpp_modules} summarizes the C++ core components.
+
+\begin{table}[h]
+\centering
+\footnotesize
+\caption{Modular C++ fitting engine components in \texttt{include/} and \texttt{src/}.}
+\begin{tabular}{lll}
+\toprule
+\textbf{Component} & \textbf{Primary Files} & \textbf{Responsibility} \\
+\midrule
+\texttt{Chi2Engine} & \texttt{Chi2Engine.cpp} & Flat routing arrays, $O(1)$ cov.\ cache, LU fallback \\
+\texttt{MassDependentFunction} & \texttt{MassDependentFunction.h} & BW, barrier BW, Flatt\'e, conformal poly, custom \\
+\texttt{ParameterManager} & \texttt{ParameterManager.cpp} & \texttt{Minuit2} registration, bounds, \texttt{WaveInitRule} \\
+\texttt{MCMCFitter} & \texttt{MCMCFitter.cpp} & MCMC chain evaluation and tree serialization \\
+\texttt{MassDependentFitter} & \texttt{MassDependentFitter.cpp} & High-level \texttt{Minuit2} coordination and dataset I/O \\
+\texttt{MomentHelper} & \texttt{MomentHelper.h} & \texttt{ComputeMCMCCovariance} and normalization \\
+\bottomrule
+\end{tabular}
+\label{tab:cpp_modules}
+\end{table}
+
+\subsection{Standard Run Directory Layout}
+Managed by \texttt{rundir.py}, each fit writes to a deterministic directory hierarchy under \texttt{<output\_dir>/}: \texttt{fit/starts/} (per-seed ROOT files and logs), \texttt{fit/nominal\_best.root} and \texttt{fit/nominal\_best\_params.root}, \texttt{reports/} (\texttt{fit\_summary.\{txt,md\}}, \texttt{fit.log}, \texttt{cross\_section\_*.\{txt,md,json\}}), \texttt{plots/}, \texttt{mcmc\_fits/}, and a frozen \texttt{config.yaml}.
+
+% =========================================================================
+\section{Multi-Start Global Optimization Pipeline}
+\label{sec:multistart}
+% =========================================================================
+
+\subsection{Randomized Seeding and Convergence Filtering}
+Given requested seed indices $s_i$ (configured via \texttt{n\_starts} or explicit \texttt{seed\_range}, with optional \texttt{skip\_existing: true} for continuation runs), \texttt{Minuit2} initializes free parameters randomly within their bounds $[x_{\min}, x_{\max}]$ (or perturbs loaded Stage~1 parameters using \texttt{init.strategy: "from\_file"} and \texttt{spread}). Trials execute concurrently via \texttt{ThreadPoolExecutor} across both seeds and $t$-bins (\texttt{n\_tbin\_workers}).
+
+When \texttt{minimizer.reject\_at\_limit: true} is enabled, any fit in which a free parameter terminates within \texttt{limit\_tolerance} (default $10^{-5}$ relative to $[x_{\min}, x_{\max}]$) of a hard bound is rejected from the valid set $\mathcal{V}$:
+\begin{equation}
+    \mathcal{V} = \{i \mid \text{valid}_i = \text{true} \land \text{status}_i = 0 \land \neg\text{at\_limit}_i \land \chi^2_i < \chi^2_{\text{cut}}\}.
+\end{equation}
+
+\subsection{Plateau Identification}
+The global minimum $\chi^2_{\min} = \min_{i \in \mathcal{V}} \chi^2_i$ and best parameter vector $\boldsymbol{\theta}^* = \arg\min_{i \in \mathcal{V}} \chi^2_i$ are extracted, and convergence stability is quantified by the plateau count:
+\begin{equation}
+    N_{\text{plateau}} = \left| \{i \in \mathcal{V} \mid \chi^2_i \le \chi^2_{\min} + \Delta\chi^2_{\text{plateau}}\} \right|.
+\end{equation}
+The winning fit is saved to \texttt{fit/nominal\_best.root}, and its parameter vector is stored in \texttt{fit/\allowbreak nominal\_best\_params.root} to seed MCMC propagation.
+
+% =========================================================================
+\section{MCMC Posterior Uncertainty Propagation}
+\label{sec:mcmc}
+% =========================================================================
+
+Asymptotic HESSE or MINOS errors break down under non-linear parameter transformations and physical boundaries. \texttt{mom2amp propagate} propagates the full Stage~1 posterior distribution by re-fitting the amplitude model at thinned draws from the BruFit \texttt{MCMCTree}.
+
+\subsection{Adaptive Thinning}
+Because different mass bins and $t$-bins can have different total MCMC chain lengths, \texttt{worker.C} introspects the loaded chains in memory via:
+\begin{equation}
+    N_{\text{avail}} = \texttt{moms.GetMCMCEntries()} = \min_{k} \left| \text{Chain}(m_k) \right|.
+\end{equation}
+Given burn-in $N_{\text{burn}}$ and target draw count $N_{\text{target}}$, the integer stride $s$ is computed dynamically:
+\begin{equation}
+    s = \max\left(1, \left\lfloor \frac{N_{\text{avail}} - N_{\text{burn}}}{N_{\text{target}}} \right\rfloor \right).
+\end{equation}
+
+% \subsection{Draw-Space Worker Partitioning and Merging}
+% To parallelize across $W$ isolated worker processes without overlap or \texttt{TFormula} contention, \texttt{driver.py} partitions $[0, N_{\text{target}})$ in draw space:
+% \begin{equation}
+%     \Delta d = \left\lfloor \frac{N_{\text{target}}}{W} \right\rfloor, \quad r = N_{\text{target}} \pmod W.
+% \end{equation}
+% Each worker $w \in \{0, \dots, W-1\}$ receives a disjoint draw interval $[d_w^{\text{start}}, d_w^{\text{end}})$, mapped to physical chain indices:
+% \begin{align}
+%     \text{startEntry}_w &= N_{\text{burn}} + d_w^{\text{start}} \times s, \\
+%     \text{nEntriesToFit}_w &= (d_w^{\text{end}} - d_w^{\text{start}}) \times s.
+% \end{align}
+% At each sampled entry, \texttt{fitter.FitMCMCTree} initializes from \texttt{nominal\_best\_params.root}, minimizes $\chi^2$, and records fitted parameters, $\chi^2$, status, and importance weight $w_j = \texttt{moms.GetMCMCWeight(entry)}$ into \texttt{mcmc\_fits/worker\_w.root}. Partial files are merged via \texttt{hadd} into a unified ROOT file containing \texttt{central\_params}, \texttt{central\_chi2}, \texttt{central\_result}, \texttt{mcmc\_params}, \texttt{mcmc\_chi2}, \texttt{mcmc\_result}, and the diagnostic canvas \texttt{c\_chi2\_dist}.
+%
+% \subsection{Weighted Quantiles and Credible Intervals}
+% For any derived observable $X$ (resonance mass, width, amplitude intensity, or cross section) across valid posterior samples $\{x_j, w_j\}_{j=1}^{N_{\text{valid}}}$, quantiles $q \in [0, 1]$ are evaluated from the sorted cumulative weight distribution:
+% \begin{equation}
+%     W_{\text{tot}} = \sum_{j=1}^{N_{\text{valid}}} w_j, \quad S_k = \sum_{j=1}^{k} w_{(j)},
+% \end{equation}
+% yielding the posterior median ($q_{0.50}$) and asymmetric 68\% credible intervals ($[q_{0.16}, q_{0.84}]$).
+
+% =========================================================================
+\section{Cross-Section Extraction}
+\label{sec:cross_section}
+% =========================================================================
+
+Using \texttt{mom2amp cs} (\texttt{python/mom2amp/cross\_section.py}), acceptance-corrected resonance yields and differential cross sections $\dd\sigma / \dd t$ are extracted for the total resonance production as well as separated by natural ($\epsilon = +1$) and unnatural ($\epsilon = -1$) parity exchange.
+
+For each contributing partial wave $w$ with fitted mass-dependent amplitude $A_w(m; \hat{\boldsymbol{\theta}})$, the acceptance-corrected yield integrated over the mass window $[m_{\min}, m_{\max}]$ (with fit mass-bin width $\Delta m$) is:
+\begin{equation}
+    Y_w = \frac{1}{\Delta m} \int_{m_{\min}}^{m_{\max}} |A_w(m; \hat{\boldsymbol{\theta}})|^2 \, \dd m,
+\end{equation}
+evaluated numerically via composite trapezoidal integration over a 5001-point uniform mass grid. Summing over all contributing waves yields the total resonance yield $Y^{(\text{tot})} = \sum_w Y_w = Y^{(+)} + Y^{(-)}$, where $Y^{(+)} = \sum_{w \in \epsilon = +1} Y_w$ and $Y^{(-)} = \sum_{w \in \epsilon = -1} Y_w$ are the natural- and unnatural-parity yields, respectively. The total and reflectivity-separated differential cross sections ($\mu\text{b}/\text{GeV}^2$) and the natural-parity production fraction $F^{(+)}$ are then:
+\begin{equation}
+    \frac{\dd\sigma^{(\text{tot})}}{\dd t} = \frac{Y^{(\text{tot})}}{\text{den\_factor} \cdot \mathcal{L} \cdot \Delta t \cdot \mathcal{B}}, \qquad
+    \frac{\dd\sigma^{(\pm)}}{\dd t} = \frac{Y^{(\pm)}}{\text{den\_factor} \cdot \mathcal{L} \cdot \Delta t \cdot \mathcal{B}}, \qquad
+    F^{(+)} = \frac{Y^{(+)}}{Y^{(\text{tot})}},
+\end{equation}
+where $\mathcal{L}$ is the integrated photon-beam luminosity ($\text{den\_factor} = 10^6\ \text{pb}/\mu\text{b}$ for $\mathcal{L}$ in $\text{pb}^{-1}$), $\Delta t = t_{\max} - t_{\min}$ is the $-t$ bin width, and $\mathcal{B}$ is the product branching ratio. When MCMC propagation results are available, the integral is evaluated across all valid posterior draws $\boldsymbol{\theta}_j$ to obtain standard deviations and 68\% credible intervals; otherwise, linear Minuit error propagation $\sigma(Y_w) = 2 (Y_w / |k_w|) \sigma(k_w)$ is used.
+
+% =========================================================================
+% \section{Verification, Diagnostics, and Summary}
+% \label{sec:summary}
+% =========================================================================
+%
+% \textsc{Moments2Amplitudes} provides integrated diagnostic and verification tooling across both stages:
+% \begin{itemize}[leftmargin=2em]
+%     \item \textbf{Automated Test Suite:} Unit and integration tests under \texttt{tests/} cover YAML schema validation (\texttt{test\_schema.py}), configuration resolution (\texttt{test\_config.py}), C++ formula synthesis (\texttt{test\_formula.py}), macro generation (\texttt{test\_driver\_macro.py}), moment-fit orchestration and diagnostics (\texttt{test\_momentfit.py}, \texttt{test\_monitor\_and\_binner.py}), cross-section integration (\texttt{test\_cross\_section.py}), and plotting (\texttt{test\_plotter.py}).
+%     \item \textbf{Publication-Ready Diagnostics:} \texttt{mom2amp summary} exports ASCII and Markdown parameter tables; \texttt{mom2amp plot} produces $\chi^2$ landscapes, moment overlays, component decompositions (resonance, polynomial, and interference terms), and multi-$t$ $S, P, D$ intensity/phase summaries; and \texttt{mom2amp cs} generates multi-$t$ cross-section comparisons.
+% \end{itemize}
+%
+% By unifying linear-algebra-guided BruFit MCMC moment extraction (\texttt{momentfit}) with declarative, process-isolated C++/ACLiC mass-dependent amplitude fitting (\texttt{mom2amp}), \textsc{Moments2Amplitudes} delivers a reproducible, high-throughput pipeline for precision hadron spectroscopy.
+
+\end{document}

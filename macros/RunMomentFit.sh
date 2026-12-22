@@ -107,6 +107,15 @@ declare -A TBIN_INDEX_MAP=(
     [4]="t075100"
 )
 
+resolve_tbin_name() {
+    local key="$1"
+    if [[ "$key" =~ ^[0-9]+$ ]]; then
+        echo "${TBIN_INDEX_MAP[$key]:-tbin_${key}}"
+    else
+        echo "$key"
+    fi
+}
+
 print_usage() {
     cat << EOF
 Usage: $(basename "$0") [OPTIONS] [MAX_L] [INIT_SCALE] [STEP] [TBIN] [MODE]
@@ -772,7 +781,8 @@ kill_tbin_fit() {
         alt_log=$(ls -1 "${LOGS_DIR}"MomentFit*_tbin_"${tbin_idx}".log 2>/dev/null | head -n 1 || true)
         [ -n "$alt_log" ] && log_file="$alt_log"
     fi
-    local tbin_name="${TBIN_INDEX_MAP[$tbin_idx]:-tbin_${tbin_idx}}"
+    local tbin_name
+    tbin_name=$(resolve_tbin_name "$tbin_idx")
     local target_pids=()
 
     # 1. Read PID file
@@ -860,7 +870,7 @@ kill_tbin_fit() {
             if [ -f "$rlog" ] && [[ "$rlog" != *".bak"* ]]; then
                 # Check if this bin already completed and has ResultsBruMcmcFixedCovariance.root
                 already_done=false
-                for mdir in "${tbin_dir}"Mpi0eta*; do
+                for mdir in "${tbin_dir}${MOM2AMP_MASS_VAR:-Mpi0eta}"*; do
                     if [ -d "$mdir" ] && [[ "$mdir" != *".bak"* ]]; then
                         cand_root="${mdir}/ResultsBruMcmcFixedCovariance.root"
                         if [ -f "$cand_root" ] && [ "$(stat -c%s "$cand_root" 2>/dev/null || echo 0)" -gt 10240 ]; then
@@ -955,7 +965,7 @@ if [ "$MODE" != "monitor_only" ] && [ "$MODE" != "no_fit" ] && [ "$MODE" != "col
             ALT_LOG=$(ls -1 "${LOGS_DIR}"MomentFit*_tbin_"${i}".log 2>/dev/null | head -n 1 || true)
             [ -n "$ALT_LOG" ] && LOG_FILE="$ALT_LOG"
         fi
-        tbin_name="${TBIN_INDEX_MAP[$i]:-tbin_${i}}"
+        tbin_name=$(resolve_tbin_name "$i")
         if [ -s "$LOG_FILE" ]; then
             EXISTING_LOGS+=("$LOG_FILE")
         elif [ -d "${RUN_DIR}${tbin_name}" ] && [ "$(ls -A "${RUN_DIR}${tbin_name}" 2>/dev/null)" ]; then
@@ -1041,7 +1051,13 @@ if [ "$MODE" != "monitor_only" ] && [ "$MODE" != "no_fit" ] && [ "$MODE" != "col
 
     run_tbin_worker() {
         local i="$1"
-        local tbin_name="${TBIN_INDEX_MAP[$i]:-tbin_${i}}"
+        local tbin_name
+        tbin_name=$(resolve_tbin_name "$i")
+        local root_tbin_idx="$i"
+        if ! [[ "$i" =~ ^[0-9]+$ ]]; then
+            root_tbin_idx=0
+            export MOM2AMP_TBIN_NAME="$tbin_name"
+        fi
         local log_file="${LOGS_DIR}tbin_${i}.log"
         local pid_file="${LOGS_DIR}tbin_${i}.pid"
 
@@ -1075,7 +1091,7 @@ if [ "$MODE" != "monitor_only" ] && [ "$MODE" != "no_fit" ] && [ "$MODE" != "col
 
         export_mom2amp_env
         root -l -b -q "${BRUFIT}/macros/LoadBru.C" \
-            "${MACRO_PATH}($i, $MAX_L, $INIT_SCALE, $STEP, -1, $MCMC_ITERS, $MCMC_BURNIN, $M_MIN, $M_MAX, $N_BINS, \"$RUN_DIR\", \"$CUSTOM_COV_DIR\", \"$CUSTOM_DATA_DIR\", $APPLY_MC_VAR, $ALLOW_NEG_PDF, $USE_TUNING, $GIBBS_BLOCK_SIZE, $COLD_WARMUP_ACC, \"$data_f\", \"$mcrecon_f\", \"$mcgen_f\", \"$weight_f\")" > "$log_file" 2>&1
+            "${MACRO_PATH}($root_tbin_idx, $MAX_L, $INIT_SCALE, $STEP, -1, $MCMC_ITERS, $MCMC_BURNIN, $M_MIN, $M_MAX, $N_BINS, \"$RUN_DIR\", \"$CUSTOM_COV_DIR\", \"$CUSTOM_DATA_DIR\", $APPLY_MC_VAR, $ALLOW_NEG_PDF, $USE_TUNING, $GIBBS_BLOCK_SIZE, $COLD_WARMUP_ACC, \"$data_f\", \"$mcrecon_f\", \"$mcgen_f\", \"$weight_f\")" > "$log_file" 2>&1
         local fit_status=$?
         rm -f "$pid_file"
 
@@ -1105,7 +1121,7 @@ if [ "$MODE" != "monitor_only" ] && [ "$MODE" != "no_fit" ] && [ "$MODE" != "col
     }
 
     for i in "${TBIN_LIST[@]}"; do
-        tbin_name="${TBIN_INDEX_MAP[$i]:-tbin_${i}}"
+        tbin_name=$(resolve_tbin_name "$i")
         LOG_FILE="${LOGS_DIR}tbin_${i}.log"
         PID_FILE="${LOGS_DIR}tbin_${i}.pid"
         echo "Launching parallel MomentFit pipeline for tbin_index = $i ($tbin_name, MaxL = $MAX_L, Scale = $INIT_SCALE, Step = $STEP)"

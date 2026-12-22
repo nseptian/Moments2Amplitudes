@@ -67,19 +67,26 @@ waves:
     parameters: ["k", "M", "width"]
     poly_order: -1
     resonances:
-      - name: "a2_1320"
-        mass: 1.318
-        width: 0.107
-        mass_fixed: true
-        width_fixed: true
-        mass_limits: [1.20, 1.45]
-        width_limits: [0.05, 0.25]
-        phase: 0.0
-        phase_fixed: true      # General phase set to 0.0 to fix as reference
-        shared_phase: true     # Shared phases among waves in the same reflectivity
+    - name: "a2_1320"
+      mass: 1.318
+      width: 0.107
+      mass_fixed: false
+      width_fixed: false
+      mass_limits: [1.20, 1.50]
+      width_limits: [0.05, 0.25]
+      phase: 0.0
+      phase_fixed: true
+      shared_phase: true
     init:
-      strategy: "from_file"
-      file_path: "logs_a2CS_dbw/{tbin}/fit/nominal_best.root"
+      strategy: "random"
+      coupling:
+        strategy: "random"
+        min: -80.0
+        max: 80.0
+      phase:
+        strategy: "random"
+        fixed: false
+
 
 minimizer:
   algorithm: "Minuit2"
@@ -90,7 +97,7 @@ minimizer:
 
 multi_start:
   enabled: true
-  n_starts: 100
+  n_starts: 1000
   n_threads: 20
   n_tbin_workers: 5
   output_dir: "logs_a2CS_spiecewise_dbw"

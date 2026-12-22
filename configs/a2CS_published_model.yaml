@@ -65,7 +65,7 @@ waves:
     barrier: true
     barrier_l: 2
     barrier_radius: 5.0677
-    formula: "sqrt(rho_system) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + peak_const_barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
+    formula: "sqrt(rho_system) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
     parameters: ["k1", "Mass1", "Width1", "phase1", "k2", "Mass2", "Width2", "phase2"]
     poly_order: -1
     resonances:
@@ -90,32 +90,34 @@ waves:
         mass_limits: [1.55, 1.85]
         width_limits: [0.10, 0.40]
         phase: 0.0
-        phase_fixed: false     # Floating relative phase
+        phase_fixed: true      # Relative phase fixed to 0.0 (real relative sign absorbed in k2)
         shared_phase: true     # Shared phase among waves in the same reflectivity
     init:
-      strategy: "random"
-      magnitude:
-        strategy: "random"
-        min: 0.0
-        max: 200.0
+      strategy: "from_file"
+      file_path: "logs_a2CS_d_twobw_published/{tbin}/fit/nominal_best.root"
+      coupling_spread: 0.2
+      coupling_floor: 5.0
+      coupling:
+        strategy: "loaded"
+        min: -120.0
+        max: 120.0
       phase:
-        strategy: "random"
-        min: -3.14159265
-        max: 3.14159265
+        strategy: "fixed"
         value: 0.0
-        fixed: false
+        fixed: true
 
 minimizer:
   algorithm: "Minuit2"
-  strategy: 1
+  strategy: 2
   tolerance: 1.0e-3
   max_calls: 1000000
   print_level: 0
 
 multi_start:
   enabled: true
-  n_starts: 5000
-  n_threads: 50
+  n_starts: 1000
+  skip_existing: true
+  n_threads: 20
   n_tbin_workers: 5
   output_dir: "logs_a2CS_published_model"
   plateau_delta_chi2: 0.1

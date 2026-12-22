@@ -1,0 +1,116 @@
+# Stage-1 L=4-only Two-Breit-Wigner D-wave fit for a2CS_published_model warm-start
+project:
+  name: "a2CS_D_TwoBreitWigner_published"
+  tag: "d_two_bw_published"
+  description: "Stage-1 L=4-only fit for a2(1320) + a2(1700) to warm-start a2CS_published_model"
+
+system:
+  name: "EtaPi0"
+  mass_variable: "Mpi0eta"
+  t_variable: "t"
+  daughters:
+    - name: "Eta"
+      mass: 0.547853
+    - name: "Pi0"
+      mass: 0.1349768
+
+dataset:
+  moments_dir: "/d/grid17/septian/EtaPi0Analysis/run/MomentFit_m080200_FixedCov_Lmax4_InitValueScale1.0_step0.8"
+  tbins: ["t010020", "t020032", "t032050", "t050075", "t075100"]
+  results_filename: "ResultsBruMcmcFixedCovariance.root"
+  bin_prefix: "Mpi0eta"
+  var_bin_prefix: ""
+  mass_bins:
+    min: 1.06
+    max: 1.70
+    step: 0.04
+  use_covariance: true
+
+chi2:
+  included_L: [4]
+  max_l: 4
+
+waves:
+  - l: 0
+    name: "S-wave"
+    type: "piecewise"
+    init:
+      fixed_zero: true
+
+  - l: 1
+    name: "P-wave"
+    type: "piecewise"
+    init:
+      fixed_zero: true
+
+  - l: 2
+    name: "D-wave"
+    type: "mass_dependent"
+    model: "barrier_two_breit_wigner"
+    barrier: true
+    barrier_l: 2
+    barrier_radius: 5.0677
+    formula: "sqrt(rho_system) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
+    parameters: ["k1", "Mass1", "Width1", "phase1", "k2", "Mass2", "Width2", "phase2"]
+    poly_order: -1
+    resonances:
+      - name: "a2_1320"
+        mass: 1.318
+        width: 0.107
+        mass_fixed: false
+        width_fixed: false
+        mass_limits: [1.20, 1.45]
+        width_limits: [0.05, 0.25]
+        phase: 0.0
+        phase_fixed: true
+        shared_phase: true
+        gaussian_constraints:
+          mass: [1.3182, 0.0006]
+          width: [0.1111, 0.0306]
+      - name: "a2_1700"
+        mass: 1.698
+        width: 0.265
+        mass_fixed: true
+        width_fixed: true
+        mass_limits: [1.55, 1.85]
+        width_limits: [0.10, 0.40]
+        phase: 0.0
+        phase_fixed: true
+        shared_phase: true
+    init:
+      strategy: "random"
+      coupling:
+        strategy: "random"
+        min: -120.0
+        max: 120.0
+      phase:
+        strategy: "random"
+        min: -3.14159265
+        max: 3.14159265
+        value: 0.0
+        fixed: false
+
+minimizer:
+  algorithm: "Minuit2"
+  strategy: 2
+  tolerance: 1.0e-3
+  max_calls: 1000000
+  print_level: 0
+
+multi_start:
+  enabled: true
+  n_starts: 500
+  n_threads: 40
+  n_tbin_workers: 5
+  output_dir: "logs_a2CS_d_twobw_published"
+  plateau_delta_chi2: 0.1
+  seed_offset: 1
+
+mcmc_propagation:
+  enabled: false
+
+plotting:
+  enabled: false
+
+cross_section:
+  enabled: false

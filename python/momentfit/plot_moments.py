@@ -379,7 +379,7 @@ def _classify_angular_canvas_name(name: str) -> Optional[str]:
         return "costheta"
     if tail == "Phi" or re.search(r"(?:^|_)Phi(?:$|_)", tail):
         return "Phi"
-    if re.search(r"(?:^|_)phi(?:$|_)", tail) or "phi_" in lower_tail:
+    if re.search(r"(?:^|_)phi(?:$|_)", tail) or "phi_" in lower_tail or "phigj" in lower_tail:
         return "phi"
     return None
 

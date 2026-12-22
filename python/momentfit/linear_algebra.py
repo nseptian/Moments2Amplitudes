@@ -99,7 +99,7 @@ def run_linear_algebra_worker(
             # 1. Resolve file paths
             data_file = cfg.input_data.resolve_path(cfg.input_data.data_file_pattern, tbin)
             acc_file = cfg.input_data.resolve_path(cfg.input_data.ps_acc_file_pattern, tbin)
-            gen_file = cfg.input_data.resolve_path(cfg.input_data.ps_gen_file_pattern, tbin)
+            gen_pattern = (cfg.input_data.ps_gen_file_pattern or "").strip()
 
             tree_name = cfg.input_data.tree_name
 
@@ -109,8 +109,13 @@ def run_linear_algebra_worker(
             print(f"Loading accepted MC from '{acc_file}' (tree: '{tree_name}')")
             df_acc = ROOT.RDataFrame(tree_name, acc_file)
 
-            print(f"Loading generated MC from '{gen_file}' (tree: '{tree_name}')")
-            df_gen = ROOT.RDataFrame(tree_name, gen_file)
+            df_gen = None
+            if gen_pattern:
+                gen_file = cfg.input_data.resolve_path(gen_pattern, tbin)
+                print(f"Loading generated MC from '{gen_file}' (tree: '{tree_name}')")
+                df_gen = ROOT.RDataFrame(tree_name, gen_file)
+            else:
+                print("No generated MC configured; using accepted MC event counts (nmbGenEvents=n_acc).")
 
             # 2. Configure weight branch and required columns for Moments.Main
             weight_branch = getattr(cfg.linear_algebra, "weight_branch", None) or getattr(cfg.input_data, "weight_branch", "weightASBS")
@@ -159,11 +164,10 @@ def run_linear_algebra_worker(
 
                 df_data_bin = df_data.Filter(bin_filter)
                 df_acc_bin = df_acc.Filter(bin_filter)
-                df_gen_bin = df_gen.Filter(bin_filter)
 
                 n_data = df_data_bin.Count().GetValue()
                 n_acc = df_acc_bin.Count().GetValue()
-                n_gen = df_gen_bin.Count().GetValue()
+                n_gen = df_gen.Filter(bin_filter).Count().GetValue() if df_gen is not None else 0
 
                 eff = (n_acc / n_gen) if n_gen > 0 else 0.0
                 print(

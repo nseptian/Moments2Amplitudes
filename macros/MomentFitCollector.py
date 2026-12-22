@@ -983,6 +983,8 @@ def discover_tbin_dirs(base_dir: str, tbin_filter: str = "all") -> list[tuple[in
             idx = TBIN_NAME_TO_INDEX.get(entry)
             if target_name is not None and entry != target_name and idx != target_idx:
                 continue
+            if idx is None and target_name == entry:
+                idx = 0
             if idx is not None:
                 tbin_dirs.append((idx, entry, os.path.abspath(p)))
 
@@ -1272,7 +1274,8 @@ def analyze_log_content(log_path: str) -> dict:
     m_idx = re.search(r'(?:logRooFit|bin)(\d+)', os.path.basename(log_path))
     b_idx = int(m_idx.group(1)) if m_idx else None
     m_val = round(0.8 + 0.04 * b_idx + 0.02, 4) if b_idx is not None else None
-    m_head = re.search(r'Mpi0eta([0-9.]+)', head)
+    mass_var = os.environ.get("MOM2AMP_MASS_VAR", "Mpi0eta")
+    m_head = re.search(rf"{re.escape(mass_var)}([0-9.]+)", head) or re.search(r"Mpi0eta([0-9.]+)", head)
     if m_head:
         m_val = float(m_head.group(1))
 
@@ -1905,15 +1908,16 @@ def _scan_tbin_directory(tbin_dir: str, run_dir: str, tbin_name: str, m_min: flo
         b_low = m_min + b_idx * bin_width
         b_high = m_min + (b_idx + 1) * bin_width
         b_center = (b_low + b_high) / 2.0
-        default_name = f"Mpi0eta{b_center:.6f}_"
+        mass_var = os.environ.get("MOM2AMP_MASS_VAR", "Mpi0eta")
+        default_name = f"{mass_var}{b_center:.6f}_"
         bin_dir_path = os.path.join(tbin_dir, default_name)
         bin_dir_name = default_name
 
         cand_dirs = [p for mv, p in mass_subdirs if abs(mv - b_center) < 0.005]
         for cname in (
-            f"Mpi0eta{b_center:.6f}_", f"Mpi0eta{b_center:.6f}",
-            f"Mpi0eta{b_center:.4f}_", f"Mpi0eta{b_center:.4f}",
-            f"Mpi0eta{b_center:.2f}_", f"Mpi0eta{b_center:.2f}",
+            f"{mass_var}{b_center:.6f}_", f"{mass_var}{b_center:.6f}",
+            f"{mass_var}{b_center:.4f}_", f"{mass_var}{b_center:.4f}",
+            f"{mass_var}{b_center:.2f}_", f"{mass_var}{b_center:.2f}",
         ):
             cp = dir_by_name.get(cname)
             if cp and cp not in cand_dirs:

@@ -26,6 +26,8 @@ struct MomentFitConfig {
     int mmax = 2;
     int nrefl = 2;
     bool use_gj_frame = false;  // if false will use helicity frame, if true will use Gottfried-Jackson frame
+    TString cos_theta_branch = "";
+    TString phi_branch = "";
     
     // Polarization configuration (do not change)
     double pol_value = 0.35;
@@ -188,17 +190,19 @@ void configure_variables(PhotoTwoSpin0Amps& config, const MomentFitConfig& fit_c
     cout << "\n=== CONFIGURING AMPLITUDE MODEL ===" << endl;
     
     // Set decay angles and polarization
-    if (fit_config.use_gj_frame) {
-        config.SetDecayAngleCosTh("cosTheta_eta_gj[0.21,-1,1]");
-        config.SetDecayAnglePhi("phi_eta_gj[0.0,-3.2,3.2]");  
-        cout << "Using Gottfried-Jackson frame for decay angles" << endl;
-        cout << "  Decay angles: cosTheta_eta_gj, phi_eta_gj" << endl;
-    } else {
-        config.SetDecayAngleCosTh("cosTheta_eta_hel[0.21,-1,1]");
-        config.SetDecayAnglePhi("phi_eta_hel[0.0,-3.2,3.2]");  
-        cout << "Using helicity frame for decay angles" << endl;
-        cout << "  Decay angles: cosTheta_eta_hel, phi_eta_hel" << endl;
+    TString costh_col = fit_config.cos_theta_branch;
+    if (costh_col.IsNull()) {
+        costh_col = fit_config.use_gj_frame ? "cosTheta_eta_gj" : "cosTheta_eta_hel";
     }
+    TString phi_col = fit_config.phi_branch;
+    if (phi_col.IsNull()) {
+        phi_col = fit_config.use_gj_frame ? "phi_eta_gj" : "phi_eta_hel";
+    }
+    config.SetDecayAngleCosTh(Form("%s[0.21,-1,1]", costh_col.Data()));
+    config.SetDecayAnglePhi(Form("%s[0.0,-3.2,3.2]", phi_col.Data()));
+    cout << (fit_config.use_gj_frame ? "Using Gottfried-Jackson frame for decay angles"
+                                     : "Using helicity frame for decay angles") << endl;
+    cout << "  Decay angles: " << costh_col << ", " << phi_col << endl;
     config.SetPolPhi("Phi[0.2,-3.2,3.2]");
     
     // Set polarization parameter
@@ -262,13 +266,16 @@ void load_data_files(FitManager& fitter, PhotoTwoSpin0Amps& amplitude_config, co
     cout << "============================" << endl;
 
     Int_t n_mc_bins = config.mc_integration_bins > 0 ? config.mc_integration_bins : 50;
-    if (config.use_gj_frame) {
-        fitter.SetUp().GetVar("cosTheta_eta_gj")->setBins(n_mc_bins);
-        fitter.SetUp().GetVar("phi_eta_gj")->setBins(n_mc_bins);
-    } else {
-        fitter.SetUp().GetVar("cosTheta_eta_hel")->setBins(n_mc_bins);
-        fitter.SetUp().GetVar("phi_eta_hel")->setBins(n_mc_bins);
+    TString costh_col = config.cos_theta_branch;
+    if (costh_col.IsNull()) {
+        costh_col = config.use_gj_frame ? "cosTheta_eta_gj" : "cosTheta_eta_hel";
     }
+    TString phi_col = config.phi_branch;
+    if (phi_col.IsNull()) {
+        phi_col = config.use_gj_frame ? "phi_eta_gj" : "phi_eta_hel";
+    }
+    fitter.SetUp().GetVar(costh_col.Data())->setBins(n_mc_bins);
+    fitter.SetUp().GetVar(phi_col.Data())->setBins(n_mc_bins);
 
     fitter.SetUp().GetVar("Phi")->setBins(n_mc_bins);
 }
