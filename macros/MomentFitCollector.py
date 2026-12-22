@@ -333,9 +333,10 @@ def recondition_covariance_for_bin(
     if not root_file or not os.path.isfile(root_file) or m_center is None or uproot is None:
         return None
 
+    mass_var = os.environ.get("MOM2AMP_MASS_VAR", "Mpi0eta")
     resolved_src = _resolve_source_cov_dir(src_cov_dir, tbin_name, max_l)
-    src_bru = os.path.join(resolved_src, f"BruCovMatrix_Mpi0eta_{m_center:.3f}.root") if resolved_src else ""
-    src_init = os.path.join(resolved_src, f"covariance_matrix_Mpi0eta_{m_center:.3f}.root") if resolved_src else ""
+    src_bru = os.path.join(resolved_src, f"BruCovMatrix_{mass_var}_{m_center:.3f}.root") if resolved_src else ""
+    src_init = os.path.join(resolved_src, f"covariance_matrix_{mass_var}_{m_center:.3f}.root") if resolved_src else ""
     prior_cov, prior_names = _load_bru_cov_matrix_root(src_bru) if src_bru else (None, None)
 
     try:
@@ -405,11 +406,11 @@ def recondition_covariance_for_bin(
         )
 
     recond_dir = os.path.join(run_dir, tbin_name, "reconditioned_cov")
-    out_bru = os.path.join(recond_dir, f"BruCovMatrix_Mpi0eta_{m_center:.3f}.root")
+    out_bru = os.path.join(recond_dir, f"BruCovMatrix_{mass_var}_{m_center:.3f}.root")
     if not _save_bru_cov_matrix_root(out_bru, spd_cov, param_names):
         return None
 
-    out_init = os.path.join(recond_dir, f"covariance_matrix_Mpi0eta_{m_center:.3f}.root")
+    out_init = os.path.join(recond_dir, f"covariance_matrix_{mass_var}_{m_center:.3f}.root")
     if src_init and os.path.isfile(src_init) and not os.path.exists(out_init):
         try:
             shutil.copy2(src_init, out_init)
@@ -2907,6 +2908,13 @@ def generate_retry_script(
         f'export MOM2AMP_USE_GJ_FRAME="{"true" if use_gj_frame else "false"}"',
         f'export MOM2AMP_NUM_CPU="{num_cpu}"',
         f'export MOM2AMP_SEED="{seed}"',
+        f'export MOM2AMP_MASS_VAR="{os.environ.get("MOM2AMP_MASS_VAR", "Mpi0eta")}"',
+        f'export MOM2AMP_COSTH_BRANCH="{os.environ.get("MOM2AMP_COSTH_BRANCH", "")}"',
+        f'export MOM2AMP_PHI_BRANCH="{os.environ.get("MOM2AMP_PHI_BRANCH", "")}"',
+        f'export MOM2AMP_TREE_NAME="{os.environ.get("MOM2AMP_TREE_NAME", "kin")}"',
+        f'export MOM2AMP_WEIGHT_SPECIES="{os.environ.get("MOM2AMP_WEIGHT_SPECIES", "Acc")}"',
+        f'export MOM2AMP_WEIGHT_NAME="{os.environ.get("MOM2AMP_WEIGHT_NAME", "weight")}"',
+        f'export MOM2AMP_USE_GENERATED_MC="{os.environ.get("MOM2AMP_USE_GENERATED_MC", "true")}"',
         "",
     ])
 
@@ -2944,6 +2952,7 @@ def generate_retry_script(
             f'echo "  [{idx}/{len(unsuccessful_bins)}] Refitting {t_name} Bin {bin_idx} (m={m_center:.3f} GeV, {fail_type}) -> scale={scale}, step={step}, iters={iters}, burnin={bin_burnin}{gibbs_msg}{recond_msg}"',
             f'( ',
             f'    set +e',
+            f'    export MOM2AMP_TBIN_NAME="{t_name}"',
             f'    {cmd_root}',
             f'    JOB_EXIT=$?',
             f'    cp -f "{log_f}" "${{RUN_DIR}}/{t_name}/logRooFit{bin_idx}.txt" 2>/dev/null || true',
@@ -2953,6 +2962,9 @@ def generate_retry_script(
             f'    "$PYTHON_BIN" "$COLLECTOR_SCRIPT" \\',
             f'        --run-dir "$RUN_DIR" \\',
             f'        --eval-job "{t_name}" "{bin_idx}" \\',
+            f'        --m-min "{m_min}" \\',
+            f'        --m-max "{m_max}" \\',
+            f'        --n-bins "{n_bins}" \\',
             f'        --max-l "{max_l}" \\',
             f'        --init-scale "{scale}" \\',
             f'        --step "{step}" \\',

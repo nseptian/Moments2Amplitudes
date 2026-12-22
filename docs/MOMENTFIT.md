@@ -32,7 +32,7 @@ flowchart LR
         RES --> PLT["plot_moments.py\n(Moments vs Mass & Angular\nData vs Fit + Pull)"]
     end
 
-    RES -.-> M2A["pixi run mom2amp\n(Multi-start Chi2 Fit &\nMCMC Propagation)"]
+    RES -.-> M2A["mom2amp\n(Multi-start Chi2 Fit &\nMCMC Propagation)"]
     S1 --> S2 --> S3 --> S4
 ```
 
@@ -76,19 +76,19 @@ The workflow is registered as a first-class task in `pixi.toml` and as the `mome
 
 ### Validate Configuration
 ```bash
-pixi run momentfit configs/momentfit_nominal.yaml --validate
+momentfit configs/momentfit_nominal.yaml --validate
 ```
 
 ### Dry Run (Preview execution plan without running fits)
 ```bash
-pixi run momentfit configs/momentfit_nominal.yaml --dry-run
+momentfit configs/momentfit_nominal.yaml --dry-run
 # Filter specific t-bin or multipole:
-pixi run momentfit configs/momentfit_nominal.yaml --dry-run --tbin t010020 --max-l 4
+momentfit configs/momentfit_nominal.yaml --dry-run --tbin t010020 --max-l 4
 ```
 
 ### Run Full Workflow
 ```bash
-pixi run momentfit configs/momentfit_nominal.yaml
+momentfit configs/momentfit_nominal.yaml
 ```
 
 ### Run via `RunMomentFit.sh --config`
@@ -100,52 +100,52 @@ bash macros/RunMomentFit.sh --config configs/momentfit_nominal.yaml --dry-run
 ### Run Individual Stages
 ```bash
 # Stage 1: Linear algebra moments only
-pixi run momentfit configs/momentfit_nominal.yaml --stage 1 --tbin t010020 --max-l 4
+momentfit configs/momentfit_nominal.yaml --stage 1 --tbin t010020 --max-l 4
 
 # Stage 2: Export covariance and format for BruFit only
-pixi run momentfit configs/momentfit_nominal.yaml --stage 2 --tbin t010020 --max-l 4
+momentfit configs/momentfit_nominal.yaml --stage 2 --tbin t010020 --max-l 4
 
 # Stage 3: BruFit MCMC fit only
-pixi run momentfit configs/momentfit_nominal.yaml --stage 3 --tbin t010020 --max-l 4
+momentfit configs/momentfit_nominal.yaml --stage 3 --tbin t010020 --max-l 4
 
 # Monitor running or completed fits / rebuild acceptance plots
-pixi run momentfit configs/momentfit_nominal.yaml --monitor --tbin t010020 --max-l 4
+momentfit configs/momentfit_nominal.yaml --monitor --tbin t010020 --max-l 4
 
-# Run standalone acceptance calculation directly (uses YAML macro or optional path)
-pixi run momentfit configs/momentfit_nominal.yaml --calculate-acceptance --max-l 4
-pixi run momentfit --run-dir run/MomentFit_m080200_FixedCov_Lmax4_InitValueScale1.0_step1.0/ --calculate-acceptance macros/CalculateAcceptance.C
+# Run standalone acceptance calculation directly (uses YAML macro)
+momentfit configs/momentfit_nominal.yaml --calculate-acceptance --max-l 4
+momentfit --run-dir run/MomentFit_m080200_FixedCov_Lmax4_InitValueScale1.0_step1.0/ --calculate-acceptance
 
 # Consolidate existing per-bin CrossSection.Acceptance values for flat mass x t data
-pixi run momentfit configs/momentfit_pi0pi0.yaml --stage calculate_acceptance
+momentfit configs/momentfit_pi0pi0.yaml --stage calculate_acceptance
 
 # Collect ESS/acceptance diagnostics and generate RunMomentFit_retry.sh
-pixi run momentfit configs/momentfit_nominal.yaml --collect --no-exec --max-l 8
+momentfit configs/momentfit_nominal.yaml --collect --no-exec --max-l 8
 
 # Run bounded multi-round targeted retries for unsuccessful bins (any form works)
-pixi run momentfit configs/momentfit_nominal.yaml --retry --max-l 8 --max-retries 2
-pixi run momentfit retry configs/momentfit_nominal.yaml --max-l 8 -j 4
-pixi run momentfit --run-dir run/MomentFit_m080200_FixedCov_Lmax8_InitValueScale1.0_step1.0/ --retry
+momentfit configs/momentfit_nominal.yaml --retry --max-l 8 --max-retries 2
+momentfit retry configs/momentfit_nominal.yaml --max-l 8 -j 4
+momentfit --run-dir run/MomentFit_m080200_FixedCov_Lmax8_InitValueScale1.0_step1.0/ --retry
 
 # Stage 4: Plotting unnormalized moments vs mass
-pixi run momentfit configs/momentfit_nominal.yaml --stage 4 --tbin t010020 --max-l 4
+momentfit configs/momentfit_nominal.yaml --stage 4 --tbin t010020 --max-l 4
 # Or shortcut with specific plot mode:
-pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type overlay
-pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type linear_algebra
-pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type mcmc
-pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type angular
+momentfit configs/momentfit_nominal.yaml --plot --plot-type overlay
+momentfit configs/momentfit_nominal.yaml --plot --plot-type linear_algebra
+momentfit configs/momentfit_nominal.yaml --plot --plot-type mcmc
+momentfit configs/momentfit_nominal.yaml --plot --plot-type angular
 # Filter specific moments:
-pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-moments H_0_0_0 H_0_2_0
+momentfit configs/momentfit_nominal.yaml --plot --plot-moments H_0_0_0 H_0_2_0
 
 # Plot existing unnormalized Pi0Pi0 MCMC moments from the flat CutData layout
-pixi run momentfit configs/momentfit_pi0pi0.yaml --plot
+momentfit configs/momentfit_pi0pi0.yaml --plot
 
 # Plot proposal covariance matrix (before vs after SPD alignment):
-pixi run momentfit configs/momentfit_nominal.yaml --plot-cov -t t010020 -l 8
+momentfit configs/momentfit_nominal.yaml --plot-cov -t t010020 -l 8
 # Or filter specific mass bins:
-pixi run momentfit configs/momentfit_nominal.yaml --plot-cov -t t010020 -l 8 --plot-cov-bins 1.300 1.340
+momentfit configs/momentfit_nominal.yaml --plot-cov -t t010020 -l 8 --plot-cov-bins 1.300 1.340
 
 # Multiple stages:
-pixi run momentfit configs/momentfit_nominal.yaml --stage 1 2 --tbin t010020
+momentfit configs/momentfit_nominal.yaml --stage 1 2 --tbin t010020
 ```
 
 For the configured `aggregate_results` mode, the command writes one `acceptance`
@@ -189,7 +189,7 @@ acceptance values and does not recalculate them from Monte Carlo.
 | `--validate`| | `False` | Validate paths and configuration and exit. |
 | `--overwrite`| | `False` | Overwrite existing output directories without prompt. |
 | `--force-integral` | | `False` | Force recalculation of acceptance integral matrices. |
-| `--calculate-acceptance` | | From YAML | Run acceptance calculation directly via `MonitorMomentFit.py` (optionally pass a `MACRO_PATH` override). |
+| `--calculate-acceptance` | | `False` | Run acceptance calculation directly via `MonitorMomentFit.py` (uses `moment_fit.calculate_acceptance` from YAML). |
 | `--skip-acceptance` | | `False` | Skip post-fit acceptance calculation in `MonitorMomentFit.py`. |
 | `--force-acceptance` | | `False` | Force acceptance calculation even if not all bins have converged. |
 

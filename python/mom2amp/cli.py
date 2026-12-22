@@ -618,7 +618,7 @@ def cmd_compile(args: argparse.Namespace) -> int:
     up_to_date, reason = is_aclic_updated()
     if up_to_date and not force:
         print(f"[ACLiC] Status: UP-TO-DATE ({reason})")
-        print("[ACLiC] All shared libraries in src/ are already built. Use 'pixi run mom2amp compile --force' (or -f) to recompile.")
+        print("[ACLiC] All shared libraries in src/ are already built. Use 'mom2amp compile --force' (or -f) to recompile.")
         return 0
 
     try:
@@ -633,20 +633,14 @@ def cmd_compile(args: argparse.Namespace) -> int:
         return 1
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        prog="mom2amp",
-        description="Moments2Amplitudes - Mass-dependent partial wave analysis framework",
-    )
-    subparsers = parser.add_subparsers(dest="command", help="Command to run")
-
 def _add_tbin_argument(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--tbin", "-t", "--tbins", "--t-bin",
         dest="tbin",
         nargs="+",
         default=None,
-        help="Filter t-bin(s) (e.g. 't010020', '0 1', or 'all')",
+        metavar="TBIN",
+        help="Filter t-bin(s) (e.g. 't010020', '0 1', or 'all').",
     )
 
 
@@ -656,125 +650,192 @@ def _add_run_dir_argument(p: argparse.ArgumentParser, help_text: str = "Run / ou
         dest="run_dir",
         type=str,
         default=None,
+        metavar="DIR",
         help=help_text,
     )
 
 
 def main():
+    epilog = (
+        "Examples:\n"
+        "  mom2amp validate configs/a2CS_SPiecewise_DBreitWigner.yaml\n"
+        "  mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin t010020 --n-threads 20\n"
+        "  mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --propagate\n"
+        "  mom2amp propagate configs/a2CS_SPiecewise_DBreitWigner.yaml --plot\n"
+        "  mom2amp summary configs/a2CS_SPiecewise_DBreitWigner.yaml\n"
+        "  mom2amp plot configs/a2CS_SPiecewise_DBreitWigner.yaml --n-lowest-chi2 10 --moments L=2\n"
+        "  mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin all\n"
+        "  mom2amp compile --check"
+    )
     parser = argparse.ArgumentParser(
         prog="mom2amp",
         description="Moments2Amplitudes - Mass-dependent partial wave analysis framework",
+        epilog=epilog,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    subparsers = parser.add_subparsers(dest="command", help="Command to run")
+    subparsers = parser.add_subparsers(
+        dest="command",
+        title="Commands",
+        metavar="COMMAND",
+        help="Subcommand to run (use `mom2amp COMMAND --help` for details)",
+    )
 
     # Validate
-    p_val = subparsers.add_parser("validate", help="Validate a YAML fit configuration")
-    p_val.add_argument("config", help="Path to config.yaml")
-    p_val.add_argument("--n-starts", dest="n_starts", type=int, default=None, help="Number of randomized starts")
-    p_val.add_argument("--seed-range", dest="seed_range", type=str, default=None, help="Seed range start:end (e.g. 5001:10000 or 5001-10000)")
-    p_val.add_argument("--seed-start", dest="seed_start", type=int, default=None, help="Starting seed (1-based, inclusive)")
-    p_val.add_argument("--seed-end", dest="seed_end", type=int, default=None, help="Ending seed (inclusive)")
-    p_val.add_argument("--skip-existing", dest="skip_existing", action="store_true", default=None, help="Skip seeds that have already completed in the output directory")
-    p_val.add_argument("--no-skip-existing", dest="skip_existing", action="store_false", help="Force re-running existing seeds")
-    p_val.add_argument("--timeout", type=int, default=None, help="Per-seed ROOT fit timeout in seconds (0 disables timeout; default: from config or none)")
-    p_val.add_argument("--mcmc-timeout", dest="mcmc_timeout", type=int, default=None, help="Per-worker MCMC propagation timeout in seconds (0 disables timeout; default: from config or none)")
-    _add_tbin_argument(p_val)
+    p_val = subparsers.add_parser(
+        "validate",
+        help="Validate a YAML fit configuration",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_val.add_argument("config", help="Path to YAML fit configuration file.")
+    val_opts = p_val.add_argument_group("Overrides & Kinematic Selection")
+    _add_tbin_argument(val_opts)
+    val_opts.add_argument("--n-starts", dest="n_starts", type=int, default=None, metavar="N", help="Number of randomized starts.")
+    val_opts.add_argument("--seed-range", dest="seed_range", type=str, default=None, metavar="RANGE", help="Seed range start:end (e.g. 5001:10000 or 5001-10000).")
+    val_opts.add_argument("--seed-start", dest="seed_start", type=int, default=None, metavar="N", help="Starting seed (1-based, inclusive).")
+    val_opts.add_argument("--seed-end", dest="seed_end", type=int, default=None, metavar="N", help="Ending seed (inclusive).")
+    val_opts.add_argument("--skip-existing", dest="skip_existing", action="store_true", default=None, help="Skip seeds that have already completed in the output directory.")
+    val_opts.add_argument("--no-skip-existing", dest="skip_existing", action="store_false", help="Force re-running existing seeds.")
+    val_opts.add_argument("--timeout", type=int, default=None, metavar="SEC", help="Per-seed ROOT fit timeout in seconds (0 disables timeout).")
+    val_opts.add_argument("--mcmc-timeout", dest="mcmc_timeout", type=int, default=None, metavar="SEC", help="Per-worker MCMC propagation timeout in seconds (0 disables timeout).")
 
     # Fit (with optional --propagate)
-    p_fit = subparsers.add_parser("fit", help="Run multi-start global minimum fit (optionally followed by MCMC propagation)")
-    p_fit.add_argument("config", help="Path to config.yaml")
-    p_fit.add_argument("--n-starts", dest="n_starts", type=int, default=None, help="Number of randomized starts")
-    p_fit.add_argument("--seed-range", dest="seed_range", type=str, default=None, help="Seed range start:end (e.g. 5001:10000 or 5001-10000)")
-    p_fit.add_argument("--seed-start", dest="seed_start", type=int, default=None, help="Starting seed (1-based, inclusive)")
-    p_fit.add_argument("--seed-end", dest="seed_end", type=int, default=None, help="Ending seed (inclusive)")
-    p_fit.add_argument("--skip-existing", dest="skip_existing", action="store_true", default=None, help="Skip seeds whose fit results already exist")
-    p_fit.add_argument("--no-skip-existing", dest="skip_existing", action="store_false", help="Force re-running existing seeds")
-    p_fit.add_argument("--n-threads", type=int, default=None, help="Parallel worker threads per fit")
-    p_fit.add_argument("--tbin-workers", type=int, default=None, help="Max concurrent t-bins running in parallel")
-    p_fit.add_argument("--timeout", type=int, default=None, help="Per-seed ROOT fit timeout in seconds (0 disables timeout; default: from config or none)")
-    p_fit.add_argument("--mcmc-timeout", dest="mcmc_timeout", type=int, default=None, help="Per-worker MCMC timeout in seconds with --propagate (0 disables timeout)")
-    _add_run_dir_argument(p_fit, help_text="Run / output directory (supports {t_bin})")
-    _add_tbin_argument(p_fit)
-    p_fit.add_argument("--propagate", action="store_true", help="Also run MCMC uncertainty propagation after fit convergence")
-    p_fit.add_argument("--best-params", type=str, default=None, help="Path to central best parameters ROOT file (with --propagate)")
-    p_fit.add_argument("--mcmc-tree", type=str, default=None, help="Path to MCMC tree file (with --propagate)")
-    p_fit.add_argument("--n-workers", type=int, default=None, help="Number of MCMC workers (with --propagate)")
-    p_fit.add_argument("--target-entries", "--max-entries", dest="target_entries", type=int, default=None, help="Target number of posterior entries to propagate (with --propagate)")
-    p_fit.add_argument("--stride", type=int, default=None, help="MCMC thinning stride override (with --propagate)")
-    p_fit.add_argument("--output-file", type=str, default=None, help="Output merged ROOT file (with --propagate)")
+    p_fit = subparsers.add_parser(
+        "fit",
+        help="Run multi-start global minimum fit (optionally followed by MCMC propagation)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_fit.add_argument("config", help="Path to YAML fit configuration file.")
+    fit_sel = p_fit.add_argument_group("Kinematic Selection & Output")
+    _add_tbin_argument(fit_sel)
+    _add_run_dir_argument(fit_sel, help_text="Run / output directory (supports {t_bin}).")
+
+    fit_ms = p_fit.add_argument_group("Multi-Start & Parallel Execution")
+    fit_ms.add_argument("--n-starts", dest="n_starts", type=int, default=None, metavar="N", help="Number of randomized starts.")
+    fit_ms.add_argument("--seed-range", dest="seed_range", type=str, default=None, metavar="RANGE", help="Seed range start:end (e.g. 5001:10000 or 5001-10000).")
+    fit_ms.add_argument("--seed-start", dest="seed_start", type=int, default=None, metavar="N", help="Starting seed (1-based, inclusive).")
+    fit_ms.add_argument("--seed-end", dest="seed_end", type=int, default=None, metavar="N", help="Ending seed (inclusive).")
+    fit_ms.add_argument("--skip-existing", dest="skip_existing", action="store_true", default=None, help="Skip seeds whose fit results already exist.")
+    fit_ms.add_argument("--no-skip-existing", dest="skip_existing", action="store_false", help="Force re-running existing seeds.")
+    fit_ms.add_argument("--n-threads", type=int, default=None, metavar="N", help="Parallel worker threads per fit.")
+    fit_ms.add_argument("--tbin-workers", type=int, default=None, metavar="N", help="Max concurrent t-bins running in parallel.")
+    fit_ms.add_argument("--timeout", type=int, default=None, metavar="SEC", help="Per-seed ROOT fit timeout in seconds (0 disables timeout).")
+
+    fit_prop = p_fit.add_argument_group("Optional MCMC Propagation (--propagate)")
+    fit_prop.add_argument("--propagate", action="store_true", help="Also run MCMC uncertainty propagation after fit convergence.")
+    fit_prop.add_argument("--best-params", type=str, default=None, metavar="FILE", help="Path to central best parameters ROOT file.")
+    fit_prop.add_argument("--mcmc-tree", type=str, default=None, metavar="FILE", help="Path to MCMC tree file.")
+    fit_prop.add_argument("--n-workers", type=int, default=None, metavar="N", help="Number of MCMC workers.")
+    fit_prop.add_argument("--target-entries", "--max-entries", dest="target_entries", type=int, default=None, metavar="N", help="Target number of posterior entries to propagate.")
+    fit_prop.add_argument("--stride", type=int, default=None, metavar="N", help="MCMC thinning stride override.")
+    fit_prop.add_argument("--mcmc-timeout", dest="mcmc_timeout", type=int, default=None, metavar="SEC", help="Per-worker MCMC timeout in seconds (0 disables timeout).")
+    fit_prop.add_argument("--output-file", type=str, default=None, metavar="FILE", help="Output merged ROOT file.")
 
     # Propagate
-    p_prop = subparsers.add_parser("propagate", help="Run MCMC posterior uncertainty propagation")
-    p_prop.add_argument("config", help="Path to config.yaml")
-    p_prop.add_argument("--best-params", type=str, default=None, help="Path to central best parameters ROOT file")
-    p_prop.add_argument("--mcmc-tree", type=str, default=None, help="Path to MCMC tree file")
-    p_prop.add_argument("--n-workers", type=int, default=None, help="Number of parallel workers per t-bin")
-    p_prop.add_argument("--tbin-workers", type=int, default=None, help="Max concurrent t-bins running in parallel")
-    p_prop.add_argument("--target-entries", "--max-entries", dest="target_entries", type=int, default=None, help="Target number of posterior entries to propagate")
-    p_prop.add_argument("--stride", type=int, default=None, help="MCMC thinning stride override (default: automatically calculated to span chain for target_entries)")
-    p_prop.add_argument("--timeout", dest="mcmc_timeout", type=int, default=None, help="Per-worker MCMC propagation timeout in seconds (0 disables timeout; default: from config or none)")
-    p_prop.add_argument("--output-file", type=str, default=None, help="Output merged ROOT file")
-    _add_run_dir_argument(p_prop, help_text="Run directory")
-    _add_tbin_argument(p_prop)
-    p_prop.add_argument("--plot", dest="draw_plots", action="store_true", help="Automatically draw propagated amplitude distributions and posterior density bands after propagation completes")
-    p_prop.add_argument("--style", dest="style", type=str, default=None, help="Plot style for --plot (default: from config or 'default'; options: default, LHCb1, LHCb2, ROOT, ATLAS, CMS, ALICE, DUNE)")
-    p_prop.add_argument("--reference-amplitude", dest="reference_amplitude", type=str, default=None, help="Reference / anchor amplitude name for relative phase plotting (e.g. 'a_2_1', 'a_2_2', 'a_0_0')")
+    p_prop = subparsers.add_parser(
+        "propagate",
+        help="Run MCMC posterior uncertainty propagation",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_prop.add_argument("config", help="Path to YAML fit configuration file.")
+    prop_sel = p_prop.add_argument_group("Inputs, Kinematic Selection & Output")
+    _add_tbin_argument(prop_sel)
+    _add_run_dir_argument(prop_sel, help_text="Run directory.")
+    prop_sel.add_argument("--best-params", type=str, default=None, metavar="FILE", help="Path to central best parameters ROOT file.")
+    prop_sel.add_argument("--mcmc-tree", type=str, default=None, metavar="FILE", help="Path to MCMC tree file.")
+    prop_sel.add_argument("--output-file", type=str, default=None, metavar="FILE", help="Output merged ROOT file.")
+
+    prop_exec = p_prop.add_argument_group("Sampling & Parallel Execution")
+    prop_exec.add_argument("--n-workers", type=int, default=None, metavar="N", help="Number of parallel workers per t-bin.")
+    prop_exec.add_argument("--tbin-workers", type=int, default=None, metavar="N", help="Max concurrent t-bins running in parallel.")
+    prop_exec.add_argument("--target-entries", "--max-entries", dest="target_entries", type=int, default=None, metavar="N", help="Target number of posterior entries to propagate.")
+    prop_exec.add_argument("--stride", type=int, default=None, metavar="N", help="MCMC thinning stride override (default: auto-calculated).")
+    prop_exec.add_argument("--timeout", dest="mcmc_timeout", type=int, default=None, metavar="SEC", help="Per-worker MCMC propagation timeout in seconds (0 disables timeout).")
+
+    prop_plt = p_prop.add_argument_group("Post-Propagation Plotting")
+    prop_plt.add_argument("--plot", dest="draw_plots", action="store_true", help="Automatically draw propagated amplitude plots after completion.")
+    prop_plt.add_argument("--style", dest="style", type=str, default=None, metavar="STYLE", help="Plot style (default, LHCb1, LHCb2, ROOT, ATLAS, CMS, ALICE, DUNE).")
+    prop_plt.add_argument("--reference-amplitude", dest="reference_amplitude", type=str, default=None, metavar="AMP", help="Reference amplitude for relative phase plotting (e.g. a_2_1, a_2_2).")
 
     # Plot
-    p_plot = subparsers.add_parser("plot", help="Generate publication amplitude plots and error bands")
-    p_plot.add_argument("config", help="Path to config.yaml")
-    _add_run_dir_argument(p_plot, help_text="Run directory")
-    p_plot.add_argument("--formats", type=str, default="png,pdf", help="Image output formats (comma-separated, default: png,pdf)")
-    p_plot.add_argument("--style", dest="style", type=str, default=None, help="Plot style (default: from config or 'default'; options: default, LHCb1, LHCb2, ROOT, ATLAS, CMS, ALICE, DUNE)")
-    p_plot.add_argument("--n-lowest-chi2", type=int, default=None, help="Number of lowest chi2 fit curves to draw (default: from config or 10)")
-    p_plot.add_argument("--unnormalized-moments-file", type=str, default=None, help="Path to UnnormalizedMoments_vs_Mass.root")
-    p_plot.add_argument("--moments", type=str, default=None, help="Moments to plot (e.g. 'all', 'L=2', 'H_0_0_0,H_0_2_0')")
-    _add_tbin_argument(p_plot)
-    p_plot.add_argument("--n-workers", "--tbin-workers", dest="n_workers", type=int, default=None, help="Number of parallel worker processes across t-bins")
-    p_plot.add_argument("--only-propagated", dest="only_propagated", action="store_true", help="Only draw plots derived from propagated MCMC results (posterior density bands, individual amplitudes, and posterior distributions)")
-    p_plot.add_argument("--only-distributions", dest="only_distributions", action="store_true", help="Only draw 1D posterior distributions of propagated MCMC parameters and yields")
-    p_plot.add_argument("--only-amplitudes", dest="only_amplitudes", action="store_true", help="Only draw amplitude curves and posterior density bands (individual amplitudes and wave overviews)")
-    p_plot.add_argument("--chi2-landscape", dest="chi2_landscape", action="store_true", help="Plot combined multi-start Chi2 distribution landscapes across all t-bins side-by-side in one row")
-    p_plot.add_argument("--moments-vs-t", dest="moments_vs_t", action="store_true", help="Plot each moment vs mass across all t-bins as a side-by-side plot (N_tbins x 1) to inspect evolution with -t")
-    p_plot.add_argument("--moments-vs-t-sharey", dest="moments_vs_t_sharey", action="store_true", help="Share y-axis scale across all t-bins in moments-vs-t plots")
-    p_plot.add_argument("--amplitudes-vs-t", dest="amplitudes_vs_t", action="store_true", help="Plot each partial wave amplitude and total intensity vs mass across all t-bins as a side-by-side plot (1 x N_tbins) to inspect evolution with -t")
-    p_plot.add_argument("--amplitudes-vs-t-sharey", dest="amplitudes_vs_t_sharey", action="store_true", help="Share y-axis scale across all t-bins in amplitudes-vs-t plots")
-    p_plot.add_argument("--reference-amplitude", dest="reference_amplitude", type=str, default=None, help="Reference / anchor amplitude name for relative phase plotting (e.g. 'a_2_1', 'a_2_2', 'a_0_0')")
-    p_plot.add_argument("--distribution-bins", dest="distribution_bins", type=int, default=None, help="Number of histogram bins for 1D MCMC parameter and yield posterior distribution plots (default: 50)")
-    p_plot.add_argument("--chi2-bins", dest="chi2_bins", type=int, default=None, help="Number of histogram bins for multi-start Chi2 landscape plots (default: 60)")
+    p_plot = subparsers.add_parser(
+        "plot",
+        help="Generate publication amplitude plots and error bands",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_plot.add_argument("config", help="Path to YAML fit configuration file.")
+    plt_sel = p_plot.add_argument_group("Inputs, Kinematic Selection & Output")
+    _add_tbin_argument(plt_sel)
+    _add_run_dir_argument(plt_sel, help_text="Run directory.")
+    plt_sel.add_argument("--unnormalized-moments-file", type=str, default=None, metavar="FILE", help="Path to UnnormalizedMoments_vs_Mass.root.")
+    plt_sel.add_argument("--formats", type=str, default="png,pdf", metavar="FMT", help="Image output formats (comma-separated, default: png,pdf).")
+    plt_sel.add_argument("--style", dest="style", type=str, default=None, metavar="STYLE", help="Plot style (default, LHCb1, LHCb2, ROOT, ATLAS, CMS, ALICE, DUNE).")
+    plt_sel.add_argument("--n-workers", "--tbin-workers", dest="n_workers", type=int, default=None, metavar="N", help="Number of parallel worker processes across t-bins.")
+
+    plt_mode = p_plot.add_argument_group("Plot Selection & Filtering")
+    plt_mode.add_argument("--moments", type=str, default=None, metavar="SPEC", help="Moments to plot (e.g. 'all', 'L=2', 'H_0_0_0,H_0_2_0').")
+    plt_mode.add_argument("--n-lowest-chi2", type=int, default=None, metavar="N", help="Number of lowest chi2 fit curves to draw (default: from config or 10).")
+    plt_mode.add_argument("--only-propagated", dest="only_propagated", action="store_true", help="Only draw plots derived from propagated MCMC results.")
+    plt_mode.add_argument("--only-distributions", dest="only_distributions", action="store_true", help="Only draw 1D posterior distributions of propagated parameters and yields.")
+    plt_mode.add_argument("--only-amplitudes", dest="only_amplitudes", action="store_true", help="Only draw amplitude curves and posterior density bands.")
+    plt_mode.add_argument("--chi2-landscape", dest="chi2_landscape", action="store_true", help="Plot multi-start Chi2 landscapes across all t-bins side-by-side.")
+    plt_mode.add_argument("--moments-vs-t", dest="moments_vs_t", action="store_true", help="Plot each moment vs mass across all t-bins side-by-side.")
+    plt_mode.add_argument("--moments-vs-t-sharey", dest="moments_vs_t_sharey", action="store_true", help="Share y-axis scale across t-bins in --moments-vs-t plots.")
+    plt_mode.add_argument("--amplitudes-vs-t", dest="amplitudes_vs_t", action="store_true", help="Plot partial wave amplitudes vs mass across all t-bins side-by-side.")
+    plt_mode.add_argument("--amplitudes-vs-t-sharey", dest="amplitudes_vs_t_sharey", action="store_true", help="Share y-axis scale across t-bins in --amplitudes-vs-t plots.")
+    plt_mode.add_argument("--reference-amplitude", dest="reference_amplitude", type=str, default=None, metavar="AMP", help="Reference amplitude for relative phase plotting (e.g. a_2_1, a_2_2).")
+    plt_mode.add_argument("--distribution-bins", dest="distribution_bins", type=int, default=None, metavar="N", help="Histogram bins for 1D MCMC posterior plots (default: 50).")
+    plt_mode.add_argument("--chi2-bins", dest="chi2_bins", type=int, default=None, metavar="N", help="Histogram bins for multi-start Chi2 landscape plots (default: 60).")
 
     # Summary
-    p_sum = subparsers.add_parser("summary", help="Display fit parameter summary and save report tables")
-    p_sum.add_argument("config", help="Path to config.yaml")
-    _add_run_dir_argument(p_sum, help_text="Run directory")
+    p_sum = subparsers.add_parser(
+        "summary",
+        help="Display fit parameter summary and save report tables",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_sum.add_argument("config", help="Path to YAML fit configuration file.")
+    _add_run_dir_argument(p_sum, help_text="Run directory.")
     _add_tbin_argument(p_sum)
 
     # Cross-Section
-    p_cs = subparsers.add_parser("cross-section", aliases=["cs"], help="Calculate reflectivity-separated cross-section for a fitted resonance")
-    p_cs.add_argument("config", help="Path to config.yaml")
-    p_cs.add_argument("--resonance", type=str, default=None, help="Target resonance name (default: from config or a2_1320)")
-    p_cs.add_argument("--luminosity", type=float, default=None, help="Integrated luminosity in pb^-1")
-    p_cs.add_argument("--br", "--branching-ratio", dest="branching_ratio", type=float, default=None, help="Total branching ratio")
-    p_cs.add_argument("--t-min", type=float, default=None, help="Minimum -t (GeV^2)")
-    p_cs.add_argument("--t-max", type=float, default=None, help="Maximum -t (GeV^2)")
-    p_cs.add_argument("--delta-t", type=float, default=None, help="Bin width delta t (GeV^2)")
-    _add_run_dir_argument(p_cs, help_text="Run directory")
-    p_cs.add_argument("--runs", nargs="*", default=None, help="Multiple run directories to calculate cross section across t-bins")
-    p_cs.add_argument("--theoretical-model", "--theory-band", dest="theoretical_model_file", type=str, default=None, help="Path to theoretical model prediction file")
-    p_cs.add_argument("--no-theoretical-model", action="store_true", help="Disable overlay of theoretical model band")
-    p_cs.add_argument("--external-values", dest="external_values_file", type=str, default=None, help="Path to external published cross-section values file")
-    p_cs.add_argument("--no-external-values", "--no-phase1", dest="no_external_values", action="store_true", help="Disable overlay of external published values")
-    p_cs.add_argument("--mcmc-file", type=str, default=None, help="Path to MCMC propagated ROOT file for posterior statistical uncertainty")
-    p_cs.add_argument("--no-mcmc", action="store_true", help="Disable MCMC uncertainty propagation even if MCMC file is found")
-    _add_tbin_argument(p_cs)
-    p_cs.add_argument("--style", dest="style", type=str, default=None, help="Plot style for cross section (default: from config or 'default'; options: default, LHCb1, LHCb2, ROOT, ATLAS, CMS, ALICE, DUNE)")
+    p_cs = subparsers.add_parser(
+        "cross-section",
+        aliases=["cs"],
+        help="Calculate reflectivity-separated cross-section for a fitted resonance",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_cs.add_argument("config", help="Path to YAML fit configuration file.")
+    cs_phys = p_cs.add_argument_group("Physics & Normalization")
+    cs_phys.add_argument("--resonance", type=str, default=None, metavar="RES", help="Target resonance name (default: from config or a2_1320).")
+    cs_phys.add_argument("--luminosity", type=float, default=None, metavar="LUMI", help="Integrated luminosity in pb^-1.")
+    cs_phys.add_argument("--br", "--branching-ratio", dest="branching_ratio", type=float, default=None, metavar="BR", help="Total branching ratio.")
+    cs_phys.add_argument("--t-min", type=float, default=None, metavar="T", help="Minimum -t (GeV^2).")
+    cs_phys.add_argument("--t-max", type=float, default=None, metavar="T", help="Maximum -t (GeV^2).")
+    cs_phys.add_argument("--delta-t", type=float, default=None, metavar="DT", help="Bin width delta t (GeV^2).")
+
+    cs_in = p_cs.add_argument_group("Inputs, Selection & Uncertainty")
+    _add_tbin_argument(cs_in)
+    _add_run_dir_argument(cs_in, help_text="Run directory.")
+    cs_in.add_argument("--runs", nargs="*", default=None, metavar="DIR", help="Multiple run directories to evaluate across t-bins.")
+    cs_in.add_argument("--mcmc-file", type=str, default=None, metavar="FILE", help="Path to MCMC propagated ROOT file for posterior uncertainty.")
+    cs_in.add_argument("--no-mcmc", action="store_true", help="Disable MCMC uncertainty propagation even if MCMC file is found.")
+
+    cs_plt = p_cs.add_argument_group("Comparison Overlays & Styling")
+    cs_plt.add_argument("--theoretical-model", "--theory-band", dest="theoretical_model_file", type=str, default=None, metavar="FILE", help="Path to theoretical model prediction file.")
+    cs_plt.add_argument("--no-theoretical-model", action="store_true", help="Disable overlay of theoretical model band.")
+    cs_plt.add_argument("--external-values", dest="external_values_file", type=str, default=None, metavar="FILE", help="Path to external published cross-section values file.")
+    cs_plt.add_argument("--no-external-values", "--no-phase1", dest="no_external_values", action="store_true", help="Disable overlay of external published values.")
+    cs_plt.add_argument("--style", dest="style", type=str, default=None, metavar="STYLE", help="Plot style (default, LHCb1, LHCb2, ROOT, ATLAS, CMS, ALICE, DUNE).")
 
     # Compile
-    p_comp = subparsers.add_parser("compile", help="Check, clean, and recompile ACLiC C++ shared libraries")
-    p_comp.add_argument("--clean", action="store_true", help="Clean stale ACLiC build artifacts before compiling")
-    p_comp.add_argument("--force", "-f", action="store_true", help="Force unconditional recompilation")
-    p_comp.add_argument("--check", action="store_true", help="Only check if libraries are up-to-date without compiling")
-    p_comp.add_argument("--timeout", type=float, default=None, help="Compilation/lock timeout in seconds (default: 300)")
+    p_comp = subparsers.add_parser(
+        "compile",
+        help="Check, clean, and recompile ACLiC C++ shared libraries",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_comp.add_argument("--clean", action="store_true", help="Clean stale ACLiC build artifacts before compiling.")
+    p_comp.add_argument("--force", "-f", action="store_true", help="Force unconditional recompilation.")
+    p_comp.add_argument("--check", action="store_true", help="Only check if libraries are up-to-date without compiling.")
+    p_comp.add_argument("--timeout", type=float, default=None, metavar="SEC", help="Compilation/lock timeout in seconds (default: 300).")
 
     args = parser.parse_args()
     if not args.command:

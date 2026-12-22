@@ -82,10 +82,16 @@ class MomentsMCMC:
         else:
             self.fit_bin_dir = self._discover_mass_bin_dirs()
 
-        # Parse mass bin center values from directory names (e.g. Mpi0eta1.020000 -> 1.02)
+        # Parse mass bin center values from directory names (e.g. Mpi0eta1.020000 -> 1.02, Mass4Gamma1.350000_ -> 1.35)
+        mass_var = os.environ.get("MOM2AMP_MASS_VAR", "")
+        dir_pat = (
+            rf"(?:{re.escape(mass_var)}|Mpi0eta|[A-Za-z][A-Za-z0-9_]*?)([0-9]+\.[0-9]+|[0-9]+)"
+            if mass_var
+            else r"(?:Mpi0eta|[A-Za-z][A-Za-z0-9_]*?)([0-9]+\.[0-9]+|[0-9]+)"
+        )
         self.fit_bin = []
         for d in self.fit_bin_dir:
-            m = re.search(r"Mpi0eta([0-9.]+)", d)
+            m = re.search(dir_pat, d)
             if m:
                 self.fit_bin.append(float(m.group(1)))
             else:
@@ -104,17 +110,23 @@ class MomentsMCMC:
         self.burn_in = burn_in
 
     def _discover_mass_bin_dirs(self) -> list[str]:
-        """Automatically find and sort mass bin subdirectories matching 'Mpi0eta*'."""
+        """Automatically find and sort mass bin subdirectories (e.g. Mpi0eta*, Mass4Gamma*)."""
         if not os.path.isdir(self.fit_result_dir):
             return []
+        mass_var = os.environ.get("MOM2AMP_MASS_VAR", "")
+        pat = (
+            rf"^(?:{re.escape(mass_var)}|Mpi0eta)([0-9]+(?:\.[0-9]+)?)_?$"
+            if mass_var
+            else r"^[A-Za-z][A-Za-z0-9_]*?([0-9]+\.[0-9]+)_?$"
+        )
         subdirs = []
         for entry in os.listdir(self.fit_result_dir):
             full_p = os.path.join(self.fit_result_dir, entry)
-            if os.path.isdir(full_p) and re.search(r"Mpi0eta[0-9.]+", entry):
+            if os.path.isdir(full_p) and ".bak" not in entry and re.search(pat, entry):
                 subdirs.append(entry)
 
         def _mass_key(d):
-            m = re.search(r"Mpi0eta([0-9.]+)", d)
+            m = re.search(r"([0-9]+(?:\.[0-9]+)?)_?$", d)
             return float(m.group(1)) if m else d
 
         subdirs.sort(key=_mass_key)
@@ -2010,7 +2022,8 @@ def parse_single_log_status(fpath: str, active_timeout_min: float = 30.0) -> dic
             head = sample_text
             tail = sample_text
 
-    mass_match = re.search(r'Mpi0eta([0-9.]+)', head)
+    mass_var = os.environ.get("MOM2AMP_MASS_VAR", "Mpi0eta")
+    mass_match = re.search(rf'{re.escape(mass_var)}([0-9.]+)', head) or re.search(r'Mpi0eta([0-9.]+)', head)
     mass = float(mass_match.group(1)) if mass_match else None
 
     target_match = re.search(r'--> Target Bin\s*:\s*([A-Za-z0-9_.]+)', head)
@@ -2322,9 +2335,10 @@ def _resolve_bin_result_root(log_dir: str, bin_record: dict) -> str | None:
     if target_bin:
         candidate_dirs.append(os.path.join(log_dir, target_bin))
     if mass is not None:
-        candidate_dirs.append(os.path.join(log_dir, f"Mpi0eta{mass:.6f}_"))
-        candidate_dirs.append(os.path.join(log_dir, f"Mpi0eta{mass:.6f}"))
-        candidate_dirs.append(os.path.join(log_dir, f"Mpi0eta{mass:.4f}"))
+        mass_var = os.environ.get("MOM2AMP_MASS_VAR", "Mpi0eta")
+        candidate_dirs.append(os.path.join(log_dir, f"{mass_var}{mass:.6f}_"))
+        candidate_dirs.append(os.path.join(log_dir, f"{mass_var}{mass:.6f}"))
+        candidate_dirs.append(os.path.join(log_dir, f"{mass_var}{mass:.4f}"))
 
     root_candidates = [
         "ResultsBruMcmcFixedCovariance.root",

@@ -72,9 +72,12 @@ def _build_monitor_env_and_base_cmd(
     force_acceptance: bool,
 ) -> tuple[List[str], dict, Optional[str]]:
     """Construct common MonitorMomentFit.py command args, environment, and root.sh path."""
+    from .moment_fit import apply_subsystem_env
+
     env = os.environ.copy()
     if cfg and getattr(cfg.environment, "brufit_dir", None) and "BRUFIT" not in env:
         env["BRUFIT"] = cfg.environment.brufit_dir
+    apply_subsystem_env(env, cfg)
 
     root_sh = getattr(cfg.environment, "root_sh", None) if cfg else None
     need_source_root = root_sh if (root_sh and os.path.isfile(root_sh) and not env.get("ROOTSYS")) else None
@@ -82,8 +85,16 @@ def _build_monitor_env_and_base_cmd(
     cmd = [sys.executable, script_path, "--run-dir", rdir]
     if tbins_filter:
         cmd.extend(["--tbin", tbins_filter[0] if len(tbins_filter) == 1 else " ".join(tbins_filter)])
+    elif cfg and getattr(cfg.analysis, "tbins", None):
+        cmd.extend(["--tbin", cfg.analysis.tbins[0] if len(cfg.analysis.tbins) == 1 else " ".join(cfg.analysis.tbins)])
     else:
         cmd.extend(["--tbin", "all"])
+    if cfg is not None:
+        cmd.extend([
+            "--m-min", str(cfg.analysis.mass_binning.min),
+            "--m-max", str(cfg.analysis.mass_binning.max),
+            "--n-bins", str(cfg.analysis.mass_binning.n_bins),
+        ])
     if l_val is not None:
         cmd.extend(["--max-l", str(l_val)])
     if cfg is not None:
@@ -412,8 +423,16 @@ def _build_collector_command(
         cmd.extend(["--max-l", str(dir_max_l)])
     if tbins_filter:
         cmd.extend(["--tbin", tbins_filter[0] if len(tbins_filter) == 1 else " ".join(tbins_filter)])
+    elif cfg and getattr(cfg.analysis, "tbins", None):
+        cmd.extend(["--tbin", cfg.analysis.tbins[0] if len(cfg.analysis.tbins) == 1 else " ".join(cfg.analysis.tbins)])
     else:
         cmd.extend(["--tbin", "all"])
+    if cfg is not None:
+        cmd.extend([
+            "--m-min", str(cfg.analysis.mass_binning.min),
+            "--m-max", str(cfg.analysis.mass_binning.max),
+            "--n-bins", str(cfg.analysis.mass_binning.n_bins),
+        ])
     if auto_retry:
         cmd.append("--auto-retry")
     if no_exec:
@@ -500,6 +519,13 @@ def run_collector(
         print("❌ Error: Either a configuration file or --run-dir is required to collect diagnostics.")
         return False
 
+    from .moment_fit import apply_subsystem_env
+
+    env = os.environ.copy()
+    if cfg and "BRUFIT" not in env and getattr(cfg.environment, "brufit_dir", None):
+        env["BRUFIT"] = cfg.environment.brufit_dir
+    apply_subsystem_env(env, cfg)
+
     all_ok = True
     for dir_max_l, rdir in target_entries:
         cmd = _build_collector_command(
@@ -523,7 +549,7 @@ def run_collector(
             print(f"  [DRY-RUN] Command: {' '.join(cmd)}")
             continue
 
-        ret = subprocess.run(cmd)
+        ret = subprocess.run(cmd, env=env)
         if ret.returncode != 0:
             all_ok = False
 
@@ -566,9 +592,12 @@ def run_retry(
     else:
         eff_max_retries = 1
 
+    from .moment_fit import apply_subsystem_env
+
     env = os.environ.copy()
     if cfg and "BRUFIT" not in env and getattr(cfg.environment, "brufit_dir", None):
         env["BRUFIT"] = cfg.environment.brufit_dir
+    apply_subsystem_env(env, cfg)
     if max_parallel is not None:
         env["MAX_PARALLEL"] = str(max_parallel)
 
@@ -678,20 +707,46 @@ def preprocess_momentfit_argv(argv: List[str]) -> List[str]:
 
 def add_momentfit_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     """Register unified CLI arguments for the MomentFit workflow."""
-    parser.add_argument(
+    cfg_group = parser.add_argument_group("Configuration & Kinematic Selection")
+    cfg_group.add_argument(
         "config",
         nargs="?",
         default=None,
         help="Path to MomentFit YAML configuration file (e.g. configs/momentfit_nominal.yaml).",
     )
-    parser.add_argument(
+    cfg_group.add_argument(
         "--config", "-c",
         dest="config_opt",
         type=str,
         default=None,
+        metavar="YAML",
         help="Path to YAML configuration file override.",
     )
-    parser.add_argument(
+    cfg_group.add_argument(
+        "--tbin", "-t",
+        nargs="+",
+        default=None,
+        metavar="TBIN",
+        help="Filter specific t-bin(s) to run (e.g. 't010020' or '0').",
+    )
+    cfg_group.add_argument(
+        "--max-l", "-l",
+        nargs="+",
+        type=int,
+        default=None,
+        metavar="L",
+        help="Filter specific maxL multipole(s) to run (e.g. 4 or 4 6 8).",
+    )
+    cfg_group.add_argument(
+        "--run-dir", "-d",
+        type=str,
+        default=None,
+        metavar="DIR",
+        help="Override or specify the base MomentFit run directory directly.",
+    )
+
+    stage_group = parser.add_argument_group("Pipeline Stages & Execution")
+    stage_group.add_argument(
         "--stage", "-s",
         nargs="+",
         choices=[
@@ -704,202 +759,198 @@ def add_momentfit_arguments(parser: argparse.ArgumentParser) -> argparse.Argumen
             "plot_covariance", "plot_cov",
             "all",
         ],
+        metavar="STAGE",
         default=None,
-        help="Specify which stage(s) to run (default: runs stages specified in YAML).",
+        help=(
+            "Stage(s) to run (default: from YAML). Choices: "
+            "1|linear_algebra, 2|export_covariance, 3|moment_fit, 4|plot, "
+            "monitor|status, calculate_acceptance, collect|diagnostics, "
+            "retry|refit, plot_covariance|plot_cov, all."
+        ),
     )
-    parser.add_argument(
+    stage_group.add_argument(
+        "--validate",
+        action="store_true",
+        help="Validate configuration file and prerequisite paths, then exit.",
+    )
+    stage_group.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview tasks and command lines without executing fits.",
+    )
+    stage_group.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Overwrite existing output directories without prompting.",
+    )
+    stage_group.add_argument(
+        "--force-integral",
+        action="store_true",
+        help="Force recalculation of acceptance integral matrices in Stage 1.",
+    )
+    stage_group.add_argument(
+        "--max-parallel", "-j",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Override maximum concurrent single-bin retry jobs (default: from YAML or CPUs/2).",
+    )
+
+    mon_group = parser.add_argument_group("Monitoring, Diagnostics & Targeted Retries")
+    mon_group.add_argument(
+        "--monitor",
+        dest="monitor",
+        action="store_true",
+        help="Monitor BruFit MomentFit progress, view status tables, and generate diagnostics.",
+    )
+    mon_group.add_argument(
+        "--watch", "-w",
+        action="store_true",
+        help="Continuously monitor and refresh progress until interrupted (Ctrl+C).",
+    )
+    mon_group.add_argument(
+        "--interval",
+        type=float,
+        default=10.0,
+        metavar="SEC",
+        help="Refresh interval in seconds when --watch is enabled (default: 10.0).",
+    )
+    mon_group.add_argument(
+        "--progress-only",
+        dest="progress_only",
+        action="store_true",
+        help="Display status and progress tables only; skip PDF plot generation.",
+    )
+    mon_group.add_argument(
+        "--cancel",
+        action="store_true",
+        help="Cancel running MomentFit jobs for the specified t-bin(s) or run directory.",
+    )
+    mon_group.add_argument(
+        "--kill",
+        dest="force",
+        action="store_true",
+        help="Force terminate immediately using SIGKILL instead of SIGTERM (with --cancel).",
+    )
+    mon_group.add_argument(
+        "--collect",
+        dest="collect",
+        action="store_true",
+        help="Diagnose MomentFit results across bins and generate RunMomentFit_retry.sh.",
+    )
+    mon_group.add_argument(
+        "--retry",
+        dest="retry",
+        action="store_true",
+        help="Collect diagnostics and execute targeted single-bin retry rounds.",
+    )
+    mon_group.add_argument(
+        "--auto-retry",
+        action="store_true",
+        help="Automatically execute targeted retries generated by the collector.",
+    )
+    mon_group.add_argument(
+        "--no-exec",
+        action="store_true",
+        help="Do not execute retry script from within Python (script generation only).",
+    )
+    mon_group.add_argument(
+        "--max-retries",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Maximum number of retry rounds when --retry / --stage retry is used.",
+    )
+    mon_group.add_argument(
+        "--ess-threshold",
+        type=float,
+        default=None,
+        metavar="ESS",
+        help="Effective Sample Size (ESS) threshold for convergence (default: from YAML or 20.0).",
+    )
+    mon_group.add_argument(
+        "--ess-metric",
+        type=str,
+        choices=["mean", "min"],
+        default=None,
+        help="ESS metric evaluated against threshold: mean or min (default: from YAML or mean).",
+    )
+    mon_group.add_argument(
+        "--min-ess-threshold",
+        type=float,
+        default=None,
+        metavar="ESS",
+        help="Safety floor on worst-moment ESS even when --ess-metric=mean (default: from YAML or 10.0).",
+    )
+
+    plt_group = parser.add_argument_group("Plotting & Acceptance")
+    plt_group.add_argument(
         "--plot",
         action="store_true",
-        help="Run Stage 4 (plot unnormalized moments vs mass).",
+        help="Run Stage 4 (plot unnormalized moments vs mass and angular distributions).",
     )
-    parser.add_argument(
+    plt_group.add_argument(
         "--plot-type",
         choices=["all", "linear_algebra", "mcmc", "overlay", "angular"],
         default=None,
         help="Which Stage 4 plots to generate: linear_algebra, mcmc, overlay, angular, or all.",
     )
-    parser.add_argument(
+    plt_group.add_argument(
         "--plot-moments",
         nargs="+",
         default=None,
-        help="Specific moment names to plot (e.g. 'H_0_0_0' 'H_0_2_0' or 'all').",
+        metavar="NAME",
+        help="Specific moment names to plot (e.g. H_0_0_0 H_0_2_0 or all).",
     )
-    parser.add_argument(
-        "--monitor",
-        dest="monitor",
-        action="store_true",
-        help="Monitor BruFit MomentFit running progress, view status tables, and generate diagnostics.",
-    )
-    parser.add_argument(
-        "--collect",
-        dest="collect",
-        action="store_true",
-        help="Diagnose BruFit MomentFit results across bins and generate targeted retries for unsuccessful bins.",
-    )
-    parser.add_argument(
-        "--retry",
-        dest="retry",
-        action="store_true",
-        help="Collect diagnostics and execute targeted single-bin retry rounds (RunMomentFit_retry.sh).",
-    )
-    parser.add_argument(
-        "--watch", "-w",
-        action="store_true",
-        help="Continuously monitor and refresh progress until interrupted (Ctrl+C).",
-    )
-    parser.add_argument(
-        "--interval",
-        type=float,
-        default=10.0,
-        help="Refresh interval in seconds when --watch is enabled (default: 10.0s).",
-    )
-    parser.add_argument(
-        "--progress-only",
-        dest="progress_only",
-        action="store_true",
-        help="Display status and progress tables only; do not generate PDF plots.",
-    )
-    parser.add_argument(
-        "--cancel",
-        action="store_true",
-        help="Cancel running MomentFit jobs for the specified t-bin(s) or run directory.",
-    )
-    parser.add_argument(
-        "--kill",
-        dest="force",
-        action="store_true",
-        help="Force terminate immediately using SIGKILL instead of graceful SIGTERM (with --cancel).",
-    )
-    parser.add_argument(
-        "--auto-retry",
-        action="store_true",
-        help="Automatically execute targeted retries generated by the collector.",
-    )
-    parser.add_argument(
-        "--no-exec",
-        action="store_true",
-        help="Do not execute retry script from within Python (collector script generation only).",
-    )
-    parser.add_argument(
-        "--max-retries",
-        type=int,
-        default=None,
-        help="Maximum number of retry rounds to execute when --retry / --stage retry is used.",
-    )
-    parser.add_argument(
-        "--max-parallel", "-j",
-        type=int,
-        default=None,
-        help="Override maximum concurrent single-bin retry jobs (default: from YAML or CPUs/2).",
-    )
-    parser.add_argument(
-        "--run-dir", "-d",
-        type=str,
-        default=None,
-        help="Override or specify the base MomentFit run directory directly.",
-    )
-    parser.add_argument(
-        "--ess-threshold",
-        type=float,
-        default=None,
-        help="Effective Sample Size (ESS) threshold for fit evaluation (default: from YAML or 20.0).",
-    )
-    parser.add_argument(
-        "--ess-metric",
-        type=str,
-        choices=["mean", "min"],
-        default=None,
-        help="ESS metric to evaluate against threshold: 'mean' or 'min' (default: from YAML or 'mean').",
-    )
-    parser.add_argument(
-        "--min-ess-threshold",
-        type=float,
-        default=None,
-        help="Safety floor on worst-moment ESS even when --ess-metric=mean (default: from YAML or 10.0).",
-    )
-    parser.add_argument(
+    plt_group.add_argument(
         "--plot-traces",
         action="store_true",
         help="Generate MCMC trace plots across all moments via MonitorMomentFit.",
     )
-    parser.add_argument(
+    plt_group.add_argument(
         "--plot-posteriors",
         action="store_true",
         help="Generate 1D posterior distributions across all moments via MonitorMomentFit.",
     )
-    parser.add_argument(
+    plt_group.add_argument(
         "--downsample-trace",
         type=int,
         nargs="?",
         const=1000,
         default=1000,
+        metavar="N",
         help="Limit MCMC trace plots to N points per moment (default: 1000).",
     )
-    parser.add_argument(
+    plt_group.add_argument(
         "--replot-from-root",
         action="store_true",
-        help="Re-render all PDF plots directly from saved ROOT files without re-evaluating MCMC trees.",
+        help="Re-render PDF plots from saved ROOT files without re-evaluating MCMC trees.",
     )
-    parser.add_argument(
+    plt_group.add_argument(
         "--plot-cov", "--plot-covariance",
         dest="plot_cov",
         action="store_true",
-        help="Plot comparison of MCMC proposal covariance matrix before and after alignment (SPD regularization).",
+        help="Plot proposal covariance matrices before and after SPD regularization.",
     )
-    parser.add_argument(
+    plt_group.add_argument(
         "--plot-cov-bins",
         nargs="+",
         default=None,
-        help="Filter specific mass bin labels or centers to plot covariance for (default: all).",
+        metavar="BIN",
+        help="Filter specific mass bin labels or centers for --plot-cov (default: all).",
     )
-    parser.add_argument(
-        "--tbin", "-t",
-        nargs="+",
-        default=None,
-        help="Filter specific t-bin(s) to run (e.g. 't010020' or '0').",
-    )
-    parser.add_argument(
-        "--max-l", "-l",
-        nargs="+",
-        type=int,
-        default=None,
-        help="Filter specific maxL multipole(s) to run (e.g. 4 or 4 6 8).",
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Preview tasks and command lines without executing fits.",
-    )
-    parser.add_argument(
-        "--validate",
-        action="store_true",
-        help="Validate configuration file and prerequisite paths, then exit.",
-    )
-    parser.add_argument(
-        "--overwrite",
-        action="store_true",
-        help="Overwrite existing output directories without prompting.",
-    )
-    parser.add_argument(
-        "--force-integral",
-        action="store_true",
-        help="Force recalculation of acceptance integral matrices in Stage 1.",
-    )
-    parser.add_argument(
+    plt_group.add_argument(
         "--calculate-acceptance",
         dest="calculate_acceptance",
-        nargs="?",
-        const=True,
-        default=None,
-        metavar="MACRO_PATH",
-        help="Run acceptance calculation directly (optionally overriding the CalculateAcceptance macro path).",
+        action="store_true",
+        help="Run acceptance calculation directly.",
     )
-    parser.add_argument(
+    plt_group.add_argument(
         "--skip-acceptance",
         action="store_true",
         help="Skip acceptance calculation after monitoring/fitting.",
     )
-    parser.add_argument(
+    plt_group.add_argument(
         "--force-acceptance",
         action="store_true",
         help="Force acceptance calculation even when not all bins meet convergence.",
@@ -921,7 +972,7 @@ def infer_momentfit_stages(args: argparse.Namespace) -> Optional[List[str]]:
     if getattr(args, "monitor", False) or getattr(args, "watch", False) or getattr(args, "cancel", False) or getattr(args, "progress_only", False):
         _add_stage("monitor")
 
-    if getattr(args, "calculate_acceptance", None) is not None:
+    if getattr(args, "calculate_acceptance", False):
         _add_stage("calculate_acceptance")
 
     if getattr(args, "retry", False):
@@ -945,9 +996,22 @@ def infer_momentfit_stages(args: argparse.Namespace) -> Optional[List[str]]:
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
+    epilog = (
+        "Examples:\n"
+        "  momentfit configs/momentfit_nominal.yaml --validate\n"
+        "  momentfit configs/momentfit_nominal.yaml --dry-run -t t010020 -l 4\n"
+        "  momentfit configs/momentfit_nominal.yaml\n"
+        "  momentfit configs/momentfit_nominal.yaml --stage 1 2 -t t010020 -l 6\n"
+        "  momentfit configs/momentfit_nominal.yaml --monitor --watch\n"
+        "  momentfit configs/momentfit_nominal.yaml --collect\n"
+        "  momentfit configs/momentfit_nominal.yaml --retry -j 4\n"
+        "  momentfit configs/momentfit_nominal.yaml --plot --plot-type overlay"
+    )
     parser = argparse.ArgumentParser(
+        prog="momentfit",
         description="End-to-End MomentFit: Linear Algebra -> Export Covariance -> BruFit MCMC -> Diagnostics & Plotting",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        epilog=epilog,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     add_momentfit_arguments(parser)
     raw_argv = preprocess_momentfit_argv(sys.argv[1:] if argv is None else argv)
@@ -959,7 +1023,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         # Allow running monitoring, acceptance, collector, retry, or covariance plotting directly if --run-dir is provided
         if args.run_dir and (
             args.monitor or args.watch or args.collect or args.retry or args.cancel or args.plot_cov
-            or args.calculate_acceptance is not None
+            or args.calculate_acceptance
             or (args.stage and any(s in ("monitor", "collect", "status", "diagnostics", "retry", "refit", "calculate_acceptance", "plot_covariance", "plot_cov") for s in args.stage))
         ):
             args.config = None
@@ -968,10 +1032,10 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         parser.error(
             "A configuration file is required.\n"
             "Usage:\n"
-            "  pixi run momentfit <config.yaml> [options]\n"
+            "  momentfit <config.yaml> [options]\n"
             "  python -m momentfit.cli <config.yaml> [options]\n"
             "Example:\n"
-            "  pixi run momentfit configs/momentfit_nominal.yaml"
+            "  momentfit configs/momentfit_nominal.yaml"
         )
     args.config = cfg_file
     return args

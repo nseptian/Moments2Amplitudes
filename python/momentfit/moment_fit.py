@@ -195,6 +195,36 @@ def check_stage2_prerequisites(
     return missing
 
 
+def apply_subsystem_env(env: dict, cfg: Optional[PipelineConfig]) -> None:
+    """Populate MOM2AMP_* subsystem, column, tree, and weight env vars from config."""
+    if cfg is None:
+        return
+    if os.path.isdir("/usr/lib64"):
+        ld_path = env.get("LD_LIBRARY_PATH", "")
+        if "/usr/lib64" not in ld_path.split(":"):
+            env["LD_LIBRARY_PATH"] = f"{ld_path}:/usr/lib64" if ld_path else "/usr/lib64"
+    env["MOM2AMP_MASS_VAR"] = cfg.analysis.mass_binning.variable
+    theta_expr = str(cfg.input_data.columns.get("theta", "") or "")
+    if "acos(" in theta_expr and theta_expr.endswith(")"):
+        costh_branch = theta_expr.split("acos(", 1)[1][:-1].strip()
+    else:
+        costh_branch = theta_expr.strip()
+    if costh_branch:
+        env["MOM2AMP_COSTH_BRANCH"] = costh_branch
+    phi_expr = str(cfg.input_data.columns.get("phi", "") or "").strip()
+    if phi_expr:
+        env["MOM2AMP_PHI_BRANCH"] = phi_expr
+    if hasattr(cfg.moment_fit, "data"):
+        data_cfg = cfg.moment_fit.data
+        if data_cfg.tree_name:
+            env["MOM2AMP_TREE_NAME"] = str(data_cfg.tree_name)
+        if data_cfg.weight_species:
+            env["MOM2AMP_WEIGHT_SPECIES"] = str(data_cfg.weight_species)
+        if data_cfg.weight_name:
+            env["MOM2AMP_WEIGHT_NAME"] = str(data_cfg.weight_name)
+        env["MOM2AMP_USE_GENERATED_MC"] = "true" if data_cfg.use_generated_mc else "false"
+
+
 def run_stage3(
     cfg: PipelineConfig,
     tbins_filter: Optional[List[str]] = None,
@@ -275,34 +305,10 @@ def run_stage3(
         env = os.environ.copy()
         if "BRUFIT" not in env:
             env["BRUFIT"] = cfg.environment.brufit_dir
-        if os.path.isdir("/usr/lib64"):
-            ld_path = env.get("LD_LIBRARY_PATH", "")
-            if "/usr/lib64" not in ld_path.split(":"):
-                env["LD_LIBRARY_PATH"] = f"{ld_path}:/usr/lib64" if ld_path else "/usr/lib64"
         if getattr(cfg.moment_fit, "calculate_acceptance", ""):
             env["MOM2AMP_CALCULATE_ACCEPTANCE"] = str(cfg.moment_fit.calculate_acceptance)
 
-        # Subsystem / column / data metadata for MomentFit.C & RunMomentFit.sh
-        env["MOM2AMP_MASS_VAR"] = cfg.analysis.mass_binning.variable
-        theta_expr = str(cfg.input_data.columns.get("theta", "") or "")
-        if "acos(" in theta_expr and theta_expr.endswith(")"):
-            costh_branch = theta_expr.split("acos(", 1)[1][:-1].strip()
-        else:
-            costh_branch = theta_expr.strip()
-        if costh_branch:
-            env["MOM2AMP_COSTH_BRANCH"] = costh_branch
-        phi_expr = str(cfg.input_data.columns.get("phi", "") or "").strip()
-        if phi_expr:
-            env["MOM2AMP_PHI_BRANCH"] = phi_expr
-        if hasattr(cfg.moment_fit, "data"):
-            data_cfg = cfg.moment_fit.data
-            if data_cfg.tree_name:
-                env["MOM2AMP_TREE_NAME"] = str(data_cfg.tree_name)
-            if data_cfg.weight_species:
-                env["MOM2AMP_WEIGHT_SPECIES"] = str(data_cfg.weight_species)
-            if data_cfg.weight_name:
-                env["MOM2AMP_WEIGHT_NAME"] = str(data_cfg.weight_name)
-            env["MOM2AMP_USE_GENERATED_MC"] = "true" if data_cfg.use_generated_mc else "false"
+        apply_subsystem_env(env, cfg)
 
         ret = subprocess.run(cmd, env=env, cwd=cfg.environment.mom2amp_dir)
         elapsed = time.time() - start_time

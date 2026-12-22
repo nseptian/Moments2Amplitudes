@@ -44,7 +44,7 @@ cd Moments2Amplitudes
 ./install.sh
 ```
 
-Once installed, commands run via `pixi run mom2amp ...` / `pixi run momentfit ...` (or directly inside `pixi shell`), and paths resolve in order from YAML `environment:` overrides → [`.env`](.env.example) → `.deps/{root,brufit,moments}` softlinks → shell environment.
+Once installed, global wrapper commands `mom2amp` and `momentfit` are available directly from any directory (or via `pixi run mom2amp ...` / `pixi shell`), and paths resolve in order from YAML `environment:` overrides → [`.env`](.env.example) → `.deps/{root,brufit,moments}` softlinks → shell environment.
 
 ---
 
@@ -54,29 +54,29 @@ The `momentfit` pipeline is configured through a declarative YAML file (e.g., [`
 
 ```bash
 # Validate paths and configuration, or preview commands without executing
-pixi run momentfit configs/momentfit_nominal.yaml --validate
-pixi run momentfit configs/momentfit_nominal.yaml --dry-run --tbin t010020 --max-l 4
+momentfit configs/momentfit_nominal.yaml --validate
+momentfit configs/momentfit_nominal.yaml --dry-run --tbin t010020 --max-l 4
 
 # Run the full pipeline (1: linear algebra -> 2: covariance export -> 3: BruFit MCMC -> 4: plot)
-pixi run momentfit configs/momentfit_nominal.yaml
+momentfit configs/momentfit_nominal.yaml
 
 # Run individual stages
-pixi run momentfit configs/momentfit_nominal.yaml --stage 1 --tbin t010020 --max-l 4
-pixi run momentfit configs/momentfit_nominal.yaml --stage 2 --tbin t010020 --max-l 4
-pixi run momentfit configs/momentfit_nominal.yaml --stage 3 --tbin t010020 --max-l 4
+momentfit configs/momentfit_nominal.yaml --stage 1 --tbin t010020 --max-l 4
+momentfit configs/momentfit_nominal.yaml --stage 2 --tbin t010020 --max-l 4
+momentfit configs/momentfit_nominal.yaml --stage 3 --tbin t010020 --max-l 4
 
 # Monitor live progress, inspect diagnostics, and run targeted retries for low-ESS bins
-pixi run momentfit configs/momentfit_nominal.yaml --monitor --watch
-pixi run momentfit configs/momentfit_nominal.yaml --collect --max-l 8
-pixi run momentfit configs/momentfit_nominal.yaml --retry --max-l 8 --max-retries 2
+momentfit configs/momentfit_nominal.yaml --monitor --watch
+momentfit configs/momentfit_nominal.yaml --collect --max-l 8
+momentfit configs/momentfit_nominal.yaml --retry --max-l 8 --max-retries 2
 
 # Visualize regularized vs. raw proposal covariance matrices and calculate acceptance
-pixi run momentfit configs/momentfit_nominal.yaml --plot-cov -t t010020 -l 8
-pixi run momentfit configs/momentfit_nominal.yaml --calculate-acceptance --max-l 4
+momentfit configs/momentfit_nominal.yaml --plot-cov -t t010020 -l 8
+momentfit configs/momentfit_nominal.yaml --calculate-acceptance --max-l 4
 
 # Compare unnormalized moments (Linear Algebra vs. BruFit MCMC) and Data vs. Fit angular distributions
-pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type overlay
-pixi run momentfit configs/momentfit_nominal.yaml --plot --plot-type angular
+momentfit configs/momentfit_nominal.yaml --plot --plot-type overlay
+momentfit configs/momentfit_nominal.yaml --plot --plot-type angular
 ```
 
 You can also invoke Stage 3 directly via `bash macros/RunMomentFit.sh --config configs/momentfit_nominal.yaml` or run the module directly (`python -m momentfit.cli configs/momentfit_nominal.yaml`).
@@ -91,30 +91,30 @@ Once `ResultsBruMcmcFixedCovariance.root` (or `ResultsBruMcmcCovariance.root`) f
 
 ```bash
 # 0. (Prerequisite for Stage 2 D-wave init) Fit pure D-wave on H4 across t-bins -> logs_a2CS_dbw/
-pixi run mom2amp fit configs/a2CS_D_BreitWigner.yaml
+mom2amp fit configs/a2CS_D_BreitWigner.yaml
 
 # 1. Validate the Stage 2 fit configuration
-pixi run mom2amp validate configs/a2CS_SPiecewise_DBreitWigner.yaml
+mom2amp validate configs/a2CS_SPiecewise_DBreitWigner.yaml
 
 # 2. Run multi-start global chi2 minimization (configured t-bins or single --tbin)
-pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml
-pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin t010020 --n-threads 20
+mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml
+mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin t010020 --n-threads 20
 
 # 3. Print formatted physics parameter tables and export summary reports
-pixi run mom2amp summary configs/a2CS_SPiecewise_DBreitWigner.yaml
+mom2amp summary configs/a2CS_SPiecewise_DBreitWigner.yaml
 
 # 4. Generate chi2 landscape, amplitude, phase, and moment-overlay plots
-pixi run mom2amp plot configs/a2CS_SPiecewise_DBreitWigner.yaml
-pixi run mom2amp plot configs/a2CS_SPiecewise_DBreitWigner.yaml --n-lowest-chi2 10 --moments L=2
+mom2amp plot configs/a2CS_SPiecewise_DBreitWigner.yaml
+mom2amp plot configs/a2CS_SPiecewise_DBreitWigner.yaml --n-lowest-chi2 10 --moments L=2
 
 # 5. Propagate BruFit MCMC posterior uncertainties across posterior chains
-pixi run mom2amp propagate configs/a2CS_SPiecewise_DBreitWigner.yaml --plot
+mom2amp propagate configs/a2CS_SPiecewise_DBreitWigner.yaml --plot
 
 # 6. Calculate reflectivity-separated resonance cross sections across t-bins
-pixi run mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin all
+mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin all
 
 # Or run multi-start fit + MCMC propagation in one command
-pixi run mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --propagate
+mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --propagate
 ```
 
 ### Documentation Guides
