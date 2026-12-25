@@ -964,7 +964,8 @@ if [ "$MODE" == "full" ]; then
   "step": $STEP,
   "mcmc_iterations": $MCMC_ITERS,
   "mcmc_burnin": $MCMC_BURNIN,
-  "tbin": "$TBIN_ARG"
+  "tbin": "$TBIN_ARG",
+  "mass_var": "${MOM2AMP_MASS_VAR:-}"
 }
 RUNCFG_EOF
 fi

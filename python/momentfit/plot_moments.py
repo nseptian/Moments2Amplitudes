@@ -319,11 +319,15 @@ def load_mcmc_moments(
         from . import results as BFR
         mass_cfg = getattr(getattr(cfg, "analysis", None), "mass_binning", None) if cfg is not None else None
         mass_var = (
-            (getattr(mass_cfg, "variable", None) if mass_cfg is not None else None)
-            or os.environ.get("MOM2AMP_MASS_VAR", "Mpi0eta")
-            or "Mpi0eta"
-        )
-        dir_pat = re.compile(rf"^(?:{re.escape(mass_var)}|Mpi0eta)([0-9]+(?:\.[0-9]+)?)_?$")
+            (getattr(mass_cfg, "variable", "") if mass_cfg is not None else "")
+            or os.environ.get("MOM2AMP_MASS_VAR", "")
+        ).strip()
+        if not mass_var:
+            raise ValueError(
+                "analysis.mass_binning.variable must be configured (or MOM2AMP_MASS_VAR set) "
+                "to locate mass bin directories."
+            )
+        dir_pat = re.compile(rf"^{re.escape(mass_var)}([0-9]+(?:\.[0-9]+)?)_?$")
         fit_bin_dirs = sorted(
             path.name
             for path in tbin_dir.iterdir()
@@ -450,8 +454,13 @@ def _resolve_mcmc_mass_result_files(
     if not tbin_dir.is_dir():
         return results
 
-    mass_var = getattr(mass_cfg, "variable", "Mpi0eta") or "Mpi0eta"
-    dir_pat = re.compile(rf"^(?:{re.escape(mass_var)}|Mpi0eta)([0-9]+(?:\.[0-9]+)?)_?$")
+    mass_var = (getattr(mass_cfg, "variable", "") or os.environ.get("MOM2AMP_MASS_VAR", "")).strip()
+    if not mass_var:
+        raise ValueError(
+            "analysis.mass_binning.variable must be configured (or MOM2AMP_MASS_VAR set) "
+            "to locate mass bin directories."
+        )
+    dir_pat = re.compile(rf"^{re.escape(mass_var)}([0-9]+(?:\.[0-9]+)?)_?$")
     cand_names = []
     for name in (preferred_fname, "ResultsBruMcmcFixedCovariance.root", "ResultsBruMcmcCovariance.root"):
         if name and name not in cand_names:

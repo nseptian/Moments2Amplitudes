@@ -31,6 +31,7 @@ import os
 import sys
 import argparse
 import glob
+import json
 import re
 import time
 import shutil
@@ -277,9 +278,28 @@ def parse_arguments():
     return parser.parse_args()
 
 
-def _get_mass_var() -> str:
-    """Return the configured mass variable name (MOM2AMP_MASS_VAR), defaulting to Mpi0eta."""
-    return os.environ.get("MOM2AMP_MASS_VAR", "Mpi0eta") or "Mpi0eta"
+def _get_mass_var(run_or_tbin_dir: str | None = None) -> str:
+    """Resolve the configured mass variable from MOM2AMP_MASS_VAR or run_config.json."""
+    env_val = os.environ.get("MOM2AMP_MASS_VAR", "").strip()
+    if env_val:
+        return env_val
+    if run_or_tbin_dir:
+        norm = os.path.abspath(run_or_tbin_dir)
+        for cand_dir in (norm, os.path.dirname(norm)):
+            cfg_json = os.path.join(cand_dir, "run_config.json")
+            if os.path.isfile(cfg_json):
+                try:
+                    with open(cfg_json, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    val = str(data.get("mass_var", "") or "").strip()
+                    if val:
+                        return val
+                except Exception:
+                    pass
+    raise ValueError(
+        "Mass variable is not configured. Set analysis.mass_binning.variable in the config file, "
+        "export MOM2AMP_MASS_VAR, or provide 'mass_var' in run_config.json."
+    )
 
 
 def _infer_mass_binning(
@@ -289,8 +309,8 @@ def _infer_mass_binning(
     n_bins: int | None = None
 ) -> tuple[float, float, int]:
     """Infer (m_min, m_max, n_bins) from tbin_dir/run_dir unless explicitly overridden."""
-    mass_var = _get_mass_var()
-    mass_dir_re = re.compile(rf"^(?:{re.escape(mass_var)}|Mpi0eta)([0-9.]+)_?$")
+    mass_var = _get_mass_var(tbin_dir)
+    mass_dir_re = re.compile(rf"^{re.escape(mass_var)}([0-9.]+)_?$")
     centers = []
     if os.path.isdir(tbin_dir):
         for d in os.listdir(tbin_dir):
@@ -447,8 +467,8 @@ def discover_tbin_directories(base_dir: str, tbin_filter: str) -> list[tuple[str
     Given a directory and a tbin filter, find all matching (tbin_name, full_path) pairs.
     Ignores backup (.bak) directories.
     """
-    mass_var = _get_mass_var()
-    mass_dir_re = re.compile(rf"^(?:{re.escape(mass_var)}|Mpi0eta)[0-9.]+_?$")
+    mass_var = _get_mass_var(base_dir)
+    mass_dir_re = re.compile(rf"^{re.escape(mass_var)}[0-9.]+_?$")
     direct_logs = [f for f in glob.glob(os.path.join(base_dir, "logRooFit*.txt")) if ".bak" not in f]
     direct_subdirs = [
         d for d in os.listdir(base_dir)
@@ -700,7 +720,7 @@ def cancel_tbin_processes(
             if b_match:
                 b_idx = int(b_match.group(1))
                 m_center = round(0.8 + 0.04 * b_idx + 0.02, 4)
-                mass_var = _get_mass_var()
+                mass_var = _get_mass_var(tbin_dir)
                 for cand_dir in [f"{mass_var}{m_center:.6f}_", f"{mass_var}{m_center:.6f}", f"{mass_var}{m_center:.4f}"]:
                     cand_p = os.path.join(tbin_dir, cand_dir)
                     cand_root = os.path.join(cand_p, "ResultsBruMcmcFixedCovariance.root")
@@ -795,8 +815,8 @@ def monitor_single_tbin(
         print("\n[2/5] Loading MCMC results for chain diagnostics...")
         mcmc = None
         try:
-            mass_var = _get_mass_var()
-            mass_dir_re = re.compile(rf"^(?:{re.escape(mass_var)}|Mpi0eta)([0-9.]+)_?$")
+            mass_var = _get_mass_var(tbin_dir)
+            mass_dir_re = re.compile(rf"^{re.escape(mass_var)}([0-9.]+)_?$")
             valid_mass_subdirs = [
                 d for d in os.listdir(tbin_dir)
                 if os.path.isdir(os.path.join(tbin_dir, d))

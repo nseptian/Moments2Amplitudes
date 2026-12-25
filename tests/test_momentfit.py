@@ -23,7 +23,11 @@ from momentfit.moment_fit import (
 
 class TestMomentFit(unittest.TestCase):
     def setUp(self):
+        from unittest.mock import patch
         self.config_path = Path("configs/momentfit_nominal.yaml")
+        patcher = patch.dict(os.environ, {"MOM2AMP_MASS_VAR": "Mpi0eta"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_load_and_validate_nominal_momentfit_config(self):
         self.assertTrue(self.config_path.is_file(), f"Config file not found: {self.config_path}")
@@ -1517,6 +1521,12 @@ class TestMomentFit(unittest.TestCase):
 class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
     """Verify legacy _m080200.sh cleanup, RunMomentFit.sh --config routing, and acceptance CLI options."""
 
+    def setUp(self):
+        from unittest.mock import patch
+        patcher = patch.dict(os.environ, {"MOM2AMP_MASS_VAR": "Mpi0eta"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     @staticmethod
     def _repo_root() -> Path:
         return Path(__file__).resolve().parents[1]
@@ -2270,6 +2280,7 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             cfg = MomentFitConfig()
+            cfg.analysis.mass_binning.variable = "Mpi0eta"
             cfg.analysis.tbins = ["t010020"]
             cfg.analysis.max_l = [4]
             cfg.analysis.mass_binning.min = 1.04
@@ -2317,6 +2328,7 @@ class TestGeneralScriptAndAcceptanceRouting(unittest.TestCase):
             cfg.analysis.frame = "HF"
             cfg.analysis.tbins = ["t010020"]
             cfg.analysis.max_l = [4]
+            cfg.analysis.mass_binning.variable = "Mpi0eta"
             cfg.analysis.mass_binning.min = 1.04
             cfg.analysis.mass_binning.max = 1.12
             cfg.analysis.mass_binning.n_bins = 2

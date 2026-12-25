@@ -50,7 +50,7 @@ class EnvironmentConfig:
 @dataclass
 class MassBinningConfig:
     """Mass binning definition."""
-    variable: str = "Mpi0eta"
+    variable: str = ""
     label: str = "#it{m}_{#it{#eta}#it{#pi}^{0}}"
     unit: str = "GeV/#it{c}^{2}"
     min: float = 0.8
@@ -544,6 +544,10 @@ def validate_momentfit_config(cfg: MomentFitConfig, check_files: bool = True) ->
         # Check data directory
         if not os.path.isdir(cfg.input_data.base_dir):
             errors.append(f"Input data directory does not exist: {cfg.input_data.base_dir}")
+
+    # Check required mass variable
+    if not (cfg.analysis.mass_binning.variable or "").strip():
+        errors.append("analysis.mass_binning.variable must be explicitly set in the config file.")
 
     # Check t-bins
     if not cfg.analysis.tbins:

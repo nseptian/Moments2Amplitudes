@@ -333,7 +333,7 @@ def recondition_covariance_for_bin(
     if not root_file or not os.path.isfile(root_file) or m_center is None or uproot is None:
         return None
 
-    mass_var = os.environ.get("MOM2AMP_MASS_VAR", "Mpi0eta")
+    mass_var = _get_mass_var(os.path.dirname(root_file))
     resolved_src = _resolve_source_cov_dir(src_cov_dir, tbin_name, max_l)
     src_bru = os.path.join(resolved_src, f"BruCovMatrix_{mass_var}_{m_center:.3f}.root") if resolved_src else ""
     src_init = os.path.join(resolved_src, f"covariance_matrix_{mass_var}_{m_center:.3f}.root") if resolved_src else ""
@@ -910,6 +910,30 @@ def check_projection_scaling(root_path: str, tolerance: float = 0.30, skip_zombi
         return True, None, f"Error inspecting curve scaling: {e}"
 
 
+def _get_mass_var(run_or_tbin_dir: str | None = None) -> str:
+    """Resolve the configured mass variable from MOM2AMP_MASS_VAR or run_config.json."""
+    env_val = os.environ.get("MOM2AMP_MASS_VAR", "").strip()
+    if env_val:
+        return env_val
+    if run_or_tbin_dir:
+        norm = os.path.abspath(run_or_tbin_dir)
+        for cand_dir in (norm, os.path.dirname(norm)):
+            cfg_json = os.path.join(cand_dir, "run_config.json")
+            if os.path.isfile(cfg_json):
+                try:
+                    with open(cfg_json, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    val = str(data.get("mass_var", "") or "").strip()
+                    if val:
+                        return val
+                except Exception:
+                    pass
+    raise ValueError(
+        "Mass variable is not configured. Set analysis.mass_binning.variable in the config file, "
+        "export MOM2AMP_MASS_VAR, or provide 'mass_var' in run_config.json."
+    )
+
+
 def parse_run_dir_params(run_dir: str) -> dict:
     """Load explicit run_config.json if present; otherwise extract defaults from run_dir / BruFit bins."""
     params = {
@@ -1329,8 +1353,8 @@ def analyze_log_content(log_path: str) -> dict:
     m_idx = re.search(r'(?:logRooFit|bin)(\d+)', os.path.basename(log_path))
     b_idx = int(m_idx.group(1)) if m_idx else None
     m_val = round(0.8 + 0.04 * b_idx + 0.02, 4) if b_idx is not None else None
-    mass_var = os.environ.get("MOM2AMP_MASS_VAR", "Mpi0eta")
-    m_head = re.search(rf"{re.escape(mass_var)}([0-9.]+)", head) or re.search(r"Mpi0eta([0-9.]+)", head)
+    mass_var = _get_mass_var(log_dir)
+    m_head = re.search(rf"{re.escape(mass_var)}([0-9.]+)", head)
     if m_head:
         m_val = float(m_head.group(1))
 
@@ -1346,7 +1370,7 @@ def analyze_log_content(log_path: str) -> dict:
         search_dirs = [log_dir]
 
     cand_dirs = []
-    mass_ent_re = re.compile(rf"(?:{re.escape(mass_var)}|Mpi0eta)([0-9.]+)")
+    mass_ent_re = re.compile(rf"{re.escape(mass_var)}([0-9.]+)")
     for sdir in search_dirs:
         if m_val is not None:
             for cname in [f"{mass_var}{m_val:.6f}_", f"{mass_var}{m_val:.6f}", f"{mass_var}{m_val:.4f}_", f"{mass_var}{m_val:.4f}"]:
@@ -1907,8 +1931,8 @@ def _scan_tbin_directory(tbin_dir: str, run_dir: str, tbin_name: str, m_min: flo
     mass_subdirs = []
     dir_by_name = {}
     tbin_files_mtime = {}
-    mass_var = os.environ.get("MOM2AMP_MASS_VAR", "Mpi0eta") or "Mpi0eta"
-    mass_dir_re = re.compile(rf"(?:{re.escape(mass_var)}|Mpi0eta)([0-9.]+)")
+    mass_var = _get_mass_var(tbin_dir)
+    mass_dir_re = re.compile(rf"{re.escape(mass_var)}([0-9.]+)")
     if os.path.isdir(tbin_dir):
         try:
             with os.scandir(tbin_dir) as it:
@@ -1966,7 +1990,6 @@ def _scan_tbin_directory(tbin_dir: str, run_dir: str, tbin_name: str, m_min: flo
         b_low = m_min + b_idx * bin_width
         b_high = m_min + (b_idx + 1) * bin_width
         b_center = (b_low + b_high) / 2.0
-        mass_var = os.environ.get("MOM2AMP_MASS_VAR", "Mpi0eta")
         default_name = f"{mass_var}{b_center:.6f}_"
         bin_dir_path = os.path.join(tbin_dir, default_name)
         bin_dir_name = default_name
@@ -2965,7 +2988,7 @@ def generate_retry_script(
         f'export MOM2AMP_USE_GJ_FRAME="{"true" if use_gj_frame else "false"}"',
         f'export MOM2AMP_NUM_CPU="{num_cpu}"',
         f'export MOM2AMP_SEED="{seed}"',
-        f'export MOM2AMP_MASS_VAR="{os.environ.get("MOM2AMP_MASS_VAR", "Mpi0eta")}"',
+        f'export MOM2AMP_MASS_VAR="{_get_mass_var(run_dir)}"',
         f'export MOM2AMP_COSTH_BRANCH="{os.environ.get("MOM2AMP_COSTH_BRANCH", "")}"',
         f'export MOM2AMP_PHI_BRANCH="{os.environ.get("MOM2AMP_PHI_BRANCH", "")}"',
         f'export MOM2AMP_TREE_NAME="{os.environ.get("MOM2AMP_TREE_NAME", "kin")}"',

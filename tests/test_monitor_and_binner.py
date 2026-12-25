@@ -23,6 +23,32 @@ from momentfit.runner import run_monitor
 class TestMonitorAndBinnerFixes(unittest.TestCase):
     """Tests for MCMCTree status fallback, diagnostics caching, and monitor CLI plumbing."""
 
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, {"MOM2AMP_MASS_VAR": "Mpi0eta"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_mass_var_required_or_from_run_config(self):
+        import json
+        import MonitorMomentFit as mmf
+        import MomentFitCollector as mfc
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            run_dir = Path(tmpdir)
+            tbin_dir = run_dir / "t010020"
+            tbin_dir.mkdir()
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("MOM2AMP_MASS_VAR", None)
+                with self.assertRaises(ValueError):
+                    mmf._get_mass_var(str(tbin_dir))
+                with self.assertRaises(ValueError):
+                    mfc._get_mass_var(str(tbin_dir))
+                (run_dir / "run_config.json").write_text(
+                    json.dumps({"mass_var": "Mpi0pi0"}), encoding="utf-8"
+                )
+                self.assertEqual(mmf._get_mass_var(str(tbin_dir)), "Mpi0pi0")
+                self.assertEqual(mfc._get_mass_var(str(tbin_dir)), "Mpi0pi0")
+
     def test_get_fit_status_recovers_stalled_log_with_valid_mcmctree(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             bin_dir = Path(tmpdir) / "Mpi0eta1.060000_"
