@@ -232,6 +232,7 @@ namespace m2pw {
             if (!waveConfig.parameterNames.empty()) {
                 massDepFuncs_.back().SetNCustomParams(static_cast<int>(waveConfig.parameterNames.size()));
             }
+            massDepFuncs_.back().SetCompassBkg(waveConfig.hasCompassBkg);
             waveToFunctionIndex_[waveName] = funcIndex;
             if (funcType == static_cast<int>(MassDependenceConfig::ModelType::Polynomial)) {
                 LogFitInfo("MDFUNC", Form("index=%d wave=%s model=%s poly_order=%d",

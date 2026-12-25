@@ -27,6 +27,8 @@ from .schema import (
     ModelType,
     InitStrategy,
     WaveInitConfig,
+    CompassBkgConfig,
+    NonResonancesConfig,
     ParameterInitRule,
     ResonanceConfig,
     MinimizerConfig,
@@ -120,7 +122,7 @@ def parse_wave_config(wave_dict: Dict[str, Any]) -> WaveConfig:
     wave_type = WaveType.PIECEWISE if "piecewise" in type_str or "mass_independent" in type_str else WaveType.MASS_DEPENDENT
 
     barrier = bool(wave_dict.get("barrier", False))
-    barrier_l = wave_dict.get("barrier_l", l_val if l_val > 0 else 2)
+    barrier_l = wave_dict.get("barrier_l", l_val)
     barrier_radius = float(wave_dict.get("barrier_radius", 5.0677))
 
     model_str = wave_dict.get("model", "breit_wigner").lower()
@@ -191,7 +193,32 @@ def parse_wave_config(wave_dict: Dict[str, Any]) -> WaveConfig:
         elif model_type == ModelType.FLATTE_BREIT_WIGNER:
             parameters = ["k_fl", "MassFlatte", "g_etapi", "g_KK", "g_etaprimepi", "k_bw", "MassBW", "WidthBW", "phase_flatte", "phase_bw"]
 
-    poly_order = wave_dict.get("poly_order", -1)
+    non_res_raw = wave_dict.get("non_resonances") or {}
+    if not isinstance(non_res_raw, dict):
+        non_res_raw = {}
+    poly_order = non_res_raw.get("poly_order", wave_dict.get("poly_order", -1))
+    compass_raw = non_res_raw.get("compass_bkg", wave_dict.get("compass_bkg", False))
+    if isinstance(compass_raw, bool):
+        compass_bkg = CompassBkgConfig(enabled=compass_raw)
+    elif isinstance(compass_raw, dict):
+        compass_bkg = CompassBkgConfig(
+            enabled=bool(compass_raw.get("enabled", True)),
+            re=compass_raw.get("re"),
+            re_fixed=bool(compass_raw.get("re_fixed", False)),
+            re_limits=compass_raw.get("re_limits"),
+            im=compass_raw.get("im"),
+            im_fixed=bool(compass_raw.get("im_fixed", False)),
+            im_limits=compass_raw.get("im_limits"),
+            b=compass_raw.get("b"),
+            b_fixed=bool(compass_raw.get("b_fixed", False)),
+            b_limits=compass_raw.get("b_limits", [0.0, 10.0]),
+            c0=compass_raw.get("c0"),
+            c0_fixed=bool(compass_raw.get("c0_fixed", False)),
+            c0_limits=compass_raw.get("c0_limits", [0.0, 50.0]),
+        )
+    else:
+        compass_bkg = CompassBkgConfig(enabled=False)
+    non_resonances = NonResonancesConfig(poly_order=poly_order, compass_bkg=compass_bkg)
 
     # Resonances
     resonances: List[ResonanceConfig] = []
@@ -525,6 +552,7 @@ def parse_wave_config(wave_dict: Dict[str, Any]) -> WaveConfig:
         formula=formula,
         parameters=parameters,
         poly_order=poly_order,
+        non_resonances=non_resonances,
         resonances=resonances,
         init=init_cfg,
         phase=wave_phase_val,

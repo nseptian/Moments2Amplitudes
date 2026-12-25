@@ -2299,10 +2299,15 @@ def evaluate_wave_components(
 
     poly_order = int(getattr(wave_cfg, "poly_order", -1))
     has_poly = poly_order >= 0
-    if wave_cfg.model in (ModelType.FLATTE, ModelType.BREIT_WIGNER, ModelType.BARRIER_BREIT_WIGNER) and not has_poly:
+    has_compass_bkg = bool(
+        getattr(getattr(wave_cfg, "non_resonances", None), "compass_bkg", None)
+        and wave_cfg.non_resonances.compass_bkg.enabled
+    )
+    has_bkg = has_poly or has_compass_bkg
+    if wave_cfg.model in (ModelType.FLATTE, ModelType.BREIT_WIGNER, ModelType.BARRIER_BREIT_WIGNER) and not has_bkg:
         return None
     if wave_cfg.model in (ModelType.TWO_BREIT_WIGNER, ModelType.BARRIER_TWO_BREIT_WIGNER):
-        if len(getattr(wave_cfg, "resonances", []) or []) < 2 and not has_poly:
+        if len(getattr(wave_cfg, "resonances", []) or []) < 2 and not has_bkg:
             return None
 
     n_draws: Optional[int] = None
@@ -2500,6 +2505,32 @@ def evaluate_wave_components(
             z_pow = z_pow * z_arr
         if found_poly:
             comp_amps.append((f"Conformal Poly (Order {poly_order})", kin_prefix * poly_amp))
+
+    if has_compass_bkg and poly_wave_name:
+        bkg_re = _p([f"MD_{refl_char}_{l_val}_{m_val}_{poly_wave_name}_bkg_re"])
+        bkg_im = _p([f"MD_{refl_char}_{l_val}_{m_val}_{poly_wave_name}_bkg_im"])
+        bkg_b = _p([
+            f"MD_shared_{poly_wave_name}_bkg_b",
+            f"MD_{refl_char}_{l_val}_{m_val}_{poly_wave_name}_bkg_b",
+        ])
+        bkg_c0 = _p([
+            f"MD_shared_{poly_wave_name}_bkg_c0",
+            f"MD_{refl_char}_{l_val}_{m_val}_{poly_wave_name}_bkg_c0",
+        ])
+        if None not in (bkg_re, bkg_im, bkg_b, bkg_c0):
+            m1_bkg, m2_bkg = config.system.phase_space_masses()
+            m_thr = m1_bkg + m2_bkg
+            m_diff = m1_bkg - m2_bkg
+            above_thr = (m_grid > m_thr) & (m_thr > 0.0)
+            safe_m = np.where(above_thr, m_grid, 1.0)
+            safe_s = safe_m * safe_m
+            q_sq = (safe_s - m_thr * m_thr) * (safe_s - m_diff * m_diff) / (4.0 * safe_s)
+            ratio = np.where(above_thr, (safe_m - m_thr) / m_thr, 0.0)
+            with np.errstate(over="ignore", invalid="ignore"):
+                shape = np.where(above_thr, np.power(ratio, bkg_b) * np.exp(-bkg_c0 * q_sq), 0.0)
+            shape = np.where(np.isfinite(shape), shape, 0.0)
+            bkg_amp = (bkg_re + 1j * bkg_im) * shape
+            comp_amps.append(("COMPASS NR Bkg", kin_prefix * bkg_amp))
 
     if len(comp_amps) < 2:
         return None

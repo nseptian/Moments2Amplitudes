@@ -316,6 +316,31 @@ class WaveInitConfig:
 
 
 @dataclass
+class CompassBkgConfig:
+    """COMPASS-style nonresonant background D(m) = ((m - m_thr)/m_thr)^b * exp(-c0 * q^2(m))."""
+    enabled: bool = False
+    re: Optional[float] = None
+    re_fixed: bool = False
+    re_limits: Optional[List[float]] = None
+    im: Optional[float] = None
+    im_fixed: bool = False
+    im_limits: Optional[List[float]] = None
+    b: Optional[float] = None
+    b_fixed: bool = False
+    b_limits: Optional[List[float]] = field(default_factory=lambda: [0.0, 10.0])
+    c0: Optional[float] = None
+    c0_fixed: bool = False
+    c0_limits: Optional[List[float]] = field(default_factory=lambda: [0.0, 50.0])
+
+
+@dataclass
+class NonResonancesConfig:
+    """Non-resonant background configuration for a partial wave."""
+    poly_order: int = -1
+    compass_bkg: CompassBkgConfig = field(default_factory=CompassBkgConfig)
+
+
+@dataclass
 class WaveConfig:
     l: int
     name: str = ""
@@ -324,6 +349,7 @@ class WaveConfig:
     formula: Optional[str] = None
     parameters: List[str] = field(default_factory=list)
     poly_order: int = -1
+    non_resonances: NonResonancesConfig = field(default_factory=NonResonancesConfig)
     resonances: List[ResonanceConfig] = field(default_factory=list)
     init: WaveInitConfig = field(default_factory=WaveInitConfig)
     phase: Optional[float] = None

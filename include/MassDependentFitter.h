@@ -52,6 +52,7 @@ namespace m2pw {
                 int polyOrder = 2;
                 TString formula = "";                           // Explicit formula expression
                 std::vector<TString> parameterNames = {};       // List of parameter names
+                bool hasCompassBkg = false;                       // Append COMPASS NR background [bkg_re, bkg_im, bkg_b, bkg_c0]
 
                 WaveModelConfig() = default;
                 WaveModelConfig(const TString& name, ModelType type, int order = 2, const TString& form = "", const std::vector<TString>& params = {})
