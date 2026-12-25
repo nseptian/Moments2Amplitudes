@@ -595,11 +595,15 @@ def generate_root_macro(config: FitConfig, output_macro_path: Path) -> Path:
         if w.model in (ModelType.TWO_BREIT_WIGNER, ModelType.BARRIER_TWO_BREIT_WIGNER, ModelType.FLATTE_BREIT_WIGNER):
             wave_name = _get_two_bw_wave_name(w)
             lines.append(f'    massDepConfig.massDependentWaves[{w.l}].push_back({{"{wave_name}", {m_type}, {w.poly_order}, "{form_str}", {{{param_list_str}}}}});')
+            if getattr(getattr(w, "non_resonances", None), "compass_bkg", None) and w.non_resonances.compass_bkg.enabled:
+                lines.append(f'    massDepConfig.massDependentWaves[{w.l}].back().hasCompassBkg = true;')
         else:
             target_res = w.resonances if w.resonances else [None]
             for res in target_res:
                 r_name = res.name if res else f"wave_{w.l}"
                 lines.append(f'    massDepConfig.massDependentWaves[{w.l}].push_back({{"{r_name}", {m_type}, {w.poly_order}, "{form_str}", {{{param_list_str}}}}});')
+                if getattr(getattr(w, "non_resonances", None), "compass_bkg", None) and w.non_resonances.compass_bkg.enabled:
+                    lines.append(f'    massDepConfig.massDependentWaves[{w.l}].back().hasCompassBkg = true;')
 
     # Moments selection
     lines.extend([
@@ -753,6 +757,35 @@ def generate_root_macro(config: FitConfig, output_macro_path: Path) -> Path:
             lines.append(f"    paramManager.AddMassDependentParameter({{{w.l}}}, seed, {w.init.option});")
 
         is_from_file = bool(w.init.strategy == InitStrategy.FROM_FILE and w.init.file_path)
+
+        # Set COMPASS nonresonant background parameter defaults/limits/fixes (independent per amplitude)
+        if getattr(getattr(w, "non_resonances", None), "compass_bkg", None) and w.non_resonances.compass_bkg.enabled:
+            bkg = w.non_resonances.compass_bkg
+            if w.model in (ModelType.TWO_BREIT_WIGNER, ModelType.BARRIER_TWO_BREIT_WIGNER, ModelType.FLATTE_BREIT_WIGNER):
+                bkg_wave_names = [_get_two_bw_wave_name(w)]
+            else:
+                bkg_wave_names = [res.name for res in w.resonances] if w.resonances else [f"wave_{w.l}"]
+            for bkg_wname in bkg_wave_names:
+                lines.append(f'    for (const TString& pName : paramManager.GetParameterNames()) {{')
+                lines.append(f'        if (!pName.BeginsWith("MD_") || !pName.Contains("_{bkg_wname}_bkg_")) continue;')
+                for suffix, val, fixed, limits in [
+                    ("re", bkg.re, bkg.re_fixed, bkg.re_limits),
+                    ("im", bkg.im, bkg.im_fixed, bkg.im_limits),
+                    ("b", bkg.b, bkg.b_fixed, bkg.b_limits),
+                    ("c0", bkg.c0, bkg.c0_fixed, bkg.c0_limits),
+                ]:
+                    lines.append(f'        if (pName.EndsWith("_bkg_{suffix}")) {{')
+                    if val is not None:
+                        if is_from_file:
+                            lines.append(f'            if (!paramManager.WasLoadedFromFile(pName)) paramManager.SetParameterInitialValue(pName, {val});')
+                        else:
+                            lines.append(f'            paramManager.SetParameterInitialValue(pName, {val});')
+                    if fixed:
+                        lines.append(f'            paramManager.FixParameter(pName);')
+                    elif limits and len(limits) == 2:
+                        lines.append(f'            paramManager.SetParameterLimits(pName, {limits[0]}, {limits[1]});')
+                    lines.append('        }')
+                lines.append('    }')
 
         # Set resonance parameters defaults/limits/fixes
         if w.model in (ModelType.TWO_BREIT_WIGNER, ModelType.BARRIER_TWO_BREIT_WIGNER) and len(w.resonances) >= 2:

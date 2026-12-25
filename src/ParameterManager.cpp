@@ -346,6 +346,27 @@ namespace m2pw {
             } else if (paramType == "m_expansion") {
                 sourceTag = "default";
                 return 1.2;
+            } else if (paramType == "bkg_re" || paramType == "bkg_im") {
+                if (!allowRandom) {
+                    sourceTag = "default";
+                    return 0.0;
+                }
+                sourceTag = "seed";
+                return rng.Uniform(-mdRule.polyScale, mdRule.polyScale);
+            } else if (paramType == "bkg_b") {
+                if (!allowRandom) {
+                    sourceTag = "default";
+                    return 1.0;
+                }
+                sourceTag = "seed";
+                return rng.Uniform(0.5, 2.0);
+            } else if (paramType == "bkg_c0") {
+                if (!allowRandom) {
+                    sourceTag = "default";
+                    return 1.0;
+                }
+                sourceTag = "seed";
+                return rng.Uniform(1.0, 5.0);
             } else if (paramType.BeginsWith("k")) {
                 if (!allowRandom) {
                     sourceTag = "default";
@@ -602,6 +623,14 @@ namespace m2pw {
             }
             return -1;
         };
+        auto appendCompassBkgParams = [&](std::vector<TString>& params, int idx) {
+            if (idx >= 0 && idx < static_cast<int>(fitter.massDepFuncs_.size()) && fitter.massDepFuncs_[idx].HasCompassBkg()) {
+                params.push_back("bkg_re");
+                params.push_back("bkg_im");
+                params.push_back("bkg_b");
+                params.push_back("bkg_c0");
+            }
+        };
 
         if (funcType == static_cast<int>(MT::Polynomial)) {
             const int polyOrder = getPolyOrder(funcIndex);
@@ -665,6 +694,7 @@ namespace m2pw {
                 for (const auto& wc : wConfigs) {
                     if (fitter.GetFunctionIndexForWave(wc.waveName) == funcIndex && !wc.parameterNames.empty()) {
                         paramTypes = wc.parameterNames;
+                        appendCompassBkgParams(paramTypes, funcIndex);
                         return paramTypes;
                     }
                 }
@@ -674,6 +704,7 @@ namespace m2pw {
             }
         }
 
+        appendCompassBkgParams(paramTypes, funcIndex);
         return paramTypes;
     }
 
@@ -741,7 +772,7 @@ namespace m2pw {
 
                 for (const TString& paramType : paramTypes) {
                     TString name;
-                    const bool isSharedResonanceParam = paramType.BeginsWith("Mass") || paramType.BeginsWith("Width") || paramType.BeginsWith("g_");
+                    const bool isSharedResonanceParam = paramType.BeginsWith("Mass") || paramType.BeginsWith("Width") || paramType.BeginsWith("g_") || paramType == "bkg_b" || paramType == "bkg_c0";
                     if (isSharedResonanceParam) {
                         name = Form("MD_%s_%s", SharedResonanceKeyForWave(waveName).Data(), paramType.Data());
                     } else {
@@ -909,7 +940,7 @@ namespace m2pw {
                 
                 for (const TString& paramType : paramTypes) {
                     TString name;
-                    const bool isSharedResonanceParam = paramType.BeginsWith("Mass") || paramType.BeginsWith("Width") || paramType.BeginsWith("g_");
+                    const bool isSharedResonanceParam = paramType.BeginsWith("Mass") || paramType.BeginsWith("Width") || paramType.BeginsWith("g_") || paramType == "bkg_b" || paramType == "bkg_c0";
                     if (isSharedResonanceParam) {
                         name = Form("MD_%s_%s", SharedResonanceKeyForWave(waveName).Data(), paramType.Data());
                     } else {

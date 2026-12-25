@@ -125,6 +125,10 @@ namespace m2pw {
                 "_globalphase",
                 "_m_threshold",
                 "_m_expansion",
+                "_bkg_re",
+                "_bkg_im",
+                "_bkg_b",
+                "_bkg_c0",
                 "_g_etapi",
                 "_g_s",
                 "_g_KK",
@@ -189,6 +193,10 @@ namespace m2pw {
                 assembled.push_back(sharedIt->second[3]); // g_etaprimepi
 
                 assembled.insert(assembled.end(), params.begin() + 1, params.end());
+                if (sharedIt->second.size() >= 6) {
+                    assembled.push_back(sharedIt->second[4]); // bkg_b
+                    assembled.push_back(sharedIt->second[5]); // bkg_c0
+                }
                 params.swap(assembled);
                 return true;
             }
@@ -211,6 +219,10 @@ namespace m2pw {
                 assembled.push_back(sharedIt->second[0]); // Mass
                 assembled.push_back(sharedIt->second[1]); // Width
                 assembled.insert(assembled.end(), params.begin() + 1, params.end());
+                if (sharedIt->second.size() >= 4) {
+                    assembled.push_back(sharedIt->second[2]); // bkg_b
+                    assembled.push_back(sharedIt->second[3]); // bkg_c0
+                }
                 params.swap(assembled);
                 return true;
             }
@@ -236,6 +248,10 @@ namespace m2pw {
                 assembled.push_back(sharedIt->second[2]); // Mass2
                 assembled.push_back(sharedIt->second[3]); // Width2
                 assembled.insert(assembled.end(), params.begin() + 2, params.end());
+                if (sharedIt->second.size() >= 6) {
+                    assembled.push_back(sharedIt->second[4]); // bkg_b
+                    assembled.push_back(sharedIt->second[5]); // bkg_c0
+                }
                 params.swap(assembled);
                 return true;
             }
@@ -261,6 +277,10 @@ namespace m2pw {
                 assembled.push_back(sharedIt->second[4]); // MassBW
                 assembled.push_back(sharedIt->second[5]); // WidthBW
                 assembled.insert(assembled.end(), params.begin() + 2, params.end());
+                if (sharedIt->second.size() >= 8) {
+                    assembled.push_back(sharedIt->second[6]); // bkg_b
+                    assembled.push_back(sharedIt->second[7]); // bkg_c0
+                }
                 params.swap(assembled);
                 return true;
             }
