@@ -1346,9 +1346,10 @@ def analyze_log_content(log_path: str) -> dict:
         search_dirs = [log_dir]
 
     cand_dirs = []
+    mass_ent_re = re.compile(rf"(?:{re.escape(mass_var)}|Mpi0eta)([0-9.]+)")
     for sdir in search_dirs:
         if m_val is not None:
-            for cname in [f"Mpi0eta{m_val:.6f}_", f"Mpi0eta{m_val:.6f}", f"Mpi0eta{m_val:.4f}_", f"Mpi0eta{m_val:.4f}"]:
+            for cname in [f"{mass_var}{m_val:.6f}_", f"{mass_var}{m_val:.6f}", f"{mass_var}{m_val:.4f}_", f"{mass_var}{m_val:.4f}"]:
                 cp = os.path.join(sdir, cname)
                 if os.path.isdir(cp) and ".bak" not in cp and cp not in cand_dirs:
                     cand_dirs.append(cp)
@@ -1356,7 +1357,7 @@ def analyze_log_content(log_path: str) -> dict:
                 for entry in os.listdir(sdir):
                     cp = os.path.join(sdir, entry)
                     if os.path.isdir(cp) and ".bak" not in entry:
-                        m_ent = re.search(r"Mpi0eta([0-9.]+)", entry)
+                        m_ent = mass_ent_re.search(entry)
                         if m_ent and abs(float(m_ent.group(1)) - m_val) < 0.005:
                             if cp not in cand_dirs:
                                 cand_dirs.append(cp)
@@ -1906,6 +1907,8 @@ def _scan_tbin_directory(tbin_dir: str, run_dir: str, tbin_name: str, m_min: flo
     mass_subdirs = []
     dir_by_name = {}
     tbin_files_mtime = {}
+    mass_var = os.environ.get("MOM2AMP_MASS_VAR", "Mpi0eta") or "Mpi0eta"
+    mass_dir_re = re.compile(rf"(?:{re.escape(mass_var)}|Mpi0eta)([0-9.]+)")
     if os.path.isdir(tbin_dir):
         try:
             with os.scandir(tbin_dir) as it:
@@ -1914,7 +1917,7 @@ def _scan_tbin_directory(tbin_dir: str, run_dir: str, tbin_name: str, m_min: flo
                     if entry.is_dir():
                         if ".bak" not in ename:
                             dir_by_name[ename] = entry.path
-                            m = re.search(r"Mpi0eta([0-9.]+)", ename)
+                            m = mass_dir_re.search(ename)
                             if m:
                                 try:
                                     mass_subdirs.append((float(m.group(1)), entry.path))

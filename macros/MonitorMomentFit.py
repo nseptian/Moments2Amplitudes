@@ -277,6 +277,11 @@ def parse_arguments():
     return parser.parse_args()
 
 
+def _get_mass_var() -> str:
+    """Return the configured mass variable name (MOM2AMP_MASS_VAR), defaulting to Mpi0eta."""
+    return os.environ.get("MOM2AMP_MASS_VAR", "Mpi0eta") or "Mpi0eta"
+
+
 def _infer_mass_binning(
     tbin_dir: str,
     m_min: float | None = None,
@@ -284,12 +289,14 @@ def _infer_mass_binning(
     n_bins: int | None = None
 ) -> tuple[float, float, int]:
     """Infer (m_min, m_max, n_bins) from tbin_dir/run_dir unless explicitly overridden."""
+    mass_var = _get_mass_var()
+    mass_dir_re = re.compile(rf"^(?:{re.escape(mass_var)}|Mpi0eta)([0-9.]+)_?$")
     centers = []
     if os.path.isdir(tbin_dir):
         for d in os.listdir(tbin_dir):
             if ".bak" in d:
                 continue
-            m = re.match(r"^Mpi0eta([0-9.]+)_?$", d)
+            m = mass_dir_re.match(d)
             if m and os.path.isdir(os.path.join(tbin_dir, d)):
                 centers.append(float(m.group(1)))
     centers.sort()
@@ -440,10 +447,12 @@ def discover_tbin_directories(base_dir: str, tbin_filter: str) -> list[tuple[str
     Given a directory and a tbin filter, find all matching (tbin_name, full_path) pairs.
     Ignores backup (.bak) directories.
     """
+    mass_var = _get_mass_var()
+    mass_dir_re = re.compile(rf"^(?:{re.escape(mass_var)}|Mpi0eta)[0-9.]+_?$")
     direct_logs = [f for f in glob.glob(os.path.join(base_dir, "logRooFit*.txt")) if ".bak" not in f]
     direct_subdirs = [
         d for d in os.listdir(base_dir)
-        if re.match(r"^Mpi0eta[0-9.]+_?$", d) and ".bak" not in d
+        if mass_dir_re.match(d) and ".bak" not in d
     ] if os.path.isdir(base_dir) else []
 
     if direct_logs or direct_subdirs:
@@ -691,7 +700,8 @@ def cancel_tbin_processes(
             if b_match:
                 b_idx = int(b_match.group(1))
                 m_center = round(0.8 + 0.04 * b_idx + 0.02, 4)
-                for cand_dir in [f"Mpi0eta{m_center:.6f}_", f"Mpi0eta{m_center:.6f}", f"Mpi0eta{m_center:.4f}"]:
+                mass_var = _get_mass_var()
+                for cand_dir in [f"{mass_var}{m_center:.6f}_", f"{mass_var}{m_center:.6f}", f"{mass_var}{m_center:.4f}"]:
                     cand_p = os.path.join(tbin_dir, cand_dir)
                     cand_root = os.path.join(cand_p, "ResultsBruMcmcFixedCovariance.root")
                     if os.path.isdir(cand_p) and ".bak" not in cand_p and os.path.isfile(cand_root) and os.path.getsize(cand_root) > 10240:
@@ -785,14 +795,16 @@ def monitor_single_tbin(
         print("\n[2/5] Loading MCMC results for chain diagnostics...")
         mcmc = None
         try:
+            mass_var = _get_mass_var()
+            mass_dir_re = re.compile(rf"^(?:{re.escape(mass_var)}|Mpi0eta)([0-9.]+)_?$")
             valid_mass_subdirs = [
                 d for d in os.listdir(tbin_dir)
                 if os.path.isdir(os.path.join(tbin_dir, d))
-                and re.match(r"^Mpi0eta[0-9.]+_?$", d)
+                and mass_dir_re.match(d)
                 and ".bak" not in d
             ]
             def _mass_sort_key(d):
-                m = re.search(r"Mpi0eta([0-9.]+)", d)
+                m = mass_dir_re.match(d)
                 return float(m.group(1)) if m else d
             valid_mass_subdirs.sort(key=_mass_sort_key)
 

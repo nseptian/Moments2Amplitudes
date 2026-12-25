@@ -317,12 +317,19 @@ def load_mcmc_moments(
     # Fallback: compute via momentfit.results directly
     try:
         from . import results as BFR
+        mass_cfg = getattr(getattr(cfg, "analysis", None), "mass_binning", None) if cfg is not None else None
+        mass_var = (
+            (getattr(mass_cfg, "variable", None) if mass_cfg is not None else None)
+            or os.environ.get("MOM2AMP_MASS_VAR", "Mpi0eta")
+            or "Mpi0eta"
+        )
+        dir_pat = re.compile(rf"^(?:{re.escape(mass_var)}|Mpi0eta)([0-9]+(?:\.[0-9]+)?)_?$")
         fit_bin_dirs = sorted(
             path.name
             for path in tbin_dir.iterdir()
             if path.is_dir()
             and ".bak" not in path.name
-            and re.fullmatch(r"Mpi0eta[0-9.]+_?", path.name)
+            and dir_pat.fullmatch(path.name)
         )
         mcmc = BFR.MomentsMCMC(
             fit_result_dir=str(tbin_dir),
