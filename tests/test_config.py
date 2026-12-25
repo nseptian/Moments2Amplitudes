@@ -646,5 +646,109 @@ mcmc_propagation:
         self.assertTrue(any("mcmc_propagation.timeout" in e for e in errs), errs)
 
 
+
+    def test_compass_bkg_and_non_resonances_parsing_and_driver_generation(self):
+        import tempfile
+        from pathlib import Path
+        from mom2amp.config import load_config
+        from mom2amp.driver import generate_root_macro
+
+        yaml_content = """
+project:
+  name: "TestCompassBkg"
+system:
+  name: "EtaPi0"
+  daughters:
+    - name: "Eta"
+      mass: 0.547853
+    - name: "Pi0"
+      mass: 0.1349768
+dataset:
+  moments_dir: "/tmp"
+  t_bin: "t010020"
+  mass_bins:
+    min: 0.86
+    max: 1.94
+    step: 0.04
+waves:
+  - l: 0
+    name: "S-wave"
+    type: "mass_dependent"
+    model: "flatte"
+    non_resonances:
+      poly_order: 2
+    resonances:
+      - name: "a0_980"
+        mass: 0.9874
+  - l: 1
+    name: "P-wave"
+    type: "mass_dependent"
+    model: "barrier_breit_wigner"
+    non_resonances:
+      compass_bkg:
+        enabled: true
+        b: 1.5
+        b_limits: [0.0, 8.0]
+        c0: 2.0
+        c0_fixed: true
+    resonances:
+      - name: "pi1_1600"
+        mass: 1.645
+        width: 0.370
+  - l: 2
+    name: "D-wave"
+    type: "mass_dependent"
+    model: "barrier_two_breit_wigner"
+    non_resonances:
+      compass_bkg: true
+    resonances:
+      - name: "a2_1320"
+        mass: 1.318
+        width: 0.107
+      - name: "a2_1700"
+        mass: 1.706
+        width: 0.380
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as tf:
+            tf.write(yaml_content)
+            tmp_path = tf.name
+        try:
+            cfg = load_config(tmp_path)
+            s_wave, p_wave, d_wave = cfg.waves
+            self.assertEqual(s_wave.poly_order, 2)
+            self.assertEqual(s_wave.non_resonances.poly_order, 2)
+            self.assertFalse(s_wave.non_resonances.compass_bkg.enabled)
+
+            self.assertEqual(p_wave.barrier_l, 1)
+            self.assertEqual(p_wave.barrier_radius, 5.0677)
+            self.assertTrue(p_wave.non_resonances.compass_bkg.enabled)
+            self.assertEqual(p_wave.non_resonances.compass_bkg.b, 1.5)
+            self.assertEqual(p_wave.non_resonances.compass_bkg.b_limits, [0.0, 8.0])
+            self.assertEqual(p_wave.non_resonances.compass_bkg.c0, 2.0)
+            self.assertTrue(p_wave.non_resonances.compass_bkg.c0_fixed)
+
+            self.assertEqual(d_wave.barrier_l, 2)
+            self.assertEqual(d_wave.barrier_radius, 5.0677)
+            self.assertTrue(d_wave.non_resonances.compass_bkg.enabled)
+            self.assertEqual(d_wave.non_resonances.compass_bkg.b_limits, [0.0, 10.0])
+            self.assertEqual(d_wave.non_resonances.compass_bkg.c0_limits, [0.0, 50.0])
+
+            macro_path = Path(tmp_path).with_suffix(".C")
+            generate_root_macro(cfg, macro_path)
+            macro = macro_path.read_text()
+            macro_path.unlink(missing_ok=True)
+            self.assertIn("hasCompassBkg = true;", macro)
+            self.assertIn("_pi1_1600_bkg_", macro)
+            self.assertIn("_a2_1320_1700_bkg_", macro)
+            self.assertIn('pName.EndsWith("_bkg_re")', macro)
+            self.assertIn('pName.EndsWith("_bkg_im")', macro)
+            self.assertIn('pName.EndsWith("_bkg_b")', macro)
+            self.assertIn('pName.EndsWith("_bkg_c0")', macro)
+            self.assertIn("paramManager.SetParameterLimits(pName, 0.0, 8.0);", macro)
+            self.assertIn("paramManager.FixParameter(pName);", macro)
+        finally:
+            Path(tmp_path).unlink(missing_ok=True)
+
+
 if __name__ == "__main__":
     unittest.main()

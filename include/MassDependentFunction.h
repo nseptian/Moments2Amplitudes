@@ -8,6 +8,7 @@ namespace TMath {
     inline double Sqrt(double x) { return std::sqrt(x); }
 }
 #endif
+#include <cmath>
 #include <complex>
 #include <vector>
 #include <functional>
@@ -52,6 +53,9 @@ namespace m2pw{
         void SetNCustomParams(int n) { _nCustomParams = n; }
         int GetL() const { return _L; }
         void SetL(int l) { _L = l; }
+        bool HasCompassBkg() const { return _hasCompassBkg; }
+        void SetCompassBkg(bool enabled) { _hasCompassBkg = enabled; }
+        void SetPhaseSpaceMasses(double m1, double m2) { _phaseSpaceMass1 = m1; _phaseSpaceMass2 = m2; }
 
         static double PhaseSpaceFactor(double mass, double m1, double m2) {
             double s = mass * mass;
@@ -60,6 +64,23 @@ namespace m2pw{
             double diff_sq = (m1 - m2) * (m1 - m2);
             double k = TMath::Sqrt((s - threshold_sq) * (s - diff_sq)) / (2.0 * mass);
             return 2.0 * k / mass;
+        }
+
+        static double CompassBackgroundShape(double mass, double b, double c0, double m1, double m2) {
+            const double m_thr = m1 + m2;
+            if (mass <= m_thr || m_thr <= 0.0) return 0.0;
+            const double s = mass * mass;
+            const double m_diff = m1 - m2;
+            const double q_sq = (s - m_thr * m_thr) * (s - m_diff * m_diff) / (4.0 * s);
+            const double ratio = (mass - m_thr) / m_thr;
+            const double shape = std::pow(ratio, b) * std::exp(-c0 * q_sq);
+            return std::isfinite(shape) ? shape : 0.0;
+        }
+
+        static complex<double> GetCompassBackgroundAmplitude(
+            double mass, double re, double im, double b, double c0, double m1, double m2) {
+            const double shape = CompassBackgroundShape(mass, b, c0, m1, m2);
+            return complex<double>(re * shape, im * shape);
         }
 
         static double BreakupMomentum(double mass, double m1, double m2) {
@@ -228,8 +249,10 @@ namespace m2pw{
                 // polynomial block layout: m_threshold, m_expansion, then 2*(order+1) real/imag coefficients
                 polyBlock = 2 + 2*(_PolyOrder + 1);
             }
+            const int compassBkgBlock = _hasCompassBkg ? 4 : 0;
+            const int bkgBlock = polyBlock + compassBkgBlock;
             if (_isCustom && _nCustomParams > 0) {
-                return _nCustomParams + polyBlock;
+                return _nCustomParams + bkgBlock;
             }
             int base = 0;
             switch (_FuncType) {
@@ -249,14 +272,20 @@ namespace m2pw{
                     base = 8; // k_fl, g_etapi, g_KK, g_etaprimepi, M_fl, k_bw, M_bw, width_bw
                     break;
                 case 5: // Custom formula
-                    return _nCustomParams + polyBlock;
+                    return _nCustomParams + bkgBlock;
+                case 6: // Barrier Breit-Wigner + background
+                    base = 3;
+                    break;
+                case 7: // Two Barrier Breit-Wigner + background
+                    base = 6;
+                    break;
             }
 
             if (_FuncType == 0) {
-                return polyBlock; // pure polynomial function
+                return bkgBlock; // pure polynomial / background function
             }
 
-            return base + polyBlock;
+            return base + bkgBlock;
         }
 
     private:
@@ -267,6 +296,7 @@ namespace m2pw{
         int _PolyOrder = 2;  // Polynomial order for conformal polynomial
         int _L = 2;          // Wave orbital angular momentum for barrier factors
         bool _isCustom = false;
+        bool _hasCompassBkg = false;
         int _nCustomParams = 0;
         double _phaseSpaceMass1 = 0.547853;
         double _phaseSpaceMass2 = 0.1349768;
@@ -311,11 +341,11 @@ namespace m2pw{
             }
 
             if (_isCustom && _customFormula) {
-                if (_PolyOrder < 0) {
+                if (_PolyOrder < 0 && !_hasCompassBkg) {
                     return _customFormula(mass, params);
                 }
 
-                // Wave has both a custom formula lineshape AND a conformal polynomial!
+                // Wave has a custom formula lineshape plus optional conformal polynomial and/or COMPASS NR background
                 int baseReq = 0;
                 int nPhases = 0;
                 if (_FuncType == 1) { // Flatte
@@ -332,23 +362,39 @@ namespace m2pw{
                     nPhases = (include_globalphase && params.size() > 2) ? 2 : 0;
                 }
 
-                const int polyBlockSize = 2 + 2 * (_PolyOrder + 1);
-                if (baseReq > 0 && static_cast<int>(params.size()) >= baseReq + polyBlockSize + nPhases) {
+                const int polyBlockSize = (_PolyOrder >= 0) ? (2 + 2 * (_PolyOrder + 1)) : 0;
+                const int compassBkgBlockSize = _hasCompassBkg ? 4 : 0;
+                const int totalBkgSize = polyBlockSize + compassBkgBlockSize;
+                if (baseReq > 0 && static_cast<int>(params.size()) >= baseReq + totalBkgSize + nPhases) {
                     std::vector<double> baseWithPhase(params.begin(), params.begin() + baseReq);
                     if (nPhases > 0) {
                         baseWithPhase.insert(baseWithPhase.end(), params.end() - nPhases, params.end());
                     }
-                    std::complex<double> resAmp = _customFormula(mass, baseWithPhase);
+                    std::complex<double> totalAmp = _customFormula(mass, baseWithPhase);
 
-                    double m_threshold = params[baseReq];
-                    double m_expansion = params[baseReq + 1];
-                    std::vector<double> polyParams(params.begin() + baseReq + 2, params.begin() + baseReq + polyBlockSize);
-                    std::complex<double> polyAmp = GetConformalPolynomialAmplitude(mass, polyParams, m_threshold, m_expansion);
-                    if (HasPhaseSpacePrefactor()) {
-                        polyAmp *= GetPhaseSpacePrefactor(mass);
+                    int offset = baseReq;
+                    if (polyBlockSize > 0) {
+                        double m_threshold = params[offset];
+                        double m_expansion = params[offset + 1];
+                        std::vector<double> polyParams(params.begin() + offset + 2, params.begin() + offset + polyBlockSize);
+                        std::complex<double> polyAmp = GetConformalPolynomialAmplitude(mass, polyParams, m_threshold, m_expansion);
+                        if (HasPhaseSpacePrefactor()) {
+                            polyAmp *= GetPhaseSpacePrefactor(mass);
+                        }
+                        totalAmp += polyAmp;
+                        offset += polyBlockSize;
+                    }
+                    if (compassBkgBlockSize > 0) {
+                        std::complex<double> compassBkgAmp = GetCompassBackgroundAmplitude(
+                            mass, params[offset], params[offset + 1], params[offset + 2], params[offset + 3],
+                            _phaseSpaceMass1, _phaseSpaceMass2);
+                        if (HasPhaseSpacePrefactor()) {
+                            compassBkgAmp *= GetPhaseSpacePrefactor(mass);
+                        }
+                        totalAmp += compassBkgAmp;
                     }
 
-                    return resAmp + polyAmp;
+                    return totalAmp;
                 } else {
                     return _customFormula(mass, params);
                 }
@@ -382,9 +428,27 @@ namespace m2pw{
             if (coreParams.empty()) {
                 return complex<double>(0.0, 0.0);
             }
-            // Determine whether a polynomial block is present in the parameters.
+            // Determine whether polynomial and/or COMPASS NR background blocks are present.
             const bool hasPoly = (_PolyOrder >= 0);
             const int polyBlockSize = hasPoly ? (2 + 2*(_PolyOrder + 1)) : 0; // threshold, expansion, coeffs
+            const int compassBkgBlockSize = _hasCompassBkg ? 4 : 0; // bkg_re, bkg_im, bkg_b, bkg_c0
+            auto evalBackgrounds = [&](size_t baseReq) -> complex<double> {
+                complex<double> bkgAmp(0.0, 0.0);
+                size_t offset = baseReq;
+                if (hasPoly && coreParams.size() >= offset + static_cast<size_t>(polyBlockSize)) {
+                    double m_threshold = coreParams[offset];
+                    double m_expansion = coreParams[offset + 1];
+                    vector<double> polyParams(coreParams.begin() + offset + 2, coreParams.begin() + offset + polyBlockSize);
+                    bkgAmp += GetConformalPolynomialAmplitude(mass, polyParams, m_threshold, m_expansion);
+                    offset += static_cast<size_t>(polyBlockSize);
+                }
+                if (_hasCompassBkg && coreParams.size() >= offset + static_cast<size_t>(compassBkgBlockSize)) {
+                    bkgAmp += GetCompassBackgroundAmplitude(
+                        mass, coreParams[offset], coreParams[offset + 1], coreParams[offset + 2], coreParams[offset + 3],
+                        _phaseSpaceMass1, _phaseSpaceMass2);
+                }
+                return bkgAmp;
+            };
 
             // cout << "Computing amplitude for mass = " << mass << ", funcType = " << _FuncType 
             //      << ", hasPoly = " << hasPoly << ", polyOrder = " << _PolyOrder 
@@ -419,15 +483,7 @@ namespace m2pw{
                         // }
                         // cout << endl;
                         complex<double> flatteAmp = GetFlatteAmplitude(mass, k, flatteParams) * exp(complex<double>(0, phase));
-                        if (!hasPoly) return flatteAmp;
-
-                        // If polynomial block present, it is expected appended after base params
-                        if (coreParams.size() < static_cast<size_t>(baseReq + polyBlockSize)) return flatteAmp;
-                        double m_threshold = coreParams[baseReq];
-                        double m_expansion = coreParams[baseReq + 1];
-                        vector<double> polyParams(coreParams.begin() + baseReq + 2, coreParams.begin() + baseReq + polyBlockSize);
-                        complex<double> polyAmp = GetConformalPolynomialAmplitude(mass, polyParams, m_threshold, m_expansion);
-                        return flatteAmp + polyAmp;
+                        return flatteAmp + evalBackgrounds(static_cast<size_t>(baseReq));
                     }
 
                 case 2:  // Breit-Wigner + optional polynomial
@@ -440,16 +496,7 @@ namespace m2pw{
                         double k = coreParams[0];
                         vector<double> bwParams(coreParams.begin(), coreParams.begin() + baseReq);
                         complex<double> bwAmp = GetBreitWignerAmplitude(mass, k, bwParams) * exp(complex<double>(0, phase));
-
-                        if (!hasPoly) return bwAmp;
-
-                        // Extract polynomial block appended after base params
-                        if (coreParams.size() < static_cast<size_t>(baseReq + polyBlockSize)) return bwAmp;
-                        double m_threshold = coreParams[baseReq];
-                        double m_expansion = coreParams[baseReq + 1];
-                        vector<double> polyParams(coreParams.begin() + baseReq + 2, coreParams.begin() + baseReq + polyBlockSize);
-                        complex<double> polyAmp = GetConformalPolynomialAmplitude(mass, polyParams, m_threshold, m_expansion);
-                        return bwAmp + polyAmp;
+                        return bwAmp + evalBackgrounds(static_cast<size_t>(baseReq));
                     }
 
                 case 3: // Coherent sum of two Breit-Wigners + optional polynomial
@@ -479,17 +526,7 @@ namespace m2pw{
                         complex<double> amp_1 = (k1 / denom1) * exp(complex<double>(0, phase1));
                         complex<double> amp_2 = (k2 / denom2) * exp(complex<double>(0, phase2));
                         complex<double> baseAmp = amp_1 + amp_2;
-
-                        if (!hasPoly) return baseAmp;
-
-                        // If polynomial block present, it is expected appended after base params
-                        const size_t baseReq = 6;
-                        if (coreParams.size() < static_cast<size_t>(baseReq + polyBlockSize)) return baseAmp;
-                        double m_threshold = coreParams[baseReq];
-                        double m_expansion = coreParams[baseReq + 1];
-                        vector<double> polyParams(coreParams.begin() + baseReq + 2, coreParams.begin() + baseReq + polyBlockSize);
-                        complex<double> polyAmp = GetConformalPolynomialAmplitude(mass, polyParams, m_threshold, m_expansion);
-                        return baseAmp + polyAmp;
+                        return baseAmp + evalBackgrounds(6);
                     }
 
                 case 4: // Coherent sum of Flatté + Breit-Wigner + optional polynomial
@@ -508,15 +545,7 @@ namespace m2pw{
                         complex<double> bwAmp = GetBreitWignerAmplitude(mass, k_bw, bwParams) * exp(complex<double>(0, phase_bw));
 
                         complex<double> baseAmp = flatteAmp + bwAmp;
-
-                        // If polynomial block present, it is expected appended after base params
-                        const size_t baseReq = flatteReq + bwReq;
-                        if (coreParams.size() < static_cast<size_t>(baseReq + polyBlockSize)) return baseAmp;
-                        double m_threshold = coreParams[baseReq];
-                        double m_expansion = coreParams[baseReq + 1];
-                        vector<double> polyParams(coreParams.begin() + baseReq + 2, coreParams.begin() + baseReq + polyBlockSize);
-                        complex<double> polyAmp = GetConformalPolynomialAmplitude(mass, polyParams, m_threshold, m_expansion);
-                        return baseAmp + polyAmp;
+                        return baseAmp + evalBackgrounds(static_cast<size_t>(flatteReq + bwReq));
                     }
 
                 case 6: // Relativistic Blatt-Weisskopf Breit-Wigner + optional polynomial
@@ -527,15 +556,7 @@ namespace m2pw{
                         double M = coreParams[1];
                         double width = coreParams[2];
                         complex<double> bwAmp = BarrierBreitWigner(mass, k, M, width, _L) * exp(complex<double>(0, phase));
-
-                        if (!hasPoly) return bwAmp;
-
-                        if (coreParams.size() < static_cast<size_t>(baseReq + polyBlockSize)) return bwAmp;
-                        double m_threshold = coreParams[baseReq];
-                        double m_expansion = coreParams[baseReq + 1];
-                        vector<double> polyParams(coreParams.begin() + baseReq + 2, coreParams.begin() + baseReq + polyBlockSize);
-                        complex<double> polyAmp = GetConformalPolynomialAmplitude(mass, polyParams, m_threshold, m_expansion);
-                        return bwAmp + polyAmp;
+                        return bwAmp + evalBackgrounds(static_cast<size_t>(baseReq));
                     }
 
                 case 7: // Coherent sum of two Blatt-Weisskopf Breit-Wigners + optional polynomial
@@ -555,16 +576,7 @@ namespace m2pw{
                         complex<double> amp_1 = BarrierBreitWigner(mass, k1, M1, w1, _L) * exp(complex<double>(0, phase1));
                         complex<double> amp_2 = BarrierBreitWigner(mass, k2, M2, w2, _L) * exp(complex<double>(0, phase2));
                         complex<double> baseAmp = amp_1 + amp_2;
-
-                        if (!hasPoly) return baseAmp;
-
-                        const size_t baseReq = 6;
-                        if (coreParams.size() < static_cast<size_t>(baseReq + polyBlockSize)) return baseAmp;
-                        double m_threshold = coreParams[baseReq];
-                        double m_expansion = coreParams[baseReq + 1];
-                        vector<double> polyParams(coreParams.begin() + baseReq + 2, coreParams.begin() + baseReq + polyBlockSize);
-                        complex<double> polyAmp = GetConformalPolynomialAmplitude(mass, polyParams, m_threshold, m_expansion);
-                        return baseAmp + polyAmp;
+                        return baseAmp + evalBackgrounds(6);
                     }
                     
                 default:
