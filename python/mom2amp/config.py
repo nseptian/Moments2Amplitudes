@@ -39,16 +39,10 @@ from .schema import (
     CrossSectionConfig,
 )
 from common.environment import get_default_max_workers
+from common.utils import STANDARD_TBINS, TBIN_INDEX_TO_NAME
 
 
-TBIN_INDEX_MAP = {
-    0: "t010020",
-    1: "t020032",
-    2: "t032050",
-    3: "t050075",
-    4: "t075100",
-}
-STANDARD_TBINS = ["t010020", "t020032", "t032050", "t050075", "t075100"]
+TBIN_INDEX_MAP = TBIN_INDEX_TO_NAME
 
 
 def parse_t_bins_input(val: Any) -> List[str]:

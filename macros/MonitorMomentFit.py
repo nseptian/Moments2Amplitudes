@@ -81,15 +81,7 @@ except Exception:
 
 import numpy as np
 import momentfit.results as FitResults
-
-
-TBIN_INDEX_MAP = {
-    0: "t010020",
-    1: "t020032",
-    2: "t032050",
-    3: "t050075",
-    4: "t075100"
-}
+from common.utils import TBIN_INDEX_TO_NAME as TBIN_INDEX_MAP, TBIN_NAME_TO_INDEX
 
 
 class TeeLogger:
@@ -364,13 +356,9 @@ def run_calculate_acceptance(
     Returns True if acceptance.root was successfully created or updated.
     """
     tbin_index_map = {
-        "t010020": 0,
-        "t020032": 1,
+        **TBIN_NAME_TO_INDEX,
         "t0200325": 1,
-        "t032050": 2,
         "t0325050": 2,
-        "t050075": 3,
-        "t075100": 4
     }
     tbin_idx = tbin_index_map.get(tbin_name)
     if tbin_idx is None:

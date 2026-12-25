@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 import yaml
 
+from common.utils import STANDARD_TBINS
 from common.environment import (
     get_repo_root,
     resolve_brufit,
@@ -89,9 +90,7 @@ class AnalysisConfig:
     beam_pol_label: str = "All"
     polarization: str = "Pol"  # column name or float
     t_variable: str = "t"
-    tbins: List[str] = field(default_factory=lambda: [
-        "t010020", "t020032", "t032050", "t050075", "t075100"
-    ])
+    tbins: List[str] = field(default_factory=lambda: list(STANDARD_TBINS))
     max_l: List[int] = field(default_factory=lambda: [4, 6, 8])
     mass_binning: MassBinningConfig = field(default_factory=MassBinningConfig)
 

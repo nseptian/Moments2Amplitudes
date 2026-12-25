@@ -692,16 +692,7 @@ def _get_root():
 FitResults = None
 
 import numpy as np
-
-
-TBIN_INDEX_MAP = {
-    0: "t010020",
-    1: "t020032",
-    2: "t032050",
-    3: "t050075",
-    4: "t075100"
-}
-TBIN_NAME_TO_INDEX = {v: k for k, v in TBIN_INDEX_MAP.items()}
+from common.utils import TBIN_INDEX_TO_NAME as TBIN_INDEX_MAP, TBIN_NAME_TO_INDEX
 
 
 def _fast_binary_zombie_check(root_path: str) -> bool:

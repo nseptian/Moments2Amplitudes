@@ -161,6 +161,19 @@ def format_system_mass_label(
     return rf"${expr}\ [{unit_tex}]$"
 
 
+# Known canonical GlueX -t bins (single source of truth)
+STANDARD_TBIN_RANGES: Dict[str, Tuple[float, float]] = {
+    "t010020": (0.10, 0.20),
+    "t020032": (0.20, 0.325),
+    "t032050": (0.325, 0.50),
+    "t050075": (0.50, 0.75),
+    "t075100": (0.75, 1.00),
+}
+STANDARD_TBINS: List[str] = list(STANDARD_TBIN_RANGES.keys())
+TBIN_INDEX_TO_NAME: Dict[int, str] = {i: name for i, name in enumerate(STANDARD_TBINS)}
+TBIN_NAME_TO_INDEX: Dict[str, int] = {name: i for i, name in enumerate(STANDARD_TBINS)}
+
+
 def parse_t_bin_from_string(text: str) -> Optional[Tuple[float, float]]:
     """
     Parse (t_min, t_max) in GeV^2 from canonical strings or directory names:
@@ -174,15 +187,7 @@ def parse_t_bin_from_string(text: str) -> Optional[Tuple[float, float]]:
     if not text:
         return None
 
-    # Known canonical GlueX -t bins
-    canon_map = {
-        "t010020": (0.10, 0.20),
-        "t020032": (0.20, 0.325),
-        "t032050": (0.325, 0.50),
-        "t050075": (0.50, 0.75),
-        "t075100": (0.75, 1.00),
-    }
-    for k, v in canon_map.items():
+    for k, v in STANDARD_TBIN_RANGES.items():
         if k in text.lower():
             return v
 

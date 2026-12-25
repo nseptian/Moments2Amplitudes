@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from common.utils import TBIN_NAME_TO_INDEX
 from .config import PipelineConfig
 
 print = functools.partial(print, flush=True)
@@ -67,13 +68,7 @@ def build_mcmc_and_diagnostics_flags(
     return flags
 
 
-TBIN_INDEX_MAP = {
-    "t010020": 0,
-    "t020032": 1,
-    "t032050": 2,
-    "t050075": 3,
-    "t075100": 4,
-}
+TBIN_INDEX_MAP = TBIN_NAME_TO_INDEX
 
 
 def build_moment_fit_command(
