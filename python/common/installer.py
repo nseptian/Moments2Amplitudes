@@ -1049,16 +1049,6 @@ def run_setup(
             print("  Inspect with `pixi run mom2amp compile --force`.")
 
     # 6. Install global CLI wrappers (`momentfit`, `mom2amp`) into ~/.local/bin
-    print("\n--- Installing global CLI wrappers ---")
-    try:
-        wrappers = install_global_cli_wrappers(repo_root=root)
-        for wp in wrappers:
-            print(f"  [OK] Installed {wp}")
-        path_entries = [os.path.normpath(p) for p in os.environ.get("PATH", "").split(os.pathsep) if p]
-        if os.path.normpath(str(wrappers[0].parent)) not in path_entries:
-            print(f"  [WARN] {wrappers[0].parent} is not in PATH; add it to run `momentfit` globally.")
-    except Exception as exc:
-        print(f"  [WARN] Could not install global CLI wrappers: {exc}")
     if not os.environ.get("M2A_SKIP_GLOBAL_WRAPPERS"):
         print("\n--- Installing global CLI wrappers ---")
         try:

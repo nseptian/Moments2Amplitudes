@@ -268,14 +268,18 @@ class TestInstaller(unittest.TestCase):
                 "n",            # Don't run `pixi install -e py39` inside test
             ])
             orig_env = os.environ.copy()
+            from unittest import mock
             try:
                 os.environ["MOMS2AMPS"] = str(repo)
+                os.environ["M2A_SKIP_GLOBAL_WRAPPERS"] = "1"
                 os.environ["PATH"] = str(empty_bin)
                 for k in ("ROOTSYS", "BRUFIT", "MOMENTS_MAIN", "CONDA_BACKUP_ROOTSYS"):
                     os.environ.pop(k, None)
 
                 opts = SetupOptions(skip_compile=True, skip_doctor=True)
-                rc = run_setup(opts=opts, input_fn=lambda _: next(answers), repo_root=repo)
+                with mock.patch("common.installer.install_global_cli_wrappers") as mock_wrap:
+                    rc = run_setup(opts=opts, input_fn=lambda _: next(answers), repo_root=repo)
+                    mock_wrap.assert_not_called()
                 self.assertEqual(rc, 0)
                 self.assertEqual((repo / ".deps" / "root").resolve(), root_dir.resolve())
                 self.assertEqual((repo / ".deps" / "brufit").resolve(), bf_dir.resolve())
