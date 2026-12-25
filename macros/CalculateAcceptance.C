@@ -23,24 +23,52 @@ void CalculateAcceptance(
     TString custom_data_dir = "",
     bool force_rebin = false
 ) {
-    if (tbin_index < 0 || tbin_index > 4) {
-        cout << "Invalid tbin_index. Please provide a value between 0 and 4:" << endl;
-        cout << "  0: t010020" << endl;
-        cout << "  1: t020032" << endl;
-        cout << "  2: t032050" << endl;
-        cout << "  3: t050075" << endl;
-        cout << "  4: t075100" << endl;
-        return;
+    auto env_double = [](const char* name, double fallback) -> double {
+        const char* val = gSystem->Getenv(name);
+        return (val && val[0] != '\0') ? atof(val) : fallback;
+    };
+    auto env_int = [](const char* name, int fallback) -> int {
+        const char* val = gSystem->Getenv(name);
+        return (val && val[0] != '\0') ? atoi(val) : fallback;
+    };
+    auto env_bool = [](const char* name, bool fallback) -> bool {
+        const char* val = gSystem->Getenv(name);
+        if (!val || val[0] == '\0') return fallback;
+        TString s(val);
+        s.ToLower();
+        return (s == "1" || s == "true" || s == "yes" || s == "on");
+    };
+    auto env_str = [](const char* name, const char* fallback) -> TString {
+        const char* val = gSystem->Getenv(name);
+        return (val && val[0] != '\0') ? TString(val) : TString(fallback);
+    };
+
+    TString tbin_name = env_str("MOM2AMP_TBIN_NAME", "");
+    if (tbin_name.IsNull()) {
+        if (tbin_index < 0 || tbin_index > 4) {
+            cout << "Invalid tbin_index and MOM2AMP_TBIN_NAME not set. Provide 0..4:" << endl;
+            cout << "  0: t010020" << endl;
+            cout << "  1: t020032" << endl;
+            cout << "  2: t032050" << endl;
+            cout << "  3: t050075" << endl;
+            cout << "  4: t075100" << endl;
+            return;
+        }
+        map<int, TString> tbins = {
+            {0, "t010020"},
+            {1, "t020032"},
+            {2, "t032050"},
+            {3, "t050075"},
+            {4, "t075100"}
+        };
+        tbin_name = tbins[tbin_index];
     }
 
-    map<int, TString> tbins = {
-        {0, "t010020"},
-        {1, "t020032"},
-        {2, "t032050"},
-        {3, "t050075"},
-        {4, "t075100"}
-    };
-    TString tbin_name = tbins[tbin_index];
+    TString mass_var = env_str("MOM2AMP_MASS_VAR", "");
+    if (mass_var.IsNull()) {
+        cerr << "ERROR: MOM2AMP_MASS_VAR is not set. Specify analysis.mass_binning.variable in config or export MOM2AMP_MASS_VAR." << endl;
+        return;
+    }
 
     CrossSectionConfig config;
 
@@ -65,7 +93,7 @@ void CalculateAcceptance(
         config.result_file_name = result_file_name;
     } else {
         double first_bin_center = m_min + 0.5 * (m_max - m_min) / n_bins;
-        TString first_fixed_cov = config.fit_result_dir + Form("Mpi0eta%.6f_/ResultsBruMcmcFixedCovariance.root", first_bin_center);
+        TString first_fixed_cov = config.fit_result_dir + Form("%s%.6f_/ResultsBruMcmcFixedCovariance.root", mass_var.Data(), first_bin_center);
         if (!gSystem->AccessPathName(first_fixed_cov) ||
             config.fit_result_dir.Contains("FixedCov")) {
             config.result_file_name = "ResultsBruMcmcFixedCovariance.root";
@@ -77,10 +105,13 @@ void CalculateAcceptance(
     config.analysis_tag = Form("m%03d%03d_maxL%d", (int)TMath::Nint(m_min * 100), (int)TMath::Nint(m_max * 100), maxL);
     config.lmax = TMath::Floor(maxL / 2);
     config.mmax = TMath::Floor(maxL / 2);
-    config.nrefl = 2;
+    config.nrefl = env_int("MOM2AMP_NREFL", config.nrefl);
+    config.n_threads = env_int("MOM2AMP_N_THREADS", config.n_threads);
 
     // Data directory with merged weights and binner inputs (prioritize nominal_tbins)
-    TString weights_fname = Form("weights_data_merged_%s.root", tbin_name.Data());
+    TString default_weights_fname = Form("weights_data_merged_%s.root", tbin_name.Data());
+    TString weights_fname = env_str("MOM2AMP_WEIGHT_FILE", default_weights_fname.Data());
+    weights_fname.ReplaceAll("{tbin}", tbin_name);
     TString input_dir;
     if (!custom_data_dir.IsNull()) {
         input_dir = EnsureTrailingSlash(custom_data_dir);
@@ -97,20 +128,46 @@ void CalculateAcceptance(
         }
         if (input_dir.IsNull()) input_dir = candidate_dirs.front();
     }
-    config.input_data_dir = input_dir;
-    config.data_file = Form("data_merged_%s.root", tbin_name.Data());
-    config.simulated_file = Form("reconmc_merged_%s.root", tbin_name.Data());
-    config.generated_file = Form("genmc_merged_%s.root", tbin_name.Data());
-    config.weights_file = weights_fname;
-    config.force_rebin = force_rebin;
-    config.weight_species = "Acc";
-    config.weight_name = "weight";
+    auto resolve_file = [&](const char* env_name, const char* default_pattern) -> TString {
+        TString val = env_str(env_name, "");
+        if (val.IsNull()) return Form(default_pattern, tbin_name.Data());
+        val.ReplaceAll("{tbin}", tbin_name);
+        if (val.Contains("%s")) val = Form(val.Data(), tbin_name.Data());
+        return val;
+    };
 
-    config.bin_variables = {"Mpi0eta"};
+    config.input_data_dir = input_dir;
+    config.data_file = resolve_file("MOM2AMP_DATA_FILE", "data_merged_%s.root");
+    config.simulated_file = resolve_file("MOM2AMP_MCRECON_FILE", "reconmc_merged_%s.root");
+    config.generated_file = resolve_file("MOM2AMP_MCGEN_FILE", "genmc_merged_%s.root");
+    config.weights_file = weights_fname;
+    config.tree_name = env_str("MOM2AMP_TREE_NAME", config.tree_name);
+    config.id_branch = env_str("MOM2AMP_ID_BRANCH", config.id_branch);
+    config.force_rebin = force_rebin;
+    config.weight_species = env_str("MOM2AMP_WEIGHT_SPECIES", config.weight_species);
+    config.weight_name = env_str("MOM2AMP_WEIGHT_NAME", config.weight_name);
+
+    config.use_gj_frame = env_bool("MOM2AMP_USE_GJ_FRAME", config.use_gj_frame);
+    config.cos_theta_branch = env_str("MOM2AMP_COSTH_BRANCH", config.cos_theta_branch);
+    config.phi_branch = env_str("MOM2AMP_PHI_BRANCH", config.phi_branch);
+    config.pol_phi_branch = env_str("MOM2AMP_POLPHI_BRANCH", config.pol_phi_branch);
+    config.pol_branch = env_str("MOM2AMP_POL_BRANCH", config.pol_branch);
+    config.pol_value = env_double("MOM2AMP_POL_VALUE", config.pol_value);
+    config.pol_min = env_double("MOM2AMP_POL_MIN", config.pol_min);
+    config.pol_max = env_double("MOM2AMP_POL_MAX", config.pol_max);
+
+    config.bin_variables = {mass_var};
     config.n_bins = {n_bins};
     config.bin_min = {m_min};
     config.bin_max = {m_max};
-    config.luminosity_file = Form("%s/data/flux_GlueXI_GlueX2020.root", repo_root.Data());
+    config.total_branching_fraction = env_double("MOM2AMP_BRANCHING_FRACTION", config.total_branching_fraction);
+    config.target_thickness = env_double("MOM2AMP_TARGET_THICKNESS", config.target_thickness);
+    config.beam_energy_limit = {
+        env_double("MOM2AMP_EBEAM_MIN", config.beam_energy_limit[0]),
+        env_double("MOM2AMP_EBEAM_MAX", config.beam_energy_limit[1])
+    };
+    TString default_lumi = Form("%s/data/flux_GlueXI_GlueX2020.root", repo_root.Data());
+    config.luminosity_file = env_str("MOM2AMP_LUMINOSITY_FILE", default_lumi.Data());
 
     cout << "==========================================================" << endl;
     cout << " Calculating Acceptance for " << tbin_name << " (maxL=" << maxL << ")" << endl;

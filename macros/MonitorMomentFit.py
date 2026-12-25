@@ -428,6 +428,7 @@ def run_calculate_acceptance(
         env_source += f"source {deps_thisroot} && "
 
     force_rebin_str = "true" if force_rebin else "false"
+    mass_var = _get_mass_var(tbin_dir)
     root_cmd = (
         f'{env_source}root -l -b -q {brufit_load} '
         f'\'{macro_path}({tbin_idx}, "{tbin_dir}", "{res_file}", {max_l}, '
@@ -437,11 +438,16 @@ def run_calculate_acceptance(
     print(f"\n--- Running {os.path.basename(macro_path)} for {tbin_name} ---")
     print(f"Command: {root_cmd}")
 
+    sub_env = os.environ.copy()
+    sub_env["MOM2AMP_MASS_VAR"] = mass_var
+    sub_env.setdefault("MOM2AMP_TBIN_NAME", tbin_name)
+
     try:
         proc = subprocess.run(
             root_cmd,
             shell=True,
             cwd=macro_dir,
+            env=sub_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True
