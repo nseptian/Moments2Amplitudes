@@ -911,7 +911,7 @@ def check_projection_scaling(root_path: str, tolerance: float = 0.30, skip_zombi
 
 
 def parse_run_dir_params(run_dir: str) -> dict:
-    """Extract default parameters (maxL, scale, step, mass range) from run directory name."""
+    """Load explicit run_config.json if present; otherwise extract defaults from run_dir / BruFit bins."""
     params = {
         "max_l": 4,
         "init_scale": 1.0,
@@ -922,6 +922,18 @@ def parse_run_dir_params(run_dir: str) -> dict:
         "mcmc_iterations": 10000,
         "mcmc_burnin": 2000
     }
+    cfg_json = os.path.join(run_dir, "run_config.json")
+    if os.path.isfile(cfg_json):
+        try:
+            with open(cfg_json, "r") as f:
+                loaded = json.load(f)
+            for k in params:
+                if k in loaded and loaded[k] is not None:
+                    params[k] = type(params[k])(loaded[k])
+            return params
+        except Exception:
+            pass
+
     bname = os.path.basename(os.path.normpath(run_dir))
 
     # Match Lmax
@@ -940,11 +952,13 @@ def parse_run_dir_params(run_dir: str) -> dict:
         params["step"] = float(m_step.group(1))
 
     # Match 6-digit mass tag e.g. m080200 -> 0.80 to 2.00, m104172 -> 1.04 to 1.72
+    has_mass_tag = False
     m_mass6 = re.search(r"m(\d{3})(\d{3})", bname)
     if m_mass6:
         params["m_min"] = float(m_mass6.group(1)) / 100.0
         params["m_max"] = float(m_mass6.group(2)) / 100.0
         params["n_bins"] = int(round((params["m_max"] - params["m_min"]) / 0.04))
+        has_mass_tag = True
     else:
         # Match 4-digit mass tag e.g. m0820 -> 0.8 to 2.0
         m_mass4 = re.search(r"m(\d{2})(\d{2})", bname)
@@ -952,8 +966,48 @@ def parse_run_dir_params(run_dir: str) -> dict:
             params["m_min"] = float(m_mass4.group(1)) / 10.0
             params["m_max"] = float(m_mass4.group(2)) / 10.0
             params["n_bins"] = int(round((params["m_max"] - params["m_min"]) / 0.04))
+            has_mass_tag = True
+
+    if not has_mass_tag:
+        inferred = _infer_mass_binning_from_bins_config(run_dir)
+        if inferred is not None:
+            params["m_min"], params["m_max"], params["n_bins"] = inferred
 
     return params
+
+
+def _infer_mass_binning_from_bins_config(run_dir: str) -> tuple[float, float, int] | None:
+    """Read (m_min, m_max, n_bins) from BruFit's MomentsBinsConfig.root or DataBinsConfig.root."""
+    if not os.path.isdir(run_dir):
+        return None
+    for entry in sorted(os.listdir(run_dir)):
+        sub = os.path.join(run_dir, entry)
+        if not os.path.isdir(sub):
+            continue
+        for fname in ("MomentsBinsConfig.root", "DataBinsConfig.root"):
+            fpath = os.path.join(sub, fname)
+            if not os.path.isfile(fpath):
+                continue
+            try:
+                import ROOT
+                rf = ROOT.TFile.Open(fpath)
+                if not rf or rf.IsZombie():
+                    continue
+                hs_bins = rf.Get("HSBins")
+                if hs_bins:
+                    axes = hs_bins.GetVarAxis()
+                    if len(axes) > 0:
+                        ax = axes[0]
+                        nb = int(ax.GetNbins())
+                        xmin = float(ax.GetXmin())
+                        xmax = float(ax.GetXmax())
+                        rf.Close()
+                        if nb > 0 and xmax > xmin:
+                            return (xmin, xmax, nb)
+                rf.Close()
+            except Exception:
+                pass
+    return None
 
 
 def discover_tbin_dirs(base_dir: str, tbin_filter: str = "all") -> list[tuple[int, str, str]]:

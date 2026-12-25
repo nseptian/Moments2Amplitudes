@@ -143,7 +143,7 @@ def run_monitor(
     """
     Launches MonitorMomentFit.py across target run directories.
     """
-    repo_root = Path(__file__).resolve().parent.parent.parent.parent
+    repo_root = Path(__file__).resolve().parent.parent.parent
     configured_script = getattr(cfg.moment_fit, "monitor_script", None) if cfg else None
     script_path = find_script(configured_script, "macros/MonitorMomentFit.py", repo_root)
     if not script_path:
@@ -243,7 +243,7 @@ def run_calculate_acceptance(
     """
     Run ROOT acceptance calculation across target run directories via MonitorMomentFit.py.
     """
-    repo_root = Path(__file__).resolve().parent.parent.parent.parent
+    repo_root = Path(__file__).resolve().parent.parent.parent
     if cfg and cfg.moment_fit.acceptance_mode == "aggregate_results":
         source_dir = cfg.moment_fit.acceptance_source_dir
         if not source_dir or not Path(source_dir).is_dir():
@@ -507,7 +507,7 @@ def run_collector(
     """
     Launches MomentFitCollector.py across target run directories.
     """
-    repo_root = Path(__file__).resolve().parent.parent.parent.parent
+    repo_root = Path(__file__).resolve().parent.parent.parent
     configured_script = getattr(cfg.moment_fit, "collector_script", None) if cfg else None
     script_path = find_script(configured_script, "macros/MomentFitCollector.py", repo_root)
     if not script_path:
@@ -573,7 +573,7 @@ def run_retry(
     Collect diagnostics and execute targeted single-bin retry rounds (RunMomentFit_retry.sh)
     across target run directories, bounded by max_retries.
     """
-    repo_root = Path(__file__).resolve().parent.parent.parent.parent
+    repo_root = Path(__file__).resolve().parent.parent.parent
     configured_script = getattr(cfg.moment_fit, "collector_script", None) if cfg else None
     script_path = find_script(configured_script, "macros/MomentFitCollector.py", repo_root)
     if not script_path:

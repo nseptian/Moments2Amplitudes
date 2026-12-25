@@ -953,6 +953,21 @@ echo "=========================================================="
 
 # ==============================================================================
 # Step 1: Run Fit Jobs (ONLY if not in monitor_only, collect_only, or plot_only mode)
+if [ "$MODE" == "full" ]; then
+    cat > "${RUN_DIR}/run_config.json" <<RUNCFG_EOF
+{
+  "max_l": $MAX_L,
+  "m_min": $M_MIN,
+  "m_max": $M_MAX,
+  "n_bins": $N_BINS,
+  "init_scale": $INIT_SCALE,
+  "step": $STEP,
+  "mcmc_iterations": $MCMC_ITERS,
+  "mcmc_burnin": $MCMC_BURNIN,
+  "tbin": "$TBIN_ARG"
+}
+RUNCFG_EOF
+fi
 # ==============================================================================
 if [ "$MODE" != "monitor_only" ] && [ "$MODE" != "no_fit" ] && [ "$MODE" != "collect_only" ] && [ "$MODE" != "plot_only" ] && [ "$MODE" != "calculate_acceptance" ]; then
     mkdir -p "$LOGS_DIR"
