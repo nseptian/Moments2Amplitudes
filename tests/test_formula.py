@@ -43,7 +43,7 @@ class TestFormula(unittest.TestCase):
         formula = "sqrt(rho_etapi) * k / (M^2 - s - i * M * width)"
         params = ["k", "M", "width"]
         param_lines, expr = translate_formula_to_cpp(formula, params)
-        self.assertIn("std::sqrt(m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.13957))", expr)
+        self.assertIn("std::sqrt(m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.1349768))", expr)
         self.assertIn("k / std::complex<double>((M * M) - s, -M * width)", expr)
 
     def test_translate_system_phase_space_factor(self):
@@ -70,14 +70,14 @@ class TestFormula(unittest.TestCase):
         formula = "sqrt(rho_etapi) * (k / (M^2 - s - i * M * width))"
         params = ["k", "M", "width"]
         param_lines, expr = translate_formula_to_cpp(formula, params)
-        self.assertIn("std::sqrt(m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.13957))", expr)
+        self.assertIn("std::sqrt(m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.1349768))", expr)
         self.assertIn("k / std::complex<double>((M * M) - s, -M * width)", expr)
 
     def test_translate_two_breit_wigner_with_kinematic_factor(self):
         formula = "sqrt(rho_etapi) * (k1 / (M1^2 - s - i*M1*w1) + (k2 / (M2^2 - s - i*M2*w2)) * exp(i*phase))"
         params = ["k1", "M1", "w1", "k2", "M2", "w2", "phase"]
         param_lines, expr = translate_formula_to_cpp(formula, params)
-        self.assertIn("std::sqrt(m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.13957))", expr)
+        self.assertIn("std::sqrt(m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.1349768))", expr)
         self.assertIn("std::complex<double>((M1 * M1) - s, -M1 * w1)", expr)
         self.assertIn("std::complex<double>((M2 * M2) - s, -M2 * w2)", expr)
         self.assertIn("std::polar(1.0, phase)", expr)
@@ -95,7 +95,7 @@ class TestFormula(unittest.TestCase):
         formula = "sqrt(rho_etapi) * ((k1 / (Mass1^2 - s - i * Mass1 * Width1)) * exp(i * phase1) + (k2 / (Mass2^2 - s - i * Mass2 * Width2)) * exp(i * phase2))"
         params = ["k1", "Mass1", "Width1", "phase1", "k2", "Mass2", "Width2", "phase2"]
         param_lines, expr = translate_formula_to_cpp(formula, params)
-        self.assertIn("std::sqrt(m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.13957))", expr)
+        self.assertIn("std::sqrt(m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.1349768))", expr)
         self.assertIn("std::polar(1.0, phase1)", expr)
         self.assertIn("std::polar(1.0, phase2)", expr)
 
@@ -109,7 +109,7 @@ class TestFormula(unittest.TestCase):
         formula = "sqrt(rho_etapi) * barrier_bw_etapi(k, M, width, 2)"
         params = ["k", "M", "width"]
         param_lines, expr = translate_formula_to_cpp(formula, params)
-        self.assertIn("std::sqrt(m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.13957))", expr)
+        self.assertIn("std::sqrt(m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.1349768))", expr)
         self.assertIn("m2pw::MassDependentFunction::BarrierBreitWigner(mass, k, M, width, 2)", expr)
 
     def test_translate_two_barrier_breit_wigner_two_phases(self):
@@ -125,7 +125,7 @@ class TestFormula(unittest.TestCase):
         formula = "sqrt(rho_etapi) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"
         params = ["k1", "Mass1", "Width1", "phase1", "k2", "Mass2", "Width2", "phase2"]
         param_lines, expr = translate_formula_to_cpp(formula, params)
-        self.assertIn("std::sqrt(m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.13957))", expr)
+        self.assertIn("std::sqrt(m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.1349768))", expr)
         self.assertIn("m2pw::MassDependentFunction::BarrierBreitWigner(mass, k1, Mass1, Width1, 2)", expr)
         self.assertIn("m2pw::MassDependentFunction::BarrierBreitWigner(mass, k2, Mass2, Width2, 2)", expr)
         self.assertIn("std::polar(1.0, phase1)", expr)
@@ -146,7 +146,7 @@ class TestFormula(unittest.TestCase):
         ]:
             param_lines, expr = translate_formula_to_cpp(formula, ["k", "M", "width"])
             self.assertIn(f"m2pw::MassDependentFunction::{cpp_fn}(mass, k, M, width, 2)", expr)
-            self.assertIn("PhaseSpaceFactor(mass, 0.547853, 0.13957)", expr)
+            self.assertIn("PhaseSpaceFactor(mass, 0.547853, 0.1349768)", expr)
 
     def test_translate_mixed_two_barrier_breit_wigner_peak_const(self):
         formula = "sqrt(rho_etapi) * (barrier_bw_etapi(k1, Mass1, Width1, 2) * exp(i * phase1) + peak_const_barrier_bw_etapi(k2, Mass2, Width2, 2) * exp(i * phase2))"

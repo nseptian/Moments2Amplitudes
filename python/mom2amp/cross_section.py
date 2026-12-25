@@ -152,7 +152,13 @@ def blatt_weisskopf_sq(l: int, q: float, r: float = 5.0677) -> float:
     return 1.0
 
 
-def breakup_momentum(m: float, m1: float = 0.547853, m2: float = 0.13957) -> float:
+# Canonical PDG masses (GeV/c^2) and default barrier radius (~1 fm in GeV^-1)
+MASS_ETA = 0.547853
+MASS_PI0 = 0.1349768
+DEFAULT_BARRIER_RADIUS = 5.0677
+
+
+def breakup_momentum(m: float, m1: float = MASS_ETA, m2: float = MASS_PI0) -> float:
     """Calculate breakup momentum q(m) for two-body decay into m1, m2."""
     th = m1 + m2
     diff = abs(m1 - m2)
@@ -162,7 +168,7 @@ def breakup_momentum(m: float, m1: float = 0.547853, m2: float = 0.13957) -> flo
 
 
 def dynamic_breit_wigner_width(
-    m: float, m0: float, width0: float, l: int = 2, m1: float = 0.547853, m2: float = 0.13957, r: float = 5.0677
+    m: float, m0: float, width0: float, l: int = 2, m1: float = MASS_ETA, m2: float = MASS_PI0, r: float = DEFAULT_BARRIER_RADIUS
 ) -> float:
     """Energy-dependent dynamic decay width Gamma_L(m)."""
     th = m1 + m2
@@ -180,7 +186,7 @@ def dynamic_breit_wigner_width(
 
 
 def blatt_weisskopf_barrier_ratio(
-    m: float, m0: float, l: int = 2, m1: float = 0.547853, m2: float = 0.13957, r: float = 5.0677
+    m: float, m0: float, l: int = 2, m1: float = MASS_ETA, m2: float = MASS_PI0, r: float = DEFAULT_BARRIER_RADIUS
 ) -> float:
     """Normalized Blatt-Weisskopf centrifugal barrier factor ratio B_L(q(m), R) / B_L(q0, R)."""
     th = m1 + m2
@@ -205,11 +211,11 @@ def compute_bw_integral(
     m_max: float = 2.0,
     bin_width: float = 0.04,
     has_kinematic: bool = False,
-    m_d1: float = 0.547853,
-    m_d2: float = 0.13957,
+    m_d1: float = MASS_ETA,
+    m_d2: float = MASS_PI0,
     has_barrier: bool = False,
     barrier_l: int = 2,
-    barrier_radius: float = 5.0677,
+    barrier_radius: float = DEFAULT_BARRIER_RADIUS,
     constant_width: bool = False,
     peak_normalized: bool = False,
 ) -> float:
@@ -414,9 +420,9 @@ def propagate_mcmc_cross_section(
     has_kinematic: bool = False,
     has_barrier: bool = False,
     barrier_l: int = 2,
-    barrier_radius: float = 5.0677,
-    m_d1: float = 0.547853,
-    m_d2: float = 0.13957,
+    barrier_radius: float = DEFAULT_BARRIER_RADIUS,
+    m_d1: float = MASS_ETA,
+    m_d2: float = MASS_PI0,
 ) -> CrossSectionResult:
     """
     Propagate MCMC sample couplings into reflectivity-separated yields and cross section.
@@ -706,7 +712,7 @@ def calculate_resonance_cross_section(
         m_d1, m_d2 = system.phase_space_masses()
         system_name = system.name
     else:
-        m_d1, m_d2 = 0.547853, 0.1349768
+        m_d1, m_d2 = MASS_ETA, MASS_PI0
         system_name = "EtaPi0"
 
     has_kinematic = False
@@ -731,17 +737,17 @@ def calculate_resonance_cross_section(
             if matches_res and re.search(r"\bsqrt\s*\(\s*rho_etapi\s*\)", formula):
                 has_kinematic = True
                 phase_space_factor = "rho_etapi"
-                m_d1, m_d2 = 0.547853, 0.13957
+                m_d1, m_d2 = MASS_ETA, MASS_PI0
                 break
 
     # Detect whether barrier factor is used in the model
     has_barrier = False
     barrier_l = 2
-    barrier_radius = 5.0677
+    barrier_radius = DEFAULT_BARRIER_RADIUS
     if getattr(cs_cfg, "has_barrier", None) is not None:
         has_barrier = bool(cs_cfg.has_barrier)
         barrier_l = getattr(cs_cfg, "barrier_l", 2)
-        barrier_radius = getattr(cs_cfg, "barrier_radius", 5.0677)
+        barrier_radius = getattr(cs_cfg, "barrier_radius", DEFAULT_BARRIER_RADIUS)
     elif config and getattr(config, "waves", None):
         for w in config.waves:
             matches_res = False

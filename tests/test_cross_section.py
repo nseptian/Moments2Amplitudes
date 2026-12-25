@@ -245,7 +245,7 @@ class TestCrossSection(unittest.TestCase):
         self.assertEqual(blatt_weisskopf_sq(2, 0.0), 0.0)
 
         # Breakup momentum for eta-pi at threshold
-        m_th = 0.547853 + 0.13957
+        m_th = 0.547853 + 0.1349768
         self.assertEqual(breakup_momentum(m_th - 0.01), 0.0)
         self.assertGreater(breakup_momentum(1.318), 0.0)
 

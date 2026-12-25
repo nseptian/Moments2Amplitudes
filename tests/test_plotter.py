@@ -1483,7 +1483,7 @@ class TestPlotter(unittest.TestCase):
         self.assertIn("Flatté", comp_names_s[0])
         self.assertEqual(comp_names_s[1], "Conformal Poly (Order 1)")
 
-        rho_at_expansion = _phase_space_factor_vec(np.array([1.2]), 0.547853, 0.13957)[0]
+        rho_at_expansion = _phase_space_factor_vec(np.array([1.2]), 0.547853, 0.1349768)[0]
         dec_s_at_expansion = evaluate_wave_components(cfg, "a_0_0", [1.2], params)
         expected_poly_intensity = (120.0**2 + (-50.0)**2) * rho_at_expansion
         np.testing.assert_allclose(

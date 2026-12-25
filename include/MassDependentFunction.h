@@ -37,8 +37,17 @@ namespace m2pw{
             _PolyOrder(PolyOrder),
             _L(L) {}
 
+        // Canonical PDG particle masses (GeV/c^2) and default lineshape constants
+        static constexpr double kMassEta = 0.547853;
+        static constexpr double kMassPi0 = 0.1349768;
+        static constexpr double kMassKPlus = 0.493677;
+        static constexpr double kMassEtaPrime = 0.95778;
+        static constexpr double kDefaultBarrierRadius = 5.0677;          // ~1 fm in GeV^-1
+        static constexpr double kDefaultFlatteRatioKK = 1.05;            // (g_KK/g_etapi)^2 from CBAR
+        static constexpr double kDefaultFlatteRatioEtaPrimePi = 0.772;   // (g_etaprimepi/g_etapi)^2 from CBAR
+
         void SetCustomFormula(CustomFormulaFunc func, const string& formulaStr = "", int nParams = 0,
-                              double phaseSpaceMass1 = 0.547853, double phaseSpaceMass2 = 0.1349768) {
+                              double phaseSpaceMass1 = kMassEta, double phaseSpaceMass2 = kMassPi0) {
             _customFormula = func;
             _formulaString = formulaStr;
             _nCustomParams = nParams;
@@ -91,7 +100,7 @@ namespace m2pw{
             return TMath::Sqrt((s - threshold_sq) * (s - diff_sq)) / (2.0 * mass);
         }
 
-        static double BlattWeisskopfBarrierSq(int L, double q, double R = 5.0677) {
+        static double BlattWeisskopfBarrierSq(int L, double q, double R = kDefaultBarrierRadius) {
             if (q <= 0.0) return (L == 0) ? 1.0 : 0.0;
             double z = (q * R) * (q * R);
             switch (L) {
@@ -114,12 +123,12 @@ namespace m2pw{
             }
         }
 
-        static double BlattWeisskopfBarrier(int L, double q, double R = 5.0677) {
+        static double BlattWeisskopfBarrier(int L, double q, double R = kDefaultBarrierRadius) {
             double bSq = BlattWeisskopfBarrierSq(L, q, R);
             return (bSq > 0.0) ? TMath::Sqrt(bSq) : 0.0;
         }
 
-        static double DynamicBreitWignerWidth(double mass, double M0, double width0, int L, double m1 = 0.547853, double m2 = 0.13957, double R = 5.0677) {
+        static double DynamicBreitWignerWidth(double mass, double M0, double width0, int L, double m1 = kMassEta, double m2 = kMassPi0, double R = kDefaultBarrierRadius) {
             if (mass <= (m1 + m2) || M0 <= (m1 + m2)) return 0.0;
             double q = BreakupMomentum(mass, m1, m2);
             double q0 = BreakupMomentum(M0, m1, m2);
@@ -130,7 +139,7 @@ namespace m2pw{
             return width0 * (M0 / mass) * (q / q0) * (bSq / b0Sq);
         }
 
-        static double BlattWeisskopfBarrierRatio(double mass, double M0, int L, double m1 = 0.547853, double m2 = 0.13957, double R = 5.0677) {
+        static double BlattWeisskopfBarrierRatio(double mass, double M0, int L, double m1 = kMassEta, double m2 = kMassPi0, double R = kDefaultBarrierRadius) {
             if (mass <= (m1 + m2) || M0 <= (m1 + m2)) return 0.0;
             double q = BreakupMomentum(mass, m1, m2);
             double q0 = BreakupMomentum(M0, m1, m2);
@@ -153,19 +162,19 @@ namespace m2pw{
             return (k * numerScale * bRatio) / denom;
         }
 
-        static complex<double> BarrierBreitWigner(double mass, double k, double M0, double width0, int L = 2, double m1 = 0.547853, double m2 = 0.13957, double R = 5.0677) {
+        static complex<double> BarrierBreitWigner(double mass, double k, double M0, double width0, int L = 2, double m1 = kMassEta, double m2 = kMassPi0, double R = kDefaultBarrierRadius) {
             return EvaluateBarrierBreitWigner(mass, k, M0, width0, L, m1, m2, R, true, false);
         }
 
-        static complex<double> PeakNormalizedBarrierBreitWigner(double mass, double k, double M0, double width0, int L = 2, double m1 = 0.547853, double m2 = 0.13957, double R = 5.0677) {
+        static complex<double> PeakNormalizedBarrierBreitWigner(double mass, double k, double M0, double width0, int L = 2, double m1 = kMassEta, double m2 = kMassPi0, double R = kDefaultBarrierRadius) {
             return EvaluateBarrierBreitWigner(mass, k, M0, width0, L, m1, m2, R, true, true);
         }
 
-        static complex<double> ConstantWidthBarrierBreitWigner(double mass, double k, double M0, double width0, int L = 2, double m1 = 0.547853, double m2 = 0.13957, double R = 5.0677) {
+        static complex<double> ConstantWidthBarrierBreitWigner(double mass, double k, double M0, double width0, int L = 2, double m1 = kMassEta, double m2 = kMassPi0, double R = kDefaultBarrierRadius) {
             return EvaluateBarrierBreitWigner(mass, k, M0, width0, L, m1, m2, R, false, false);
         }
 
-        static complex<double> PeakNormalizedConstantWidthBarrierBreitWigner(double mass, double k, double M0, double width0, int L = 2, double m1 = 0.547853, double m2 = 0.13957, double R = 5.0677) {
+        static complex<double> PeakNormalizedConstantWidthBarrierBreitWigner(double mass, double k, double M0, double width0, int L = 2, double m1 = kMassEta, double m2 = kMassPi0, double R = kDefaultBarrierRadius) {
             return EvaluateBarrierBreitWigner(mass, k, M0, width0, L, m1, m2, R, false, true);
         }
 
@@ -186,18 +195,16 @@ namespace m2pw{
             double g_KK_sqr = g_KK * g_KK;
             double g_etaprimepi_sqr = g_etaprimepi * g_etaprimepi;
             if (g_KK < 0.0) {
-                const double g_etapi_per_g_KK_sqr = 1.05; // (g_etapi/g_KK)^2 from CBAR
-                g_KK_sqr = g_etapi_sqr * g_etapi_per_g_KK_sqr;
+                g_KK_sqr = g_etapi_sqr * kDefaultFlatteRatioKK;
             }
             if (g_etaprimepi < 0.0) {
-                const double g_etaprimepi_per_g_etapi_sqr = 0.772; // (g_etaprimepi/g_etapi)^2 from CBAR
-                g_etaprimepi_sqr = g_etapi_sqr * g_etaprimepi_per_g_etapi_sqr;
+                g_etaprimepi_sqr = g_etapi_sqr * kDefaultFlatteRatioEtaPrimePi;
             }
 
             double s = mass * mass;
-            double rho_etapi = PhaseSpaceFactor(mass, 0.547853, 0.13957);
-            double rho_KK = PhaseSpaceFactor(mass, 0.493677, 0.493677);
-            double rho_etaprimepi = PhaseSpaceFactor(mass, 0.95778, 0.13957);
+            double rho_etapi = PhaseSpaceFactor(mass, kMassEta, kMassPi0);
+            double rho_KK = PhaseSpaceFactor(mass, kMassKPlus, kMassKPlus);
+            double rho_etaprimepi = PhaseSpaceFactor(mass, kMassEtaPrime, kMassPi0);
 
             complex<double> denominator(M0 * M0 - s, -(g_etapi_sqr * rho_etapi + g_KK_sqr * rho_KK + g_etaprimepi_sqr * rho_etaprimepi));
             return k / denominator;
@@ -205,7 +212,7 @@ namespace m2pw{
 
         static complex<double> BarrierTwoBreitWigner(double mass, double k1, double M1, double w1, double phase1,
                                                      double k2, double M2, double w2, double phase2,
-                                                     int L = 2, double m1 = 0.547853, double m2 = 0.13957, double R = 5.0677) {
+                                                     int L = 2, double m1 = kMassEta, double m2 = kMassPi0, double R = kDefaultBarrierRadius) {
             complex<double> amp1 = BarrierBreitWigner(mass, k1, M1, w1, L, m1, m2, R) * exp(complex<double>(0.0, phase1));
             complex<double> amp2 = BarrierBreitWigner(mass, k2, M2, w2, L, m1, m2, R) * exp(complex<double>(0.0, phase2));
             return amp1 + amp2;
@@ -323,7 +330,7 @@ namespace m2pw{
                 return std::sqrt(PhaseSpaceFactor(mass, _phaseSpaceMass1, _phaseSpaceMass2));
             }
             if (HasPhaseSpacePrefactor("rho_etapi")) {
-                return std::sqrt(PhaseSpaceFactor(mass, 0.547853, 0.13957));
+                return std::sqrt(PhaseSpaceFactor(mass, kMassEta, kMassPi0));
             }
             return 1.0;
         }

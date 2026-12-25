@@ -85,10 +85,10 @@ def _translate_subexpr(expr: str, system: Optional[SystemConfig] = None) -> str:
         "m2pw::MassDependentFunction::PhaseSpaceFactor("
         f"mass, {phase_space_masses[0]:.7g}, {phase_space_masses[1]:.7g})",
     )
-    res = res.replace("rho_etapi", "m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.13957)")
+    res = res.replace("rho_etapi", "m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.1349768)")
     res = res.replace("rho_KK", "m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.493677, 0.493677)")
-    res = res.replace("rho_etaprimepi", "m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.95778, 0.13957)")
-    res = res.replace("q_etapi", "m2pw::MassDependentFunction::BreakupMomentum(mass, 0.547853, 0.13957)")
+    res = res.replace("rho_etaprimepi", "m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.95778, 0.1349768)")
+    res = res.replace("q_etapi", "m2pw::MassDependentFunction::BreakupMomentum(mass, 0.547853, 0.1349768)")
 
     # Flatté amplitude helper calls: flatte[_etapi](k, M, g_etapi[, g_KK[, g_etaprimepi]])
     res = re.sub(
@@ -358,11 +358,11 @@ def translate_formula_to_cpp(
         gs_param = "g_s" if ("g_s" in parameters or "g_s" in formula) else "g_etapi"
         param_lines.extend([
             f"const double g_etapi_sqr = {gs_param} * {gs_param};",
-            "const double g_KK_sqr = (g_KK < 0.0) ? (g_etapi_sqr * 1.05) : (g_KK * g_KK);",
-            "const double g_etaprimepi_sqr = (g_etaprimepi < 0.0) ? (g_etapi_sqr * 0.772) : (g_etaprimepi * g_etaprimepi);",
-            "const double rho_etapi = m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.13957);",
-            "const double rho_KK = m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.493677, 0.493677);",
-            "const double rho_etaprimepi = m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.95778, 0.13957);",
+            "const double g_KK_sqr = (g_KK < 0.0) ? (g_etapi_sqr * m2pw::MassDependentFunction::kDefaultFlatteRatioKK) : (g_KK * g_KK);",
+            "const double g_etaprimepi_sqr = (g_etaprimepi < 0.0) ? (g_etapi_sqr * m2pw::MassDependentFunction::kDefaultFlatteRatioEtaPrimePi) : (g_etaprimepi * g_etaprimepi);",
+            "const double rho_etapi = m2pw::MassDependentFunction::PhaseSpaceFactor(mass, m2pw::MassDependentFunction::kMassEta, m2pw::MassDependentFunction::kMassPi0);",
+            "const double rho_KK = m2pw::MassDependentFunction::PhaseSpaceFactor(mass, m2pw::MassDependentFunction::kMassKPlus, m2pw::MassDependentFunction::kMassKPlus);",
+            "const double rho_etaprimepi = m2pw::MassDependentFunction::PhaseSpaceFactor(mass, m2pw::MassDependentFunction::kMassEtaPrime, m2pw::MassDependentFunction::kMassPi0);",
             "const double gamma_total = g_etapi_sqr * rho_etapi + g_KK_sqr * rho_KK + g_etaprimepi_sqr * rho_etaprimepi;",
         ])
         mass_param = "Mass" if "Mass" in parameters else ("M0" if "M0" in parameters else "M")
