@@ -163,67 +163,8 @@ By convention, natural-parity amplitudes ($\epsilon = +1$) are denoted $a_{\ell 
 \end{equation}
 where $\mathcal{C}_\alpha$ are Clebsch-Gordan angular coupling coefficients.
 
-% \subsection{Mass-Dependent Amplitude Parameterizations}
-% All resonant and continuum line shapes are implemented in \texttt{m2pw::MassDependentFunction} (\texttt{include/MassDependentFunction.h}).
-%
-% \subsubsection{Two-Body Phase-Space Factor and Breakup Momentum}
-% For a two-body system with daughter masses $m_1, m_2$ (configured via \texttt{system.daughters}), the breakup momentum $q(m)$ and two-body phase-space factor $\rho_{\text{system}}(m)$ above threshold $m > m_1 + m_2$ ($s = m^2$) are:
-% \begin{equation}
-%     q(m) = \frac{1}{2m} \sqrt{\left[s - (m_1 + m_2)^2\right] \left[s - (m_1 - m_2)^2\right]}, \qquad \rho_{\text{system}}(m) = \frac{2 q(m)}{m}.
-% \end{equation}
-% When \texttt{sqrt(rho\_system)} (or \texttt{sqrt(rho\_etapi)}) appears in a YAML wave \texttt{formula}, the amplitude is multiplied by $\sqrt{\rho(m)}$ so that intensities vanish smoothly at the reaction threshold.
-%
-% \subsubsection{Relativistic Breit-Wigner}
-% For an isolated resonance with pole mass $M_0$, constant width $\Gamma_0$, and coupling $k$, the standard and peak-normalized Breit-Wigner propagators are:
-% \begin{equation}
-%     F_{\text{BW}}(m; k, M_0, \Gamma_0) = \frac{k}{M_0^2 - s - \ii M_0 \Gamma_0}, \qquad F_{\text{BW}}^{\text{peak}}(m; k, M_0, \Gamma_0) = \frac{k M_0 \Gamma_0}{M_0^2 - s - \ii M_0 \Gamma_0}.
-% \end{equation}
-%
-% \subsubsection{Centrifugal Blatt-Weisskopf Barrier Factors}
-% \label{sec:blatt_weisskopf}
-% For decays with orbital angular momentum $L$ and interaction radius $R$ (default $R = 5.0677\text{ GeV}^{-1} \approx 1\text{ fm}$), defining $z = (q R)^2$, the Blatt-Weisskopf barrier penetration factors $B_L(q, R)$ are:
-% \begin{align}
-%     B_0(q, R) &= 1, & B_1(q, R) &= \sqrt{\frac{2z}{1 + z}}, \\
-%     B_2(q, R) &= \sqrt{\frac{13z^2}{z^2 + 3z + 9}}, & B_3(q, R) &= \sqrt{\frac{277z^3}{z^3 + 6z^2 + 45z + 225}}, \\
-%     B_4(q, R) &= \sqrt{\frac{12746z^4}{z^4 + 10z^3 + 135z^2 + 1575z + 11025}}. &&
-% \end{align}
-% The mass-dependent dynamic width $\Gamma_L(m)$ is given by:
-% \begin{equation}
-%     \Gamma_L(m) = \Gamma_0 \left(\frac{M_0}{m}\right) \left(\frac{q(m)}{q(M_0)}\right) \left[\frac{B_L(q(m), R)}{B_L(q(M_0), R)}\right]^2.
-%     \label{eq:dynamic_width}
-% \end{equation}
-% \texttt{EvaluateBarrierBreitWigner} unifies four barrier variants controlled by dynamic vs.\ constant width and peak normalization ($N_0 = M_0 \Gamma_0$ or $1$):
-% \begin{equation}
-%     F_{\text{BBW}}(m) = \frac{k \, N_0 \, [B_L(q(m), R) / B_L(q(M_0), R)]}{M_0^2 - s - \ii M_0 \Gamma(m)},
-%     \label{eq:barrier_bw}
-% \end{equation}
-% corresponding to \texttt{barrier\_bw\_etapi}, \texttt{peak\_barrier\_bw\_etapi}, \texttt{const\_barrier\_bw\_etapi}, and \texttt{peak\_const\_barrier\_bw\_etapi} (where constant $\Gamma(m) = \Gamma_0$ is suited to broad multi-channel states such as $a_2(1700)$ and $\pi_1(1600)$).
-%
-% \subsubsection{Coupled-Channel Flatt\'e Distribution}
-% For near-threshold scalar resonances such as $a_0(980)$, \texttt{MassDependentFunction::Flatte} models the coupled $\eta\pi$, $K\bar{K}$, and $\eta'\pi$ channels:
-% \begin{equation}
-%     F_{\text{Flatt\'e}}(m) = \frac{k}{M_0^2 - s - \ii \left[ g_{\eta\pi}^2 \rho_{\eta\pi}(m) + g_{K\bar{K}}^2 \rho_{K\bar{K}}(m) + g_{\eta'\pi}^2 \rho_{\eta'\pi}(m) \right]}.
-%     \label{eq:flatte}
-% \end{equation}
-% When $g_{K\bar{K}} < 0$ or $g_{\eta'\pi} < 0$ is passed, fixed Crystal Barrel (CBAR) coupling ratios $(g_{\eta\pi}/g_{K\bar{K}})^2 = 1.05$ and $(g_{\eta'\pi}/g_{\eta\pi})^2 = 0.772$ are applied relative to $g_{\eta\pi}^2$.
-%
-% \subsubsection{Coherent Multi-Resonance Sums and Custom Formulas}
-% Overlapping states in the same partial wave are combined coherently with relative production phases $\phi_r$, including \texttt{two\_breit\_wigner}, \texttt{barrier\_two\_breit\_wigner} (e.g., $a_2(1320) + a_2(1700)$), and \texttt{flatte\_breit\_wigner} (e.g., $a_0(980) + a_0(1450)$). Users may also supply arbitrary algebraic combinations of built-in lineshapes via \texttt{model: "custom"}, which \texttt{driver.py} compiles into a C++ lambda.
-%
-% \subsubsection{Conformal Mapping Polynomial Continuum}
-% Non-resonant continuum backgrounds can be added coherently via a conformal polynomial of order $N$ (\texttt{poly\_order}). Mapping $s = m^2$ relative to threshold $s_{\min} = m_{\text{th}}^2$ and expansion point $s_0 = m_{\text{exp}}^2$:
-% \begin{equation}
-%     z(s) = \frac{\sqrt{s - s_{\min}} - \sqrt{s_0 - s_{\min}}}{\sqrt{s - s_{\min}} + \sqrt{s_0 - s_{\min}}}, \qquad A_{\text{poly}}(m) = \sum_{j=0}^{N} \left( c_j^{\text{re}} + \ii c_j^{\text{im}} \right) z(s)^j.
-%     \label{eq:conformal_poly}
-% \end{equation}
-% Setting \texttt{poly\_order: -1} deactivates the polynomial block ($A_{\text{poly}} \equiv 0$) and omits its parameters from \texttt{ParameterManager} and \texttt{mom2amp summary}.
-%
-% \subsubsection{Piecewise Wave Parameterization}
-% In regions without clear pole dominance (e.g., the low-mass $S$-wave), a wave may be parameterized bin-by-bin (\texttt{type: "piecewise"}):
-% \begin{equation}
-%     S(m_k) = |S_k| \ee^{\ii \phi_k},
-% \end{equation}
-% where $|S_k|$ and $\phi_k$ are independent free parameters in each mass bin $m_k$.
+\subsection{Mass-Dependent Amplitude Parameterizations}
+All resonant and continuum amplitude models—including relativistic Breit--Wigner, Blatt--Weisskopf barrier factors, coupled-channel Flatt\'e, conformal mapping polynomials, piecewise parameterizations, and the coupled-channel $K$-matrix/$P$-vector formalism with complex-plane pole extraction—are documented in detail in Appendix~\ref{app:amp_models}.
 
 \subsection{Statistical Inference: Full-Covariance \texorpdfstring{$\chi^2$}{Chi-squared}, Singular Fallback, and Priors}
 From the Stage~1 BruFit \texttt{MCMCTree}, \texttt{MomentHelper::ComputeMCMCCovariance} reconstructs physical unnormalized moment samples per chain step $j$:
@@ -465,5 +406,206 @@ where $\mathcal{L}$ is the integrated photon-beam luminosity ($\text{den\_factor
 % \end{itemize}
 %
 % By unifying linear-algebra-guided BruFit MCMC moment extraction (\texttt{momentfit}) with declarative, process-isolated C++/ACLiC mass-dependent amplitude fitting (\texttt{mom2amp}), \textsc{Moments2Amplitudes} delivers a reproducible, high-throughput pipeline for precision hadron spectroscopy.
+
+% =========================================================================
+\appendix
+\section{Mass-Dependent Amplitude Parameterizations}
+\label{app:amp_models}
+% =========================================================================
+All resonant and continuum line shapes are implemented in \texttt{m2pw::MassDependentFunction} (\texttt{include/MassDependentFunction.h}) or compiled symbolically via \texttt{python/mom2amp/symbolic.py} into C++17 evaluators.
+
+\subsection{Two-Body Phase-Space Factor and Breakup Momentum}
+For a two-body system with daughter masses $m_1, m_2$ (configured via \texttt{system.daughters}), the breakup momentum $q(m)$ and two-body phase-space factor $\rho_{\text{system}}(m)$ above threshold $m > m_1 + m_2$ ($s = m^2$) are:
+\begin{equation}
+    q(m) = \frac{1}{2m} \sqrt{\left[s - (m_1 + m_2)^2\right] \left[s - (m_1 - m_2)^2\right]}, \qquad \rho_{\text{system}}(m) = \frac{2 q(m)}{m}.
+\end{equation}
+When \texttt{sqrt(rho\_system)} (or \texttt{sqrt(rho\_etapi)}) appears in a YAML wave \texttt{formula}, the amplitude is multiplied by $\sqrt{\rho(m)}$ so that intensities vanish smoothly at the reaction threshold.
+
+\subsection{Relativistic Breit--Wigner}
+For an isolated resonance with pole mass $M_0$, constant width $\Gamma_0$, and coupling $k$, the standard and peak-normalized Breit--Wigner propagators are:
+\begin{equation}
+    F_{\text{BW}}(m; k, M_0, \Gamma_0) = \frac{k}{M_0^2 - s - \ii M_0 \Gamma_0}, \qquad F_{\text{BW}}^{\text{peak}}(m; k, M_0, \Gamma_0) = \frac{k M_0 \Gamma_0}{M_0^2 - s - \ii M_0 \Gamma_0}.
+\end{equation}
+
+\subsection{Centrifugal Blatt--Weisskopf Barrier Factors}
+\label{sec:blatt_weisskopf}
+For decays with orbital angular momentum $L$ and interaction radius $R$ (default $R = 5.0677\text{ GeV}^{-1} \approx 1\text{ fm}$), defining $z = (q R)^2$, the standard Blatt--Weisskopf barrier penetration factors $B_L(q, R)$ (normalized so $B_L^2(z=1) = 1$) are:
+\begin{align}
+    B_0(q, R) &= 1, & B_1(q, R) &= \sqrt{\frac{2z}{1 + z}}, \\
+    B_2(q, R) &= \sqrt{\frac{13z^2}{z^2 + 3z + 9}}, & B_3(q, R) &= \sqrt{\frac{277z^3}{z^3 + 6z^2 + 45z + 225}}, \\
+    B_4(q, R) &= \sqrt{\frac{12746z^4}{z^4 + 10z^3 + 135z^2 + 1575z + 11025}}. &&
+\end{align}
+The mass-dependent dynamic width $\Gamma_L(m)$ is given by:
+\begin{equation}
+    \Gamma_L(m) = \Gamma_0 \left(\frac{M_0}{m}\right) \left(\frac{q(m)}{q(M_0)}\right) \left[\frac{B_L(q(m), R)}{B_L(q(M_0), R)}\right]^2.
+    \label{eq:dynamic_width}
+\end{equation}
+\texttt{EvaluateBarrierBreitWigner} unifies four barrier variants controlled by dynamic vs.\ constant width and peak normalization ($N_0 = M_0 \Gamma_0$ or $1$):
+\begin{equation}
+    F_{\text{BBW}}(m) = \frac{k \, N_0 \, [B_L(q(m), R) / B_L(q(M_0), R)]}{M_0^2 - s - \ii M_0 \Gamma(m)},
+    \label{eq:barrier_bw}
+\end{equation}
+corresponding to \texttt{barrier\_bw\_etapi}, \texttt{peak\_barrier\_bw\_etapi}, \texttt{const\_barrier\_bw\_etapi}, and \texttt{peak\_const\_barrier\_bw\_etapi} (where constant $\Gamma(m) = \Gamma_0$ is suited to broad multi-channel states such as $a_2(1700)$ and $\pi_1(1600)$).
+
+\subsection{Coupled-Channel Flatt\'e Distribution}
+For near-threshold scalar resonances such as $a_0(980)$, \texttt{MassDependentFunction::Flatte} models the coupled $\eta\pi$, $K\bar{K}$, and $\eta'\pi$ channels:
+\begin{equation}
+    F_{\text{Flatt\'e}}(m) = \frac{k}{M_0^2 - s - \ii \left[ g_{\eta\pi}^2 \rho_{\eta\pi}(m) + g_{K\bar{K}}^2 \rho_{K\bar{K}}(m) + g_{\eta'\pi}^2 \rho_{\eta'\pi}(m) \right]}.
+    \label{eq:flatte}
+\end{equation}
+When $g_{K\bar{K}} < 0$ or $g_{\eta'\pi} < 0$ is passed, fixed Crystal Barrel (CBAR) coupling ratios $(g_{\eta\pi}/g_{K\bar{K}})^2 = 1.05$ and $(g_{\eta'\pi}/g_{\eta\pi})^2 = 0.772$ are applied relative to $g_{\eta\pi}^2$.
+
+\subsection{Coherent Multi-Resonance Sums and Custom Formulas}
+Overlapping states in the same partial wave are combined coherently with relative production phases $\phi_r$, including \texttt{two\_breit\_wigner}, \texttt{barrier\_two\_breit\_wigner} (e.g., $a_2(1320) + a_2(1700)$), and \texttt{flatte\_breit\_wigner} (e.g., $a_0(980) + a_0(1450)$). Arbitrary algebraic combinations of built-in or symbolic lineshapes are declared via the YAML \texttt{formula} field, which \texttt{driver.py} compiles into a C++17 evaluator.
+
+\subsection{Conformal Mapping Polynomial Continuum}
+Non-resonant continuum backgrounds can be added coherently via a conformal polynomial of order $N$ (\texttt{poly\_order}). Mapping $s = m^2$ relative to threshold $s_{\min} = m_{\text{th}}^2$ and expansion point $s_0 = m_{\text{exp}}^2$:
+\begin{equation}
+    z(s) = \frac{\sqrt{s - s_{\min}} - \sqrt{s_0 - s_{\min}}}{\sqrt{s - s_{\min}} + \sqrt{s_0 - s_{\min}}}, \qquad A_{\text{poly}}(m) = \sum_{j=0}^{N} \left( c_j^{\text{re}} + \ii c_j^{\text{im}} \right) z(s)^j.
+    \label{eq:conformal_poly}
+\end{equation}
+Setting \texttt{poly\_order: -1} deactivates the polynomial block ($A_{\text{poly}} \equiv 0$) and omits its parameters from \texttt{ParameterManager} and \texttt{mom2amp summary}.
+
+\subsection{COMPASS Non-Resonant Background (\texttt{compass\_bkg})}
+\label{sec:compass_bkg}
+An alternative empirical non-resonant continuum parameterization (enabled via \texttt{non\_resonances.compass\_bkg} and implemented in \texttt{MassDependentFunction::GetCompassBackgroundAmplitude}) models the threshold turn-on and high-mass exponential fall-off with four parameters $(c_{\text{re}}, c_{\text{im}}, b, c_0)$:
+\begin{equation}
+    A_{\text{COMPASS}}(m) = \left(c_{\text{re}} + \ii c_{\text{im}}\right) \left(\frac{m - m_{\text{th}}}{m_{\text{th}}}\right)^{b} \exp\!\left[-c_0\,q^2(m)\right], \qquad m > m_{\text{th}} = m_1 + m_2,
+    \label{eq:compass_bkg}
+\end{equation}
+where $q^2(m) = \left[s - (m_1 + m_2)^2\right]\left[s - (m_1 - m_2)^2\right] / (4s)$ is the squared two-body breakup momentum ($s = m^2$), and $A_{\text{COMPASS}}(m) \equiv 0$ for $m \le m_{\text{th}}$. Here $b$ controls the power-law threshold rise, $c_0$ governs the high-mass Gaussian damping in $q$, and $(c_{\text{re}}, c_{\text{im}})$ is the complex production coupling. When used alongside a wave that includes the \texttt{sqrt(rho\_system)} prefactor, the background amplitude is multiplied by the same $\sqrt{\rho_{\text{system}}(m)}$ phase-space factor before being added coherently to the resonant amplitude.
+
+\subsection{Piecewise Wave Parameterization}
+In regions without clear pole dominance (e.g., the low-mass $S$-wave), a wave may be parameterized bin-by-bin (\texttt{type: "piecewise"}):
+\begin{equation}
+    S(m_k) = |S_k| \ee^{\ii \phi_k},
+\end{equation}
+where $|S_k|$ and $\phi_k$ are independent free parameters in each mass bin $m_k$.
+
+\subsection{Single-Channel \texorpdfstring{$K$}{K}-Matrix and \texorpdfstring{$P$}{P}-Vector Formalism}
+\label{sec:kmatrix_single}
+To motivate the coupled-channel formalism used in our fits, consider first an isolated two-body decay channel ($n_{\text{ch}} = 1$) with invariant mass squared $s = m^2 + \ii\varepsilon$ ($\varepsilon = 10^{-12}\text{ GeV}^2$) and analytic two-body phase space $\rho(s) = 2q(s)/\sqrt{s}$ above threshold.
+
+\subsubsection{Two-Body Unitarity and the $K$-Matrix}
+In two-body elastic scattering, unitarity of the $S$-matrix ($S^\dagger S = 1$, with $S = 1 + 2\ii\,\rho\,T$) requires:
+\begin{equation}
+    \operatorname{Im}\!\left[T^{-1}(s)\right] = -\rho(s) \qquad \Longrightarrow \qquad T(s) = \frac{K(s)}{1 - \ii\,\rho(s)\,K(s)},
+\end{equation}
+where the $K$-matrix $K(s)$ is strictly real on the real axis above threshold. Writing $K(s)$ as a sum of $N_{\text{poles}}$ bare poles with bare masses $M_r$ and barrier-dressed decay couplings $\tilde{g}_r(s) = g_r\,\bar{B}_L(q(s), R)$ automatically guarantees two-body unitarity even when resonances overlap:
+\begin{equation}
+    K(s) = \sum_{r=1}^{N_{\text{poles}}} \frac{\tilde{g}_r^2(s)}{M_r^2 - s}.
+\end{equation}
+For a single pole ($N_{\text{poles}} = 1$), substituting into $T(s)$ reproduces a relativistic Breit--Wigner with mass-dependent width $M_0\Gamma(s) = \tilde{g}^2(s)\,\rho(s)$.
+
+\subsubsection{Production $P$-Vector and Observed Amplitude}
+In photoproduction ($\gamma p \to X\,p$), the final-state meson pair is produced via an initial process (characterized by real production couplings $\beta_r$ and optional relative phases $\phi_r$) and then undergoes the same final-state rescattering described by $K(s)$. Replacing the numerator $K(s)$ by the production vector $P(s)$ yields the single-channel $P$-vector amplitude (AmpForm \texttt{RelativisticPVector} convention):
+\begin{equation}
+    F(s) = \frac{P(s)}{1 - \ii\,\rho(s)\,K(s)}, \qquad
+    P(s) = \sum_{r=1}^{N_{\text{poles}}} \frac{\beta_r\,\ee^{\ii\phi_r}\,\tilde{g}_r(s)}{M_r^2 - s} + B_{\text{dir}}(s)\,\bar{B}_L(q(s), R),
+\end{equation}
+and the observed partial-wave amplitude is obtained by multiplying by the phase-space prefactor and global wave phase:
+\begin{equation}
+    A(m) = \sqrt{\rho_{\text{sys}}(s)}\,F(s)\,\ee^{\ii\phi_{\text{glob}}},
+\end{equation}
+where $\phi_{\text{glob}}$ is shared across $m$-states within the same reflectivity $\epsilon = \pm 1$.
+
+\subsubsection{Asymptotically Normalized Blatt--Weisskopf Barriers}
+AmpForm's \texttt{BlattWeisskopfSquared} is normalized such that $B_L^2(z=1) = 1$ (where $z = (qR)^2$), meaning $B_1^2(z) \to 2$ and $B_2^2(z) \to 13$ as $z \to \infty$. Multiplying raw couplings $g_{r,a}$ directly by AmpForm's $B_L(q_a, R)$ would inflate $P$-wave widths by a factor of $2\times$ and $D$-wave widths by $13\times$. To avoid both this inflation and sub-threshold $q(M_r)$ singularities, we normalize every barrier by its asymptotic limit:
+\begin{equation}
+    \bar{B}_L^2(z) = \frac{B_L^2(z)}{\lim_{z\to\infty} B_L^2(z)} \in [0, 1],
+\end{equation}
+giving explicitly:
+\begin{equation}
+    \bar{B}_0^2(z) = 1, \qquad
+    \bar{B}_1^2(z) = \frac{z}{1 + z}, \qquad
+    \bar{B}_2^2(z) = \frac{z^2}{z^2 + 3z + 9}.
+\end{equation}
+
+\subsection{Coupled-Channel \texorpdfstring{$K$}{K}-Matrix and \texorpdfstring{$P$}{P}-Vector Formalism}
+\label{sec:kmatrix_pvector}
+When resonances couple simultaneously to multiple two-body final states (such as $\eta\pi^0$, $K\bar{K}$, and $\eta'\pi^0$), the scalar equations of Section~\ref{sec:kmatrix_single} generalize directly to $n_{\text{ch}}\times n_{\text{ch}}$ matrices. The framework implements this symbolically in \texttt{python/mom2amp/symbolic.py} (\texttt{build\_kmatrix\_pvector\_expr}), compiled to C++17 evaluators via SymPy and executed inside \texttt{MassDependentFitter}.
+
+\subsubsection{Matrix AmpForm \texttt{RelativisticPVector} Formulation}
+Following the standard AmpForm \texttt{RelativisticPVector} convention, $\vect{F}(s)$ and $\vect{P}(s)$ are $n_{\text{ch}}$-component vectors and $\matr{K}(s), \boldsymbol{\rho}(s)$ are $n_{\text{ch}}\times n_{\text{ch}}$ matrices:
+\begin{equation}
+    \vect{F}(s) = \left[\matr{I} - \ii\,\matr{K}(s)\,\boldsymbol{\rho}(s)\right]^{-1} \vect{P}(s),
+    \label{eq:pvector_master}
+\end{equation}
+with real-symmetric scattering matrix $K_{ab}(s)$ and production vector $P_a(s)$:
+\begin{align}
+    K_{ab}(s) &= \sum_{r=1}^{N_{\text{poles}}} \frac{\tilde{g}_{r,a}(s)\,\tilde{g}_{r,b}(s)}{M_r^2 - s}, \label{eq:kmat_def} \\
+    P_a(s)    &= \sum_{r=1}^{N_{\text{poles}}} \frac{\beta_r\,\ee^{\ii\phi_r}\,\tilde{g}_{r,a}(s)}{M_r^2 - s} + \delta_{a,\text{out}}\,B_{\text{dir}}(s)\,\bar{B}_L(q_{\text{out}}(s), R), \label{eq:pvec_def}
+\end{align}
+where $\tilde{g}_{r,a}(s) = g_{r,a}\,\bar{B}_L(q_a(s), R)$. The observed amplitude in output channel $\text{out} \in \{\eta\pi^0, \eta'\pi^0\}$ is $A_{\text{out}}(m) = \sqrt{\rho_{\text{sys}}(s)}\,F_{\text{out}}(s)\,\ee^{\ii\phi_{\text{glob}}}$. Note the distinction between the \emph{amplitude model} and the \emph{fitted dataset}: in our single-channel $\eta\pi^0$ \emph{fits}, the underlying amplitude is still a coupled-channel $K$-matrix (accounting for $K\bar{K}$ and $\eta'\pi^0$ loop thresholds) with fixed coupling ratios $r_c = g_c/g_{\eta\pi}$; in true coupled-channel \emph{fits} (\texttt{mom2amp.coupled}), multiple final-state datasets ($\eta\pi^0 + \eta'\pi^0$) are fitted simultaneously and $g_{r,\eta'\pi}$ float freely.
+
+In symbolic generation, Eq.~\eqref{eq:pvector_master} is solved via \texttt{LUsolve} rather than explicit symbolic matrix inversion to prevent exponential expression blowup when Chew--Mandelstam logarithms appear in $3 \times 3$ matrices. In the $D$-wave ($a_2(1320) + a_2(1700)$), the reference pole phase is fixed ($\phi_{a_2(1320)} \equiv 0$) while $\phi_{a_2(1700)}$ floats as a shared parameter across $m$-states within each reflectivity.
+
+\subsubsection{Phase-Space Matrix vs.\ Chew--Mandelstam Loop Function}
+Two options are supported for the diagonal loop matrix $\boldsymbol{\rho}(s)$:
+\begin{enumerate}
+    \item \textbf{Plain analytic two-body phase space (\texttt{cm=false}):}
+    \begin{equation}
+        \rho_c(s) = \sqrt{\left(1 - \frac{(m_{1c}+m_{2c})^2}{s}\right)\left(1 - \frac{(m_{1c}-m_{2c})^2}{s}\right)}.
+    \end{equation}
+    Above threshold $\rho_c(s) = 2q_c(s)/\sqrt{s} > 0$; below threshold it continues smoothly into purely imaginary values on the physical sheet.
+    \item \textbf{Closed-form $S$-wave Chew--Mandelstam loop (\texttt{cm=true}):}
+    Setting $\rho_c^{\text{eff}}(s) = -\ii\,\Sigma_c(s)$ converts Eq.~\eqref{eq:pvector_master} to $[\matr{I} - \matr{K}(s)\boldsymbol{\Sigma}(s)]^{-1}\vect{P}(s)$, where the closed-form $L=0$ self-energy satisfies $\operatorname{Im}\Sigma_c(s) = +\rho_c(s)$ above threshold:
+    \begin{equation}
+        \Sigma_c(s) = \frac{1}{\pi}\left[\rho_c(s)\ln\!\left(\frac{\rho_c(s) - \xi_c(s)}{\rho_c(s) + \xi_c(s)}\right) + \xi_c(s)\frac{m_{2c}-m_{1c}}{m_{1c}+m_{2c}}\ln\!\left(\frac{m_{2c}}{m_{1c}}\right)\right],
+    \end{equation}
+    with $\xi_c(s) = 1 - (m_{1c}^2 + m_{2c}^2)/s$ (the second term vanishes identically for equal-mass channels such as $K\bar{K}$).
+\end{enumerate}
+\textbf{Why \texttt{cm=true} is used on $S$-wave and \texttt{cm=false} on $P$/$D$-waves:}
+\begin{itemize}
+    \item The closed-form $\Sigma_c(s)$ is strictly the $L=0$ dispersion integral. For $L=0$ ($a_0(980)$), $\bar{B}_0 \equiv 1$ so the formula is exact, and the dispersive real part $\operatorname{Re}\Sigma_{K\bar{K}}(s)$ is essential because $a_0(980)$ sits directly on the $K\bar{K}$ threshold ($\approx 0.987\text{ GeV}$).
+    \item For $L>0$, multiplying an $L=0$ $\Sigma_c(s)$ by $\bar{B}_L^2(q_c^2 R^2)$ outside the dispersion integral is not a properly subtracted $L$-wave Chew--Mandelstam integral. Meanwhile, $a_2(1320)$, $a_2(1700)$, and $\pi_1(1600)$ lie well above the $\eta\pi^0$ and $K\bar{K}$ thresholds and are suppressed near threshold by $\bar{B}_L^2$. Using \texttt{cm=false} preserves unitarity above threshold, avoids complex logarithm evaluations per mass bin in C++, and keeps generated expressions compact. A rigorous future upgrade for JPAC-style $P$-wave analyticity near the $\eta'\pi^0$ threshold would place the barrier factor inside a subtracted numerical dispersion integral.
+\end{itemize}
+
+\subsubsection{Direct Unitary $P$-Vector Background}
+Instead of adding a conformal polynomial incoherently or outside $[\matr{I}-\ii\matr{K}\boldsymbol{\rho}]^{-1}$, we place an order-$N$ conformal polynomial directly inside the production vector $\vect{P}(s)$ (token \texttt{pvec\_order=N}):
+\begin{equation}
+    B_{\text{dir}}(s) = \sum_{n=0}^{N} \left(c_n^{\text{re}} + \ii c_n^{\text{im}}\right) z(s)^n, \qquad
+    z(s) = \frac{\sqrt{s - s_{\text{thr}}} - \sqrt{s_{\text{exp}} - s_{\text{thr}}}}{\sqrt{s - s_{\text{thr}}} + \sqrt{s_{\text{exp}} - s_{\text{thr}}}}.
+\end{equation}
+Because $B_{\text{dir}}(s)$ is multiplied by the same rescattering matrix $[\matr{I} - \ii\matr{K}\boldsymbol{\rho}]^{-1}$ as the resonance poles, unitarity and Watson's theorem are preserved strictly. Its parameters are named \texttt{re\_0, im\_0, re\_1, im\_1, ...} (avoiding \texttt{\_re\_}/\texttt{\_im\_} substrings that collide with \texttt{MassDependentBaseKey} parsing in C++), and the legacy additive conformal polynomial is disabled via \texttt{non\_resonances: \{ poly\_order: -1 \}}.
+
+\subsubsection{Single-Channel Adaptation, Coupling Ratios, and PDG vs.\ JPAC Priors}
+When fitting $\eta\pi^0$ moments alone, unobserved inelastic couplings ($g_{K\bar{K}}, g_{\eta'\pi}$) are tied to $g_{\eta\pi}$ via fixed ratios $r_c = g_c / g_{\eta\pi}$ (YAML tokens \texttt{r\_KK}, \texttt{r\_etaprimepi}), and the $K$-matrix channel space is filtered to active couplings only (removing forbidden $K\bar{K}$ from $\pi_1(1600)$). Gaussian priors (\texttt{gaussian\_constraints}) keep single-channel fits physically anchored and prevent couplings from collapsing near zero (which creates razor-thin spikes):
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lcccccl}
+\toprule
+Resonance & $L$ & Channels & Fixed ratios & $M$ prior [GeV] & $g_{\eta\pi}$ prior & Notes \\
+\midrule
+$a_0(980)$  & 0 & $\eta\pi, K\bar{K}, \eta'\pi$ & $r_{K\bar{K}}=0.892$ & none & $0.341\pm0.05$ & \texttt{cm=true}; $M_{\text{bare}}\in[0.75,0.96]$ \\
+$a_0(1450)$ & 0 & $\eta\pi, K\bar{K}, \eta'\pi$ & $r_{K\bar{K}}=0.892$ & none & optional & \texttt{cm=true}; optional 2nd $S$ pole \\
+$\pi_1(1600)$ (PDG)  & 1 & $\eta\pi, \eta'\pi$ & $r_{\eta'\pi}=1.60$ & $1.661\pm0.02$ & $0.431\pm0.06$ & $\Gamma\approx257\pm60\text{ MeV}$ \\
+$\pi_1(1600)$ (JPAC) & 1 & $\eta\pi, \eta'\pi$ & $r_{\eta'\pi}=2.15$ & $1.564\pm0.089$ & $0.490\pm0.12$ & \texttt{arXiv:1810.04171}; $\Gamma\approx492\text{ MeV}$ \\
+$a_2(1320)$ & 2 & $\eta\pi, K\bar{K}, \eta'\pi$ & $r_{K\bar{K}}=0.724$, $r_{\eta'\pi}=0.444$ & none & $0.199\pm0.05$ & $\phi\equiv 0$ fixed reference \\
+$a_2(1700)$ & 2 & $\eta\pi, K\bar{K}, \eta'\pi$ & $r_{K\bar{K}}=0.724$, $r_{\eta'\pi}=0.444$ & $1.706\pm0.02$ & $0.756\pm0.08$ & $\Gamma\approx380^{+60}_{-50}\text{ MeV}$ \\
+\bottomrule
+\end{tabular}
+\caption{Summary of active $K$-matrix/$P$-vector single-channel configurations and Gaussian constraints. In the PDG $\pi_1(1600)$ and $a_2(1700)$ configs, positive lower bounds on $g_{\eta\pi}$ ($0.20$ and $0.35$, respectively) prevent collapse to unphysically narrow spikes.}
+\label{tab:kmatrix_configs}
+\end{table}
+
+\subsubsection{Physical Pole Extraction on the Complex \texorpdfstring{$\sqrt{s}$}{sqrt(s)}-Plane}
+Because bare $K$-matrix masses $M_r$ are model-dependent (especially for unsubtracted Chew--Mandelstam $S$-wave loops), physical masses and widths are extracted directly from the poles of the scattering matrix in \texttt{python/mom2amp/poles.py} by solving:
+\begin{equation}
+    \det\!\left[\matr{I} - \matr{K}(s)\,\boldsymbol{\Sigma}^{\text{sheet}}(s)\right] = 0, \qquad \sqrt{s_{\text{pole}}} = M_{\text{pole}} - \frac{\ii}{2}\Gamma_{\text{pole}},
+\end{equation}
+on the nearest unphysical Riemann sheet using a damped Newton solver. In the lower half-plane ($\operatorname{Im}\sqrt{s}<0$), open channels below $M_r$ are analytically continued via $\Sigma_c^{\text{II}} = \Sigma_c^{\text{I}} + 2\ii\rho_c$ for Chew--Mandelstam loops (and continuous $\rho_c$ for plain $\ii\rho_c$). To avoid root-jumping in multi-pole waves when a pole is very narrow, the solver includes a near-axis seed ($\operatorname{Im}\sqrt{s} = -0.015\text{ GeV}$), clamps step sizes to $0.10\text{ GeV}$, and requires the converged root to remain closest to the target pole's bare mass.
+
+For $a_0(980)$ with \texttt{cm=true} and $r_{K\bar{K}}=0.892$, the unsubtracted $\eta\pi$ loop shifts the pole mass upward substantially relative to $M_{\text{bare}}$: for example, at $g_{\eta\pi}=0.341$, $M_{\text{bare}} = 0.893\text{ GeV}$ places the pole precisely at $M_{\text{pole}} = 0.980\text{ GeV}$ and $\Gamma_{\text{pole}} = 79\text{ MeV}$ (matching PDG $0.980\pm0.020\text{ GeV}$, $75\pm25\text{ MeV}$). Both $M_{\text{bare}}$ (with dashed \texttt{Init} line) and $(M_{\text{pole}}, \Gamma_{\text{pole}})$ (with shaded PDG $1\sigma$ bands queried dynamically from the \texttt{particle} package) are plotted versus $-t$ by \texttt{plot\_resonance\_parameters\_vs\_t}.
+
+\subsubsection{Simultaneous Multi-\texorpdfstring{$t$}{t}-Bin Joint and Coupled-Channel Fits}
+Two extensions eliminate per-$t$-bin parameter drift and fixed coupling-ratio assumptions:
+\begin{itemize}
+    \item \textbf{Joint multi-$t$-bin fit (\texttt{mom2amp.joint}):} Minimizes $\chi^2_{\text{joint}} = \sum_{t} \chi^2_t(\boldsymbol{\theta}_{\text{shared}}, \boldsymbol{\theta}_t) + \sum_{p\in\mathcal{P}_{\text{prior}}} ((\theta_p - \mu_p)/\sigma_p)^2$, sharing all pole masses $M_r$ and decay couplings $g_{r,c}$ across all $t$-bins while keeping production parameters ($\beta_r, c_n^{\text{re/im}}, \phi$) $t$-dependent. Shared Gaussian priors are evaluated once.
+    \item \textbf{Coupled-channel fit (\texttt{mom2amp.coupled}):} Extends the joint functor across multiple final states (currently $\eta\pi^0$ in 5 $t$-bins plus preliminary $\eta'\pi^0$ moments in \texttt{t000100}), enforcing $P$-vector universality by sharing $M_r$ and $g_{r,c}$ across all channels and $t$-bins. This frees all $g_{r,\eta'\pi}$ couplings directly against $\eta'\pi^0$ data instead of fixing ratios.
+\end{itemize}
+\textit{Performance note:} Because Minuit2 computes finite-difference gradients across $N_{\text{free}} \sim 240\text{--}396$ parameters and currently evaluates all blocks on every perturbation, single-seed cold-start runs take hours. Planned optimizations include (i) per-block dirty-parameter caching (only re-evaluating block $i$ when one of its local or shared parameters changes, yielding $\sim 5\text{--}6\times$ speedup with zero accuracy loss), (ii) warm-starting from converged single-$t$-bin fits, and (iii) two-stage \texttt{strategy: 0} $\to$ \texttt{strategy: 1} minimization.
 
 \end{document}

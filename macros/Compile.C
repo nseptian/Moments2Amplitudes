@@ -68,6 +68,7 @@ void Compile() {
   };
 
   std::cout << "[Compile.C] Starting sequential ACLiC compilation of " << targets.size() << " libraries..." << std::endl;
+  std::cout << "[Compile.C] Warning: make sure no other mom2amp fit / ROOT workers are running on this repo (concurrent ACLiC builds on src/ will race)." << std::endl;
 
   for (const auto& target : targets) {
     TString fullPath = srcDir + "/" + target;

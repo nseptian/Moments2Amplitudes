@@ -367,6 +367,14 @@ namespace m2pw{
                 } else if (_FuncType == 4) { // Flatte + BW
                     baseReq = 8;
                     nPhases = (include_globalphase && params.size() > 2) ? 2 : 0;
+                } else if (_FuncType == 5) { // Generic CustomFormula (e.g. K-matrix / P-vector)
+                    nPhases = (include_globalphase && params.size() > 1) ? 1 : 0;
+                    const int polyBlockSizeTmp = (_PolyOrder >= 0) ? (2 + 2 * (_PolyOrder + 1)) : 0;
+                    const int compassBkgTmp = _hasCompassBkg ? 4 : 0;
+                    const int tailSize = polyBlockSizeTmp + compassBkgTmp + nPhases;
+                    if (static_cast<int>(params.size()) > tailSize) {
+                        baseReq = static_cast<int>(params.size()) - tailSize;
+                    }
                 }
 
                 const int polyBlockSize = (_PolyOrder >= 0) ? (2 + 2 * (_PolyOrder + 1)) : 0;

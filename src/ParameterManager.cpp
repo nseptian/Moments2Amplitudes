@@ -694,6 +694,15 @@ namespace m2pw {
                 for (const auto& wc : wConfigs) {
                     if (fitter.GetFunctionIndexForWave(wc.waveName) == funcIndex && !wc.parameterNames.empty()) {
                         paramTypes = wc.parameterNames;
+                        const int polyOrder = getPolyOrder(funcIndex);
+                        if (polyOrder >= 0) {
+                            paramTypes.push_back("m_threshold");
+                            paramTypes.push_back("m_expansion");
+                            for (int i = 0; i <= polyOrder; ++i) {
+                                paramTypes.push_back(Form("re_%d", i));
+                                paramTypes.push_back(Form("im_%d", i));
+                            }
+                        }
                         appendCompassBkgParams(paramTypes, funcIndex);
                         return paramTypes;
                     }

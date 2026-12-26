@@ -39,9 +39,12 @@ mplhep = ">=0.3.50"
 # --- Feature py312 (Default: Python 3.12 matching BruFit & ROOT 6.36) ---
 [feature.py312.dependencies]
 python = ">=3.12,<3.13"
+sympy = ">=1.12"
+rich = ">=13.0"
 
 [feature.py312.pypi-dependencies]
 moments2amplitudes = { path = ".", editable = true }
+ampform = ">=0.15"
 
 [feature.py312.activation]
 scripts = ["scripts/pixi_activate_py312.sh"]

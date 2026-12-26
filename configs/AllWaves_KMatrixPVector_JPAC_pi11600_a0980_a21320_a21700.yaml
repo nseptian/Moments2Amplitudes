@@ -1,0 +1,211 @@
+# Fit configuration following the JPAC coupled-channel pi1(1600) analysis:
+#   A. Rodas et al. (JPAC), PRL 122, 041602 (2019) [arXiv:1810.04171]
+#
+# Key JPAC pi1(1600) features:
+#   - Single exotic P-wave (1-+) pole explaining both eta pi and eta' pi
+#     (no separate pi1(1400) pole).
+#   - Pole position: M = 1.564 +/- 0.024 +/- 0.086 GeV,
+#                    Gamma = 0.492 +/- 0.054 +/- 0.102 GeV.
+#   - 2-channel (eta pi, eta' pi) P-wave K-matrix (no forbidden KK channel),
+#     L=1 normalized Blatt-Weisskopf barrier.
+#   - Coupling scale from M=1.564, Gamma=0.492, BR(eta'pi)/BR(etapi)=3:
+#       g_etapi = 0.490,  r_etaprimepi = g_etaprimepi / g_etapi = 2.150.
+#   - S-wave a0(980): 3-ch Chew-Mandelstam K-matrix/P-vector (BESIII ratios)
+#     with order-2 direct production background inside P_etapi(s).
+#   - D-wave a2(1320)+a2(1700): 2-pole K-matrix/P-vector (PDG ratios),
+#     a2(1320) phase anchored at 0, phase_a2_1700 shared per reflectivity.
+
+project:
+  name: "AllWaves_KMatrixPVector_JPAC_pi11600_a0980_a21320_a21700"
+  tag: "allwaves_kmatrix_jpac_pi11600_a0980_a21320_a21700"
+  description: "JPAC pi1(1600) (M=1.564, Gamma=0.492, r_etaprimepi=2.15) + S-wave a0(980) CM DirectBG + D-wave a2(1320)+a2(1700)"
+
+system:
+  name: "EtaPi0"
+  mass_variable: "Mpi0eta"
+  t_variable: "t"
+  daughters:
+    - name: "Eta"
+    - name: "Pi0"
+
+dataset:
+  moments_dir: "/d/grid17/septian/EtaPi0Analysis/run/MomentFit_m080200_FixedCov_Lmax4_InitValueScale1.0_step0.8"
+  tbins: ["t010020", "t020032", "t032050", "t050075", "t075100"]
+  results_filename: "ResultsBruMcmcFixedCovariance.root"
+  bin_prefix: "Mpi0eta"
+  var_bin_prefix: ""
+  mass_bins:
+    min: 0.86
+    max: 1.94
+    step: 0.04
+  use_covariance: true
+
+chi2:
+  included_L: [0, 1, 2, 3, 4]
+  max_l: 4
+
+waves:
+  - l: 0
+    name: "S-wave"
+    type: "mass_dependent"
+    formula: "sqrt(rho_system) * kmatrix_pvector(a0_980, r_KK=0.892, r_etaprimepi=0.587, pvec_order=2) * exp(i * phase)"
+    parameters:
+      - "Mass_a0_980"
+      - "beta_a0_980"
+      - "g_a0_980_etapi"
+      - "re_0"
+      - "im_0"
+      - "re_1"
+      - "im_1"
+      - "re_2"
+      - "im_2"
+      - "phase"
+    non_resonances:
+      poly_order: -1
+    resonances:
+      - name: "a0_980"
+        mass: 0.990
+        mass_fixed: false
+        mass_limits: [0.90, 1.15]
+        g_etapi: 0.341
+        g_etapi_fixed: false
+        g_etapi_limits: [0.05, 1.5]
+        gaussian_constraints:
+          g_etapi: [0.341, 0.05]
+        phase: 0.0
+        phase_fixed: false
+        shared_phase: true
+    init:
+      strategy: "random"
+      coupling:
+        strategy: "random"
+        min: -100.0
+        max: 100.0
+      phase:
+        strategy: "random"
+        fixed: false
+      poly_scale: 10.0
+      poly_growth: 1.0
+
+  - l: 1
+    name: "P-wave"
+    type: "mass_dependent"
+    formula: "sqrt(rho_system) * kmatrix_pvector(pi1_1600, L=1, cm=false, r_etaprimepi=2.150, pvec_order=1) * exp(i * phase)"
+    parameters:
+      - "Mass_pi1_1600"
+      - "beta_pi1_1600"
+      - "g_pi1_1600_etapi"
+      - "re_0"
+      - "im_0"
+      - "re_1"
+      - "im_1"
+      - "phase"
+    non_resonances:
+      poly_order: -1
+    resonances:
+      - name: "pi1_1600"
+        mass: 1.564                 # JPAC PRL 122, 041602 (arXiv:1810.04171)
+        mass_fixed: false
+        mass_limits: [1.40, 1.85]
+        g_etapi: 0.490              # Matches M=1.564, Gamma=0.492, BR(eta'pi)/BR(etapi)=3
+        g_etapi_fixed: false
+        g_etapi_limits: [-2.0, 2.0]
+        gaussian_constraints:
+          mass: [1.564, 0.089]      # Combined stat+sys uncertainty: sqrt(0.024^2 + 0.086^2)
+          g_etapi: [0.490, 0.12]
+        phase: 0.0
+        phase_fixed: false
+        shared_phase: true
+    init:
+      strategy: "random"
+      coupling:
+        strategy: "random"
+        min: -80.0
+        max: 80.0
+      phase:
+        strategy: "random"
+        fixed: false
+      poly_scale: 10.0
+      poly_growth: 1.0
+
+  - l: 2
+    name: "D-wave"
+    type: "mass_dependent"
+    formula: "sqrt(rho_system) * kmatrix_pvector(a2_1320, a2_1700, L=2, cm=false, r_KK=0.724, r_etaprimepi=0.444, pvec_order=1)"
+    parameters:
+      - "Mass_a2_1320"
+      - "beta_a2_1320"
+      - "g_a2_1320_etapi"
+      - "Mass_a2_1700"
+      - "beta_a2_1700"
+      - "g_a2_1700_etapi"
+      - "re_0"
+      - "im_0"
+      - "re_1"
+      - "im_1"
+      - "phase_a2_1700"
+    non_resonances:
+      poly_order: -1
+    resonances:
+      - name: "a2_1320"
+        mass: 1.318
+        mass_fixed: false
+        mass_limits: [1.20, 1.45]
+        g_etapi: 0.199
+        g_etapi_fixed: false
+        g_etapi_limits: [0.05, 2.0]
+        gaussian_constraints:
+          g_etapi: [0.199, 0.05]
+        phase: 0.0
+        phase_fixed: true
+        shared_phase: true
+      - name: "a2_1700"
+        mass: 1.706
+        mass_fixed: false
+        mass_limits: [1.55, 1.85]
+        g_etapi: 0.756
+        g_etapi_fixed: false
+        g_etapi_limits: [0.35, 1.5]
+        gaussian_constraints:
+          mass: [1.706, 0.02]
+          g_etapi: [0.756, 0.08]
+        phase: 0.0
+        phase_fixed: false
+        shared_phase: true
+    init:
+      strategy: "random"
+      coupling:
+        strategy: "random"
+        min: -80.0
+        max: 80.0
+      phase:
+        strategy: "random"
+        fixed: false
+      poly_scale: 10.0
+      poly_growth: 1.0
+
+minimizer:
+  algorithm: "Minuit2"
+  strategy: 1
+  tolerance: 1.0e-3
+  max_calls: 1000000
+  print_level: 0
+
+multi_start:
+  enabled: true
+  n_starts: 100
+  skip_existing: true
+  n_threads: 20
+  n_tbin_workers: 5
+  output_dir: "logs_AllWaves_KMatrixPVector_JPAC_pi11600_a0980_a21320_a21700"
+  plateau_delta_chi2: 0.1
+  seed_offset: 1
+
+plotting:
+  enabled: true
+  style: "default"
+  moments_vs_t: true
+  moments_vs_t_sharey: false
+  amplitudes_vs_t: true
+  amplitudes_vs_t_sharey: false
+  distributions: true

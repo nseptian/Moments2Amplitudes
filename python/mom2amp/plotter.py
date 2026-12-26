@@ -2294,7 +2294,8 @@ def evaluate_wave_components(
         (w for w in (getattr(config, "waves", []) or []) if w.type == WaveType.MASS_DEPENDENT and w.l == l_val),
         None,
     )
-    if wave_cfg is None or wave_cfg.model in (ModelType.CUSTOM, ModelType.POLYNOMIAL):
+    is_kmatrix_wave = bool(wave_cfg and wave_cfg.formula and "kmatrix_pvector" in wave_cfg.formula.lower())
+    if wave_cfg is None or wave_cfg.model == ModelType.POLYNOMIAL or (wave_cfg.model == ModelType.CUSTOM and not is_kmatrix_wave):
         return None
 
     poly_order = int(getattr(wave_cfg, "poly_order", -1))
@@ -2482,6 +2483,123 @@ def evaluate_wave_components(
         lbl_bw = _format_resonance_display_name(resonances[1].name) if len(resonances) >= 2 else "Breit-Wigner"
         comp_amps.append((f"{lbl_fl} Flatté", amp_fl))
         comp_amps.append((f"{lbl_bw} BW", amp_bw))
+
+    elif wave_cfg.formula and "kmatrix_pvector" in wave_cfg.formula.lower():
+        import re as _re
+        from . import symbolic as _sym
+
+        formula_str = wave_cfg.formula
+        km_m = _re.search(r'(?P<fn>kmatrix_pvector(?:_split_kk)?)\s*\((?P<poles>[^)]*)\)', formula_str)
+        if not km_m:
+            return None
+        split_kk = "split_kk" in km_m.group("fn")
+        raw_args = [p.strip() for p in km_m.group("poles").split(",") if p.strip()]
+        pole_names: List[str] = []
+        km_l = 0
+        km_r = 5.0677
+        km_cm = True
+        km_ratios: Dict[str, float] = {}
+        km_pvec_order = -1
+        km_pvec_mthr: Optional[float] = None
+        km_pvec_mexp = 1.20
+        for tok in raw_args:
+            low_tok = tok.lower()
+            if low_tok.startswith("l="):
+                km_l = int(tok.split("=", 1)[1].strip())
+            elif low_tok.startswith("r="):
+                km_r = float(tok.split("=", 1)[1].strip())
+            elif low_tok.startswith("chew_mandelstam=") or low_tok.startswith("cm="):
+                km_cm = tok.split("=", 1)[1].strip().lower() in ("1", "true", "yes", "on")
+            elif low_tok.startswith("pvec_order="):
+                km_pvec_order = int(tok.split("=", 1)[1].strip())
+            elif low_tok.startswith("pvec_mthr="):
+                km_pvec_mthr = float(tok.split("=", 1)[1].strip())
+            elif low_tok.startswith("pvec_mexp="):
+                km_pvec_mexp = float(tok.split("=", 1)[1].strip())
+            elif low_tok.startswith("r_") and "=" in tok:
+                ch_key, val_s = tok.split("=", 1)
+                km_ratios[ch_key[2:].strip()] = float(val_s.strip())
+            else:
+                pole_names.append(tok)
+        w_params = list(wave_cfg.parameters or [])
+        phase_m = _re.search(r'exp\(\s*i\s*\*\s*([A-Za-z0-9_]+)\s*\)', formula_str)
+        phase_var = phase_m.group(1) if phase_m else None
+        pole_phase_names: Optional[List[Optional[str]]] = None
+        if len(pole_names) > 1:
+            cands_ph = [f"phase_{pn}" if f"phase_{pn}" in w_params else None for pn in pole_names]
+            if any(cands_ph):
+                pole_phase_names = cands_ph
+                phase_var = None
+
+        all_ch = _sym.a0_980_channels(split_kk=split_kk)
+        declared_chs = set(km_ratios.keys())
+        for p_tok in w_params:
+            if p_tok.startswith("g_"):
+                for pn in pole_names:
+                    pref_g = f"g_{pn}_"
+                    if p_tok.startswith(pref_g):
+                        declared_chs.add(p_tok[len(pref_g):])
+        km_channels = [ch for ch in all_ch if ch.name in declared_chs] if declared_chs else all_ch
+
+        if len(pole_names) == 1:
+            wave_name = pole_names[0]
+        else:
+            p0 = pole_names[0]
+            pfx = p0.split("_", 1)[0] + "_" if "_" in p0 else ""
+            wave_name = p0 + "_" + "_".join(
+                pn[len(pfx):] if (pfx and pn.startswith(pfx)) else pn for pn in pole_names[1:]
+            )
+        poly_wave_name = wave_name
+
+        # Lookup each parameter value from params_dict
+        p_vals: List[Any] = []
+        for p_name in w_params:
+            if p_name.startswith("Mass_") or p_name.startswith("g_"):
+                val = _p([f"MD_shared_{wave_name}_{p_name}"])
+            elif p_name == "phase" or p_name.startswith("phase_"):
+                val = _p([
+                    f"MD_shared{refl_char}_{wave_name}_globalphase",
+                    f"MD_{wave_name}_globalphase",
+                    f"MD_{refl_char}_{l_val}_{m_val}_{wave_name}_{p_name}",
+                ], default=0.0)
+            else:
+                val = _p([f"MD_{refl_char}_{l_val}_{m_val}_{wave_name}_{p_name}"])
+            if val is None:
+                return None
+            p_vals.append(val)
+
+        km_expr = _sym.build_kmatrix_pvector_expr(
+            channels=km_channels,
+            pole_names=pole_names,
+            angular_momentum=km_l,
+            meson_radius=km_r,
+            use_chew_mandelstam=km_cm,
+            phase_name=phase_var,
+            pole_phase_names=pole_phase_names,
+            channel_coupling_ratios=km_ratios or None,
+            pvec_poly_order=km_pvec_order,
+            pvec_m_threshold=km_pvec_mthr,
+            pvec_m_expansion=km_pvec_mexp,
+            include_phase_space_prefactor=False,
+        )
+        fn_km = _sym.make_numpy_evaluator(km_expr, w_params, mass_name="mass")
+        # Linear decomposition of F = [I - i*K*rho]^{-1} P into individual pole & direct-BG components
+        def _eval_with_mask(active_pole: Optional[str], keep_bg: bool) -> np.ndarray:
+            masked: List[Any] = []
+            for p_name, val in zip(w_params, p_vals):
+                if p_name.startswith("beta_"):
+                    pn = p_name[5:]
+                    masked.append(val if (active_pole == pn) else 0.0)
+                elif p_name.startswith("re_") or p_name.startswith("im_"):
+                    masked.append(val if keep_bg else 0.0)
+                else:
+                    masked.append(val)
+            return kin_prefix * fn_km(m_grid, *masked)
+
+        for pn in pole_names:
+            comp_amps.append((_format_resonance_display_name(pn), _eval_with_mask(pn, False)))
+        if km_pvec_order >= 0:
+            comp_amps.append((f"P-vec BG (Order {km_pvec_order})", _eval_with_mask(None, True)))
 
     if has_poly and poly_wave_name:
         m_th = _p([f"MD_{refl_char}_{l_val}_{m_val}_{poly_wave_name}_m_threshold"], default=0.683)
@@ -5068,8 +5186,24 @@ def _build_resonance_param_metadata(
     label = format_mcmc_parameter_label(pname, short=False)
     role_order = (6, 9, 999, pname)
 
-    m_mass = re.search(r"_Mass(Flatte|BW|[0-9]*)$", pname)
-    m_width = re.search(r"_Width(BW|[0-9]*)$", pname)
+    m_mass = re.search(r"_Mass(Flatte|BW|[0-9]*|_[A-Za-z0-9_]+)$", pname)
+    m_width = re.search(r"_Width(BW|[0-9]*|_[A-Za-z0-9_]+)$", pname)
+    # For multi-pole K-matrix names (e.g. MD_shared_a2_1320_1700_Mass_a2_1700 or _g_a2_1700_etapi),
+    # resolve the specific pole resonance object from the trailing pole suffix.
+    km_pole_m = re.search(r"_(?:Mass|Width|beta|g)_([A-Za-z0-9]+_[A-Za-z0-9]+)(?:_[A-Za-z0-9]+)?$", pname)
+    if km_pole_m and waves:
+        pole_hint = km_pole_m.group(1)
+        for w_obj in waves:
+            for r_idx_i, r_obj in enumerate(getattr(w_obj, "resonances", []) or []):
+                if r_obj.name == pole_hint:
+                    matched_res = r_obj
+                    matched_res_idx = r_idx_i
+                    res_key = matched_res.name
+                    res_disp = _format_resonance_display_name(res_key)
+                    res_tex_inner = res_disp[1:-1] if (res_disp.startswith("$") and res_disp.endswith("$")) else res_disp
+                    break
+            if matched_res is not None and matched_res.name == pole_hint:
+                break
     if m_mass:
         role = "mass"
         unit = r"$\mathrm{GeV}/c^2$"
@@ -5078,7 +5212,15 @@ def _build_resonance_param_metadata(
         if matched_res is not None:
             init_val = getattr(matched_res, "mass", None)
             limits = getattr(matched_res, "mass_limits", None)
-            label = _safe_mathtext_label(f"$M({res_tex_inner})$", pname)
+            is_kmat = any(
+                getattr(w_o, "formula", None) and "kmatrix_pvector" in str(w_o.formula).lower()
+                and any(r_o.name == matched_res.name for r_o in (getattr(w_o, "resonances", []) or []))
+                for w_o in (waves or [])
+            )
+            if is_kmat:
+                label = _safe_mathtext_label(rf"$M_{{\mathrm{{bare}}}}({res_tex_inner})$", pname)
+            else:
+                label = _safe_mathtext_label(f"$M({res_tex_inner})$", pname)
         else:
             label = _safe_mathtext_label(f"$M{idx_sub}$", pname)
         role_order = (0, 0, int(idx_s) if idx_s.isdigit() else (matched_res_idx or 0), pname)
@@ -5096,7 +5238,7 @@ def _build_resonance_param_metadata(
         role_order = (1, 0, int(idx_s) if idx_s.isdigit() else (matched_res_idx or 0), pname)
     elif "_g_" in pname or pname.endswith("_g"):
         role = "coupling_g"
-        g_match = re.search(r"g_([a-zA-Z0-9]+)$", pname)
+        g_match = re.search(r"g_(?:[A-Za-z0-9]+_[A-Za-z0-9]+_)?([a-zA-Z0-9]+)$", pname)
         ch = g_match.group(1) if g_match else ""
         ch_low = ch.lower()
         if matched_res is not None:
@@ -5236,7 +5378,7 @@ def _plot_single_param_vs_t(
                 zorder=6,
             )
 
-    # Config / PDG initial value reference line (for shape parameters)
+    # Config initial value reference line (for bare shape parameters)
     init_val = entry.get("init_val")
     if init_val is not None and entry["role"] in ("mass", "width", "coupling_g"):
         ax.axhline(
@@ -5245,10 +5387,41 @@ def _plot_single_param_vs_t(
             linestyle="--",
             linewidth=1.15,
             alpha=0.80,
-            label=f"Init / PDG ({init_val:.4g})",
+            label=f"Init ({init_val:.4g})",
             zorder=1,
         )
         all_y_vals.append(init_val)
+
+    # PDG reference value + 1-sigma shaded band (for physical pole mass / pole width)
+    pdg_val = entry.get("pdg_val")
+    if pdg_val is not None and entry["role"] in ("pole_mass", "pole_width"):
+        pdg_lo = float(entry.get("pdg_lo", 0.0) or 0.0)
+        pdg_hi = float(entry.get("pdg_hi", 0.0) or 0.0)
+        pdg_lbl = (
+            f"PDG ({pdg_val:.4g} +{pdg_hi:.2g}/-{pdg_lo:.2g})"
+            if abs(pdg_hi - pdg_lo) > 1e-6
+            else (f"PDG ({pdg_val:.4g} ± {pdg_lo:.2g})" if pdg_lo > 0 else f"PDG ({pdg_val:.4g})")
+        )
+        ax.axhline(
+            pdg_val,
+            color="#7B3294",
+            linestyle="--",
+            linewidth=1.25,
+            alpha=0.90,
+            label=pdg_lbl,
+            zorder=1,
+        )
+        if pdg_lo > 0 or pdg_hi > 0:
+            ax.axhspan(
+                pdg_val - pdg_lo,
+                pdg_val + pdg_hi,
+                color="#7B3294",
+                alpha=0.14,
+                zorder=0,
+            )
+            all_y_vals.extend([pdg_val - pdg_lo, pdg_val + pdg_hi])
+        else:
+            all_y_vals.append(pdg_val)
 
     # Show configured parameter limit line ONLY if a fitted point lies near/on that limit
     limits = entry.get("limits")
@@ -5430,6 +5603,141 @@ def plot_resonance_parameters_vs_t(
     if not param_entries:
         return generated
 
+    # 0. For K-matrix / P-vector waves, extract physical pole mass & width per t-bin
+    #    and compare against PDG values from the `particle` package.
+    def _resolve_pdg_mass_width(rname: str) -> Optional[Dict[str, float]]:
+        try:
+            from particle import Particle
+        except Exception:
+            return None
+        candidates = [rname]
+        m_pat = re.match(r"^([a-zA-Z]+)(\d+)_(\d+)$", rname)
+        if m_pat:
+            fam, spin, m_mev = m_pat.groups()
+            candidates.insert(0, f"{fam}({spin})({m_mev})0")
+            candidates.append(f"{fam}({spin})({m_mev})+")
+        for cand in candidates:
+            try:
+                p_obj = Particle.from_name(cand)
+                if p_obj.mass is None:
+                    continue
+                return {
+                    "mass": float(p_obj.mass) * 1e-3,
+                    "mass_lo": float(p_obj.mass_lower or 0.0) * 1e-3,
+                    "mass_hi": float(p_obj.mass_upper or 0.0) * 1e-3,
+                    "width": float(p_obj.width) * 1e-3 if p_obj.width is not None else None,
+                    "width_lo": float(p_obj.width_lower or 0.0) * 1e-3,
+                    "width_hi": float(p_obj.width_upper or 0.0) * 1e-3,
+                }
+            except Exception:
+                continue
+        return None
+
+    try:
+        from .coupled import _parse_kmatrix_spec
+        from .poles import find_kmatrix_pole
+
+        for w_obj in (config.waves or []):
+            if not w_obj.formula or "kmatrix_pvector" not in str(w_obj.formula).lower():
+                continue
+            spec = _parse_kmatrix_spec(w_obj.formula, list(w_obj.parameters or []))
+            wn = spec["wave_name"]
+            ref_ch = spec["channels"][0].name
+            for r_idx_i, pn in enumerate(spec["pole_names"]):
+                t_c_p, t_hw_p, t_lbl_p = [], [], []
+                m_vals, w_vals = [], []
+                for idx, t_name in enumerate(sorted_tbins):
+                    nom_p = t_data[t_name].get("nominal_params", {})
+                    masses_map: Dict[str, float] = {}
+                    coupl_map: Dict[str, float] = {}
+                    missing = False
+                    for p2 in spec["pole_names"]:
+                        mk = f"MD_shared_{wn}_Mass_{p2}"
+                        gk = f"MD_shared_{wn}_g_{p2}_{ref_ch}"
+                        if mk not in nom_p or gk not in nom_p:
+                            missing = True
+                            break
+                        masses_map[p2] = float(nom_p[mk])
+                        coupl_map[p2] = float(nom_p[gk])
+                    if missing:
+                        continue
+                    w_pole, res = find_kmatrix_pole(
+                        channels=spec["channels"],
+                        pole_names=spec["pole_names"],
+                        target_pole=pn,
+                        masses=masses_map,
+                        couplings_etapi=coupl_map,
+                        ratios=spec["ratios"],
+                        L=spec["angular_momentum"],
+                        R=spec["meson_radius"],
+                        use_cm=spec["use_chew_mandelstam"],
+                    )
+                    if w_pole is None or res > 1e-4 or w_pole.imag >= 0.0:
+                        continue
+                    t_c_p.append(t_centers_all[idx])
+                    t_hw_p.append(t_hw_all[idx])
+                    t_lbl_p.append(t_labels_all[idx])
+                    m_vals.append(float(w_pole.real))
+                    w_vals.append(float(-2.0 * w_pole.imag))
+
+                if not m_vals:
+                    continue
+                res_disp = _format_resonance_display_name(pn)
+                res_tex_inner = res_disp[1:-1] if (res_disp.startswith("$") and res_disp.endswith("$")) else res_disp
+                pdg_info = _resolve_pdg_mass_width(pn)
+                zeros = [0.0] * len(m_vals)
+                nones = [None] * len(m_vals)
+                param_entries.append({
+                    "name": f"pole_mass_{pn}",
+                    "res_key": pn,
+                    "res_display": res_disp,
+                    "role": "pole_mass",
+                    "unit": r"$\mathrm{GeV}/c^2$",
+                    "label": _safe_mathtext_label(rf"$M_{{\mathrm{{pole}}}}({res_tex_inner})$", f"M_pole({pn})"),
+                    "init_val": None,
+                    "limits": None,
+                    "pdg_val": pdg_info["mass"] if pdg_info else None,
+                    "pdg_lo": pdg_info["mass_lo"] if pdg_info else 0.0,
+                    "pdg_hi": pdg_info["mass_hi"] if pdg_info else 0.0,
+                    "sort_key": (0, 1, r_idx_i, f"pole_mass_{pn}"),
+                    "t_centers": t_c_p,
+                    "t_half_widths": t_hw_p,
+                    "t_labels": t_lbl_p,
+                    "has_numeric_t": has_numeric_t,
+                    "nom_vals": m_vals,
+                    "nom_errs": zeros,
+                    "has_mcmc": False,
+                    "mcmc_meds": nones,
+                    "mcmc_lo_errs": nones,
+                    "mcmc_hi_errs": nones,
+                })
+                param_entries.append({
+                    "name": f"pole_width_{pn}",
+                    "res_key": pn,
+                    "res_display": res_disp,
+                    "role": "pole_width",
+                    "unit": r"$\mathrm{GeV}/c^2$",
+                    "label": _safe_mathtext_label(rf"$\Gamma_{{\mathrm{{pole}}}}({res_tex_inner})$", f"Gamma_pole({pn})"),
+                    "init_val": None,
+                    "limits": None,
+                    "pdg_val": pdg_info["width"] if (pdg_info and pdg_info.get("width") is not None) else None,
+                    "pdg_lo": pdg_info["width_lo"] if pdg_info else 0.0,
+                    "pdg_hi": pdg_info["width_hi"] if pdg_info else 0.0,
+                    "sort_key": (1, 1, r_idx_i, f"pole_width_{pn}"),
+                    "t_centers": t_c_p,
+                    "t_half_widths": t_hw_p,
+                    "t_labels": t_lbl_p,
+                    "has_numeric_t": has_numeric_t,
+                    "nom_vals": w_vals,
+                    "nom_errs": zeros,
+                    "has_mcmc": False,
+                    "mcmc_meds": nones,
+                    "mcmc_lo_errs": nones,
+                    "mcmc_hi_errs": nones,
+                })
+    except Exception:
+        pass
+
     # 1. Individual plot per fitted parameter vs -t
     proj_name = config.project.name if config.project else "PartialWaveFit"
     for entry in param_entries:
@@ -5479,7 +5787,7 @@ def plot_resonance_parameters_vs_t(
 
     # 2. Combined overview of all fitted resonance shape & global phase parameters vs -t
     shape_phase_entries = [
-        e for e in param_entries if e["role"] in ("mass", "width", "coupling_g", "phase")
+        e for e in param_entries if e["role"] in ("mass", "pole_mass", "width", "pole_width", "coupling_g", "phase")
     ]
     if not shape_phase_entries:
         shape_phase_entries = param_entries
@@ -7273,72 +7581,90 @@ def plot_tbins_parallel(
 
     effective_style = style or (getattr(config.plotting, "style", "default") if getattr(config, "plotting", None) else "default")
 
+    from common.ui import create_progress_bar, print_header, print_table
+
     mode_label = "MCMC Posterior Distributions" if only_distributions else (
         "Propagated Amplitude Plots" if only_propagated else "Publication Plots"
     )
-    print(f"\n=======================================================")
-    print(f" Moments2Amplitudes {mode_label} Across t-Bins")
-    print(f" Project:      {config.project.name}")
-    print(f" t-Bins ({len(tbins_list)}): {', '.join(tbins_list)}")
-    if effective_style and effective_style.lower() not in ("default", "none", "matplotlib", "standard"):
-        print(f" Style:        {effective_style} (mplhep)")
-    else:
-        print(f" Style:        default (standard matplotlib)")
-    print(f" Parallel:     {max_workers} worker processes")
-    print(f"=======================================================\n")
+    style_desc = (
+        f"{effective_style} (mplhep)"
+        if effective_style and effective_style.lower() not in ("default", "none", "matplotlib", "standard")
+        else "default (matplotlib)"
+    )
+    print_header(
+        f"Moments2Amplitudes {mode_label}",
+        subtitle="\n".join([
+            f"Project:       {config.project.name}",
+            f"t-Bins ({len(tbins_list)}):    {', '.join(tbins_list)}",
+            f"Style:         {style_desc}",
+            f"Formats:       {', '.join(formats)}",
+            f"Parallel:      {max_workers} worker processes",
+            f"Output Dir:    {run_dir or config.multi_start.output_dir or 'runs'}",
+        ]),
+        style="blue",
+    )
 
     results_by_tbin: Dict[str, Dict[str, Any]] = {}
     futures = {}
 
-    with ProcessPoolExecutor(max_workers=max_workers) as executor:
-        for t_name in tbins_list:
-            f = executor.submit(
-                _plot_single_tbin_worker,
-                config,
-                t_name,
-                run_dir,
-                formats,
-                only_propagated,
-                only_distributions,
-                only_amplitudes,
-                effective_style,
-            )
-            futures[f] = t_name
+    with create_progress_bar("Plotting", total=len(tbins_list)) as (prog, task_id):
+        with ProcessPoolExecutor(max_workers=max_workers) as executor:
+            for t_name in tbins_list:
+                f = executor.submit(
+                    _plot_single_tbin_worker,
+                    config,
+                    t_name,
+                    run_dir,
+                    formats,
+                    only_propagated,
+                    only_distributions,
+                    only_amplitudes,
+                    effective_style,
+                )
+                futures[f] = t_name
 
-        for f in as_completed(futures):
-            t_name = futures[f]
-            try:
-                t_ret, success, n_plots, msg = f.result()
-                results_by_tbin[t_ret] = {
-                    "success": success,
-                    "num_plots": n_plots,
-                    "message": msg,
-                }
-                status_tag = "[OK]" if success else "[WARNING]"
-                print(f"{status_tag} [{t_name}]: {msg}")
-            except Exception as e:
-                print(f"[ERROR] [{t_name}] Worker crashed: {e}")
-                results_by_tbin[t_name] = {
-                    "success": False,
-                    "num_plots": 0,
-                    "message": str(e),
-                }
+            for f in as_completed(futures):
+                t_name = futures[f]
+                try:
+                    t_ret, success, n_plots, msg = f.result()
+                    results_by_tbin[t_ret] = {
+                        "success": success,
+                        "num_plots": n_plots,
+                        "message": msg,
+                    }
+                    if prog is not None and task_id is not None:
+                        badge = "[bold green]✓[/bold green]" if success else "[bold yellow]⚠[/bold yellow]"
+                        prog.update(task_id, advance=1, info=f"{badge} {t_name} ({n_plots} plots)")
+                    else:
+                        status_tag = "[OK]" if success else "[WARNING]"
+                        print(f"{status_tag} [{t_name}]: {msg}")
+                except Exception as e:
+                    if prog is not None and task_id is not None:
+                        prog.update(task_id, advance=1, info=f"[bold red]✗ {t_name}[/bold red]")
+                    else:
+                        print(f"[ERROR] [{t_name}] Worker crashed: {e}")
+                    results_by_tbin[t_name] = {
+                        "success": False,
+                        "num_plots": 0,
+                        "message": str(e),
+                    }
 
     total_plots = sum(r.get("num_plots", 0) for r in results_by_tbin.values())
     all_success = any(r.get("success", False) for r in results_by_tbin.values())
 
-    print(f"\n=========================================================================================")
-    print(f" Parallel Plotting Summary ({len(tbins_list)} t-bins)")
-    print(f"=========================================================================================")
-    print(f" {'t-bin':<10} {'Status':<16} {'Plots Generated'}")
-    print(f" -----------------------------------------------------------------------------------------")
+    summary_rows = []
     for t_name in tbins_list:
         r = results_by_tbin.get(t_name, {})
-        status_str = "SUCCESS" if r.get("success", False) else "FAILED/SKIPPED"
-        n_p = r.get("num_plots", 0)
-        print(f" {t_name:<10} {status_str:<16} {n_p}")
-    print(f"=========================================================================================\n")
-    print(f"[SUCCESS] Generated {total_plots} plot files across {len(tbins_list)} t-bins in parallel.")
+        ok = r.get("success", False)
+        status_str = "[bold green]✓ SUCCESS[/bold green]" if ok else "[bold yellow]⚠ SKIPPED[/bold yellow]"
+        summary_rows.append((t_name, status_str, str(r.get("num_plots", 0))))
+    print_table(
+        f"Parallel Plotting Summary ({len(tbins_list)} t-bins | {total_plots} total plots)",
+        ["t-bin", "Status", "Plots Generated"],
+        summary_rows,
+        col_styles=["bold cyan", None, None],
+        justify=["left", "center", "right"],
+    )
 
     # Generate multi-t-bin moment evolution plots across all t-bins
     plot_mom_t = getattr(config.plotting, "moments_vs_t", True) if getattr(config, "plotting", None) else True
