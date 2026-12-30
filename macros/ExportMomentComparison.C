@@ -92,7 +92,7 @@ void ExportMomentComparison(
             continue;
         }
 
-        TTree* chi2Tree = (TTree*)f_fit->Get("chi2");
+        TTree* chi2Tree = dynamic_cast<TTree*>(f_fit->Get("chi2"));
         double chi2Val = 0.0;
         int statusVal = 0;
         bool isValidVal = true;
@@ -126,7 +126,7 @@ void ExportMomentComparison(
             continue;
         }
 
-        TTree* resTree = (TTree*)f_fit->Get("result");
+        TTree* resTree = dynamic_cast<TTree*>(f_fit->Get("result"));
         if (!resTree) {
             f_fit->Close();
             delete f_fit;

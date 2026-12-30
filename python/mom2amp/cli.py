@@ -329,18 +329,28 @@ def cmd_plot(args: argparse.Namespace) -> int:
     tbins = cfg.dataset.get_t_bins()
 
     from .export_joint import detect_fit_mode, export_joint_or_coupled_to_nominal
-    if detect_fit_mode(config_path) in ("joint", "coupled"):
+    fit_mode = detect_fit_mode(config_path)
+    if fit_mode in ("joint", "coupled"):
         export_joint_or_coupled_to_nominal(
             config_path,
             run_dir=getattr(args, "run_dir", None) or getattr(args, "output_dir", None),
         )
 
+    base_run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
+    if fit_mode == "coupled":
+        _base = Path(base_run_dir or cfg.multi_start.output_dir or f"logs_{cfg.project.name}")
+        if not _base.is_absolute():
+            _base = Path.cwd() / _base
+        primary_ch_name = getattr(cfg.system, "channel", None) or "etapi"
+        primary_run_dir = str(_base / primary_ch_name)
+    else:
+        primary_run_dir = base_run_dir
+
     if getattr(args, "moments_vs_t", False):
-        run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
         res_plots = plot_moments_across_tbins(
             cfg,
             tbins=tbins,
-            run_dir=run_dir,
+            run_dir=primary_run_dir,
             formats=formats,
             style=getattr(args, "style", None),
             sharey=getattr(args, "moments_vs_t_sharey", False),
@@ -349,11 +359,10 @@ def cmd_plot(args: argparse.Namespace) -> int:
         return 0 if res_plots else 1
 
     if getattr(args, "amplitudes_vs_t", False):
-        run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
         res_plots = plot_amplitudes_across_tbins(
             cfg,
             tbins=tbins,
-            run_dir=run_dir,
+            run_dir=primary_run_dir,
             formats=formats,
             style=getattr(args, "style", None),
             sharey=getattr(args, "amplitudes_vs_t_sharey", False),
@@ -362,11 +371,10 @@ def cmd_plot(args: argparse.Namespace) -> int:
         return 0 if res_plots else 1
 
     if getattr(args, "chi2_landscape", False) or getattr(args, "multistart_landscape", False):
-        run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
         res_plots = generate_multistart_landscape_all_tbins_plot(
             cfg,
             tbins=tbins,
-            run_dir=run_dir,
+            run_dir=base_run_dir,
             formats=formats,
             style=getattr(args, "style", None),
             bins=getattr(args, "chi2_bins", None),
@@ -375,7 +383,7 @@ def cmd_plot(args: argparse.Namespace) -> int:
             print(f"[SUCCESS] Generated multi-start Chi2 landscape plot across {len(tbins)} t-bins: {res_plots[0]}")
             return 0
         else:
-            parent_out = Path(run_dir) if run_dir else Path(cfg.multi_start.output_dir if cfg.multi_start.output_dir else "runs")
+            parent_out = Path(base_run_dir) if base_run_dir else Path(cfg.multi_start.output_dir if cfg.multi_start.output_dir else "runs")
             print(f"[WARNING] No multi-start fit starts found to plot in {parent_out}")
             return 1
 
@@ -388,7 +396,7 @@ def cmd_plot(args: argparse.Namespace) -> int:
         res = plot_tbins_parallel(
             cfg,
             tbins=tbins,
-            run_dir=getattr(args, "run_dir", None) or getattr(args, "output_dir", None),
+            run_dir=primary_run_dir,
             formats=formats,
             max_workers=max_workers,
             only_propagated=only_prop,
@@ -398,17 +406,122 @@ def cmd_plot(args: argparse.Namespace) -> int:
 
         # Automatically generate multi-start Chi2 landscape across all t-bins if starts exist and not filtered
         if not (only_prop or only_dist or only_amp):
-            run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
             res_plots = generate_multistart_landscape_all_tbins_plot(
                 cfg,
                 tbins=tbins,
-                run_dir=run_dir,
+                run_dir=base_run_dir,
                 formats=formats,
                 style=getattr(args, "style", None),
                 bins=getattr(args, "chi2_bins", None),
             )
             if res_plots:
                 print(f"[OK] Saved multi-start Chi2 landscape across all {len(tbins)} t-bins to: {res_plots[0]}")
+
+        # For coupled-channel fits, also plot moments & amplitudes for every extra channel (e.g. etaprimepi)
+        if detect_fit_mode(config_path) == "coupled":
+            import yaml
+            from .schema import SystemParticleConfig
+
+            raw_cc = yaml.safe_load(config_path.read_text()) or {}
+            base_out = Path(
+                getattr(args, "run_dir", None)
+                or getattr(args, "output_dir", None)
+                or cfg.multi_start.output_dir
+                or f"logs_{cfg.project.name}"
+            )
+            if not base_out.is_absolute():
+                base_out = Path.cwd() / base_out
+            for ec in (raw_cc.get("extra_channels") or []):
+                ch_name = str(ec.get("name") or "")
+                ch_tbins = list(ec.get("tbins") or [])
+                if not ch_name or not ch_tbins:
+                    continue
+                cfg_ec = copy.deepcopy(cfg)
+                cfg_ec.system.channel = ch_name
+                cfg_ec.system.name = ch_name
+                d_raw = ec.get("daughters") or []
+                if len(d_raw) == 2:
+                    cfg_ec.system.daughters = [
+                        SystemParticleConfig(
+                            name=str(d["name"] if isinstance(d, dict) else d),
+                            mass=(float(d["mass"]) if isinstance(d, dict) and d.get("mass") is not None else None),
+                        )
+                        for d in d_raw
+                    ]
+                cfg_ec.dataset.moments_dir = str(ec["moments_dir"])
+                cfg_ec.dataset.results_filename = str(ec.get("results_filename", cfg.dataset.results_filename))
+                cfg_ec.dataset.bin_prefix = str(ec.get("bin_prefix", cfg.dataset.bin_prefix))
+                cfg_ec.dataset.var_bin_prefix = str(ec.get("var_bin_prefix", cfg.dataset.var_bin_prefix))
+                cfg_ec.dataset.t_bins = ch_tbins
+                cfg_ec.dataset.t_bin = ch_tbins[0]
+                cfg_ec.dataset.use_covariance = bool(ec.get("use_covariance", cfg.dataset.use_covariance))
+                mb = ec.get("mass_bins") or {}
+                if "min" in mb:
+                    cfg_ec.dataset.mass_bins.min = float(mb["min"])
+                if "max" in mb:
+                    cfg_ec.dataset.mass_bins.max = float(mb["max"])
+                if "step" in mb:
+                    cfg_ec.dataset.mass_bins.step = float(mb["step"])
+                if "included_L" in ec:
+                    cfg_ec.chi2.included_L = list(ec["included_L"])
+                if "max_l" in ec:
+                    cfg_ec.chi2.max_l = int(ec["max_l"])
+                raw_pvec = ec.get("pvec_order_by_l") or {}
+                pvec_map = {int(k): int(v) for k, v in raw_pvec.items()} if isinstance(raw_pvec, dict) else {}
+                if "pvec_order" in ec and not pvec_map:
+                    default_po = int(ec["pvec_order"])
+                    pvec_map = {l_k: default_po for l_k in (0, 1, 2, 3, 4)}
+                if pvec_map:
+                    import re as _re
+                    for w_ec in cfg_ec.waves:
+                        if int(w_ec.l) in pvec_map:
+                            po_val = pvec_map[int(w_ec.l)]
+                            if w_ec.formula:
+                                w_ec.formula = _re.sub(r'pvec_order\s*=\s*-?\d+', f'pvec_order={po_val}', w_ec.formula)
+                            w_ec.parameters = [
+                                pn for pn in (w_ec.parameters or [])
+                                if not ((pn.startswith("re_") or pn.startswith("im_"))
+                                        and pn.rsplit("_", 1)[-1].isdigit()
+                                        and int(pn.rsplit("_", 1)[-1]) > po_val)
+                            ]
+
+                ch_root = base_out / ch_name
+                if len(ch_tbins) == 1:
+                    cfg_ec.dataset.t_bin = ch_tbins[0]
+                    ec_rundir = get_run_directory(cfg_ec, str(ch_root))
+                    if ec_rundir.nominal_best_root.is_file():
+                        ec_res = run_all_diagnostics_and_plots(
+                            cfg_ec,
+                            ec_rundir,
+                            formats=formats,
+                            only_propagated=only_prop,
+                            only_distributions=only_dist,
+                            only_amplitudes=only_amp,
+                        )
+                        print(f"[OK] [{ch_name}/{ch_tbins[0]}] Generated {len(ec_res['plots'])} plot files in: {ec_rundir.plots_dir}")
+                    if not (only_prop or only_dist):
+                        ec_amp_t = plot_amplitudes_across_tbins(
+                            cfg_ec,
+                            tbins=ch_tbins,
+                            run_dir=str(ch_root),
+                            formats=formats,
+                            style=getattr(args, "style", None),
+                            sharey=getattr(args, "amplitudes_vs_t_sharey", False),
+                            allow_single_tbin=True,
+                        )
+                        if ec_amp_t:
+                            print(f"[OK] [{ch_name}] Generated {len(ec_amp_t)} spd/amplitudes summary plot files in: {ch_root / 'plots' / 'amplitudes_vs_t'}")
+                else:
+                    plot_tbins_parallel(
+                        cfg_ec,
+                        tbins=ch_tbins,
+                        run_dir=str(ch_root),
+                        formats=formats,
+                        max_workers=max_workers,
+                        only_propagated=only_prop,
+                        only_distributions=only_dist,
+                        only_amplitudes=only_amp,
+                    )
 
         return 0 if (res.get("success", False) or res.get("total_plots", 0) > 0) else 1
 

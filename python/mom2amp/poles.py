@@ -76,6 +76,7 @@ def _eval_kmatrix_det(
     R: float,
     use_cm: bool,
     flip_mask: Sequence[bool],
+    pole_ratios: Optional[Dict[str, Dict[str, float]]] = None,
 ) -> complex:
     """Evaluate det[I - i*K(s)*rho^{sheet}(s)] at sqrt(s) = w_complex."""
     s = w_complex * w_complex
@@ -110,10 +111,15 @@ def _eval_kmatrix_det(
         if abs(denom) < 1e-18:
             return complex(1e30, 0.0)
         g_ref = couplings_etapi[pn]
-        g_vec = [
-            (ratios[ch.name] * g_ref if (ch.name in ratios and ch.name != ref_ch) else g_ref) * barriers[a]
-            for a, ch in enumerate(channels)
-        ]
+        g_vec = []
+        for a, ch in enumerate(channels):
+            ratio_val: Optional[float] = None
+            if ch.name != ref_ch:
+                if pole_ratios and pn in pole_ratios and ch.name in pole_ratios[pn]:
+                    ratio_val = pole_ratios[pn][ch.name]
+                elif ch.name in ratios:
+                    ratio_val = ratios[ch.name]
+            g_vec.append((ratio_val * g_ref if ratio_val is not None else g_ref) * barriers[a])
         for a in range(n_ch):
             for b in range(n_ch):
                 k_mat[a, b] += (g_vec[a] * g_vec[b]) / denom
@@ -139,6 +145,7 @@ def find_kmatrix_pole(
     init_w: Optional[complex] = None,
     max_iter: int = 80,
     tol: float = 1e-11,
+    pole_ratios: Optional[Dict[str, Dict[str, float]]] = None,
 ) -> Tuple[Optional[complex], float]:
     """
     Solve det[I - K(s)*Sigma^{sheet}(s)] = 0 for sqrt(s_pole) = M - i*Gamma/2.
@@ -151,7 +158,9 @@ def find_kmatrix_pole(
         flip_mask = [(ch.m1 + ch.m2) < m0 for ch in channels]
 
     def f(w: complex) -> complex:
-        return _eval_kmatrix_det(w, channels, pole_names, masses, couplings_etapi, ratios, L, R, use_cm, flip_mask)
+        return _eval_kmatrix_det(
+            w, channels, pole_names, masses, couplings_etapi, ratios, L, R, use_cm, flip_mask, pole_ratios=pole_ratios
+        )
 
     # Try starting guesses near the bare mass in the lower half-plane (including very narrow poles)
     starts = [init_w] if init_w is not None else [
@@ -287,6 +296,7 @@ def extract_and_plot_poles(
                     masses=masses,
                     couplings_etapi=couplings,
                     ratios=spec["ratios"],
+                    pole_ratios=spec.get("pole_ratios"),
                     L=spec["angular_momentum"],
                     R=spec["meson_radius"],
                     use_cm=spec["use_chew_mandelstam"],

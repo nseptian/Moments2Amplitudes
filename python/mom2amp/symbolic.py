@@ -366,6 +366,34 @@ def build_flatte_bw_expr(
     return fl + bw
 
 
+def parse_kmatrix_ratios(
+    raw_ratio_items: Sequence[tuple],
+    pole_names: Sequence[str],
+) -> tuple:
+    """
+    Split parsed ``r_<key>=<val>`` tokens into:
+      - ``shared_ratios``: ``{ch_name: ratio}`` (applies to all poles unless overridden)
+      - ``pole_ratios``:   ``{pole_name: {ch_name: ratio}}`` (per-pole override via ``r_<ch>_<pole>=<val>``)
+    """
+    shared: Dict[str, float] = {}
+    per_pole: Dict[str, Dict[str, float]] = {}
+    sorted_poles = sorted(pole_names, key=len, reverse=True)
+    for key_after_r, val in raw_ratio_items:
+        matched_pole = None
+        matched_ch = None
+        for pn in sorted_poles:
+            suffix = f"_{pn}"
+            if key_after_r.endswith(suffix) and len(key_after_r) > len(suffix):
+                matched_pole = pn
+                matched_ch = key_after_r[: -len(suffix)]
+                break
+        if matched_pole is not None and matched_ch:
+            per_pole.setdefault(matched_pole, {})[matched_ch] = float(val)
+        else:
+            shared[key_after_r] = float(val)
+    return shared, per_pole
+
+
 def build_kmatrix_pvector_expr(
     channels: Sequence[ChannelSpec],
     pole_names: Sequence[str],
@@ -378,6 +406,7 @@ def build_kmatrix_pvector_expr(
     phase_name: Optional[str] = None,
     pole_phase_names: Optional[Sequence[Optional[str]]] = None,
     channel_coupling_ratios: Optional[Dict[str, float]] = None,
+    pole_channel_coupling_ratios: Optional[Dict[str, Dict[str, float]]] = None,
     pvec_poly_order: int = -1,
     pvec_m_threshold: Optional[float] = None,
     pvec_m_expansion: float = 1.20,
@@ -457,8 +486,18 @@ def build_kmatrix_pvector_expr(
         ref_ch = channels[output_channel_index].name
         g_vec = []
         for a, ch in enumerate(channels):
-            if channel_coupling_ratios and ch.name in channel_coupling_ratios and ch.name != ref_ch:
-                g_sym = sp.Float(channel_coupling_ratios[ch.name]) * sp.Symbol(f"g_{rname}_{ref_ch}", real=True)
+            ratio_val: Optional[float] = None
+            if ch.name != ref_ch:
+                if (
+                    pole_channel_coupling_ratios
+                    and rname in pole_channel_coupling_ratios
+                    and ch.name in pole_channel_coupling_ratios[rname]
+                ):
+                    ratio_val = pole_channel_coupling_ratios[rname][ch.name]
+                elif channel_coupling_ratios and ch.name in channel_coupling_ratios:
+                    ratio_val = channel_coupling_ratios[ch.name]
+            if ratio_val is not None:
+                g_sym = sp.Float(ratio_val) * sp.Symbol(f"g_{rname}_{ref_ch}", real=True)
             else:
                 g_sym = sp.Symbol(f"g_{rname}_{ch.name}", real=True)
             g_vec.append(g_sym * barriers[a])

@@ -100,10 +100,10 @@ waves:
         mass_limits: [1.50, 1.80]
         g_etapi: 0.431
         g_etapi_fixed: false
-        g_etapi_limits: [0.20, 1.5]
+        g_etapi_limits: [0.25, 1.20]
         gaussian_constraints:
           mass: [1.661, 0.02]
-          g_etapi: [0.431, 0.06]
+          g_etapi: [0.431, 0.015]
         phase: 0.0
         phase_fixed: false
         shared_phase: true
@@ -156,10 +156,10 @@ waves:
         mass_limits: [1.55, 1.85]
         g_etapi: 0.756
         g_etapi_fixed: false
-        g_etapi_limits: [0.35, 1.5]
+        g_etapi_limits: [0.30, 1.50]
         gaussian_constraints:
-          mass: [1.706, 0.02]
-          g_etapi: [0.756, 0.08]
+          mass: [1.706, 0.012]
+          g_etapi: [0.756, 0.04]
         phase: 0.0
         phase_fixed: false
         shared_phase: true
@@ -184,9 +184,9 @@ minimizer:
 
 multi_start:
   enabled: true
-  n_starts: 10
+  n_starts: 240
   skip_existing: false
-  n_threads: 10
+  n_threads: 120
   n_tbin_workers: 1
   output_dir: "logs_Joint_AllWaves_KMatrixPVector_DirectBG_a0980_pi11600_a21320_a21700"
   plateau_delta_chi2: 0.1

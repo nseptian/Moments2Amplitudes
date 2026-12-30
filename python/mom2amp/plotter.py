@@ -1740,6 +1740,48 @@ def resolve_unnormalized_moments_file(
                 if matches:
                     return matches[0]
 
+        # Fallback: synthesize UnnormalizedMoments_vs_Mass.root in .cache from ResultsBruMcmcFixedCovariance.root
+        if rundir is not None:
+            cached_unnorm = rundir.root / ".cache" / "UnnormalizedMoments_vs_Mass.root"
+            if cached_unnorm.is_file() and cached_unnorm.stat().st_size > 100:
+                return cached_unnorm
+            mom_dir_use = (resolved_dir / target_t) if (target_t and (resolved_dir / target_t).is_dir()) else resolved_dir
+            mb = getattr(config.dataset, "mass_bins", None)
+            if mb is not None and mom_dir_use.is_dir():
+                try:
+                    import ROOT
+                    repo_root = Path(os.environ.get("MOMS2AMPS", str(Path(__file__).resolve().parent.parent.parent)))
+                    ROOT.gInterpreter.AddIncludePath(str(repo_root / "include"))
+                    ROOT.gInterpreter.Declare('#include "MassDependentMoments.h"')
+                    masses = [round(float(mb.min) + i * float(mb.step), 4) for i in range(int(round((float(mb.max) - float(mb.min)) / float(mb.step))) + 1)]
+                    v_masses = ROOT.std.vector("double")(masses)
+                    bin_pref = getattr(config.dataset, "bin_prefix", "Mpi0eta")
+                    var_pref = getattr(config.dataset, "var_bin_prefix", "")
+                    res_fname = getattr(config.dataset, "results_filename", "ResultsBruMcmcFixedCovariance.root")
+                    mdm = ROOT.MassDependentMoments(v_masses, str(mom_dir_use), res_fname, bin_pref, var_pref, "MCMCTree", "Yld_Moments", "weight")
+                    max_l = int(getattr(getattr(config, "chi2", None), "max_l", 4) or 4)
+                    cached_unnorm.parent.mkdir(parents=True, exist_ok=True)
+                    fout = ROOT.TFile.Open(str(cached_unnorm), "RECREATE")
+                    if fout and not fout.IsZombie():
+                        for alpha in (0, 1, 2):
+                            for L in range(0, max_l + 1):
+                                for M in range(0, L + 1):
+                                    if alpha == 2 and M == 0:
+                                        continue
+                                    mn = f"H_{alpha}_{L}_{M}"
+                                    gr = ROOT.TGraphErrors(len(masses))
+                                    gr.SetName(f"gr_unnormalized_moments_{alpha}_{L}_{M}_vs_mass")
+                                    for idx_m, mv in enumerate(masses):
+                                        mh = mdm.GetMoments(mv)
+                                        gr.SetPoint(idx_m, mv, float(mh.GetUnnormalizedVal(mn)))
+                                        gr.SetPointError(idx_m, 0.0, float(mh.GetUnnormalizedError(mn)))
+                                    gr.Write()
+                        fout.Close()
+                    if cached_unnorm.is_file() and cached_unnorm.stat().st_size > 100:
+                        return cached_unnorm
+                except Exception:
+                    pass
+
     return None
 
 
@@ -2498,7 +2540,7 @@ def evaluate_wave_components(
         km_l = 0
         km_r = 5.0677
         km_cm = True
-        km_ratios: Dict[str, float] = {}
+        raw_ratio_items: List[tuple] = []
         km_pvec_order = -1
         km_pvec_mthr: Optional[float] = None
         km_pvec_mexp = 1.20
@@ -2518,9 +2560,10 @@ def evaluate_wave_components(
                 km_pvec_mexp = float(tok.split("=", 1)[1].strip())
             elif low_tok.startswith("r_") and "=" in tok:
                 ch_key, val_s = tok.split("=", 1)
-                km_ratios[ch_key[2:].strip()] = float(val_s.strip())
+                raw_ratio_items.append((ch_key[2:].strip(), float(val_s.strip())))
             else:
                 pole_names.append(tok)
+        km_ratios, km_pole_ratios = _sym.parse_kmatrix_ratios(raw_ratio_items, pole_names)
         w_params = list(wave_cfg.parameters or [])
         phase_m = _re.search(r'exp\(\s*i\s*\*\s*([A-Za-z0-9_]+)\s*\)', formula_str)
         phase_var = phase_m.group(1) if phase_m else None
@@ -2533,6 +2576,8 @@ def evaluate_wave_components(
 
         all_ch = _sym.a0_980_channels(split_kk=split_kk)
         declared_chs = set(km_ratios.keys())
+        for _pr_map in km_pole_ratios.values():
+            declared_chs.update(_pr_map.keys())
         for p_tok in w_params:
             if p_tok.startswith("g_"):
                 for pn in pole_names:
@@ -2568,15 +2613,20 @@ def evaluate_wave_components(
                 return None
             p_vals.append(val)
 
+        out_ch_name = getattr(config.system, "channel", None) or "etapi"
+        out_ch_idx = next((i for i, ch in enumerate(km_channels) if ch.name == out_ch_name), 0)
+
         km_expr = _sym.build_kmatrix_pvector_expr(
             channels=km_channels,
             pole_names=pole_names,
+            output_channel_index=out_ch_idx,
             angular_momentum=km_l,
             meson_radius=km_r,
             use_chew_mandelstam=km_cm,
             phase_name=phase_var,
             pole_phase_names=pole_phase_names,
             channel_coupling_ratios=km_ratios or None,
+            pole_channel_coupling_ratios=km_pole_ratios or None,
             pvec_poly_order=km_pvec_order,
             pvec_m_threshold=km_pvec_mthr,
             pvec_m_expansion=km_pvec_mexp,
@@ -4641,7 +4691,7 @@ def plot_moments_across_tbins(
         return generated
 
     tbins_list = tbins if tbins is not None else config.dataset.get_t_bins()
-    if not tbins_list or len(tbins_list) < 2:
+    if not tbins_list or (len(tbins_list) < 2 and not allow_single_tbin):
         return generated
 
     effective_style = style or (getattr(config.plotting, "style", "default") if getattr(config, "plotting", None) else "default")
@@ -4656,12 +4706,12 @@ def plot_moments_across_tbins(
         out_dir = Path(output_dir)
     else:
         base_dir = None
-        if getattr(config, "multi_start", None) and getattr(config.multi_start, "output_dir", None):
-            cand = Path(config.multi_start.output_dir)
+        if run_dir:
+            cand = Path(run_dir)
             if cand.is_dir():
                 base_dir = cand
-        if base_dir is None and run_dir:
-            cand = Path(run_dir)
+        if base_dir is None and getattr(config, "multi_start", None) and getattr(config.multi_start, "output_dir", None):
+            cand = Path(config.multi_start.output_dir)
             if cand.is_dir():
                 base_dir = cand
         if base_dir is None:
@@ -5121,6 +5171,7 @@ def _build_resonance_param_metadata(
     matched_res = None
     matched_res_idx: Optional[int] = None
     matched_wave_l: Optional[int] = None
+    matched_is_kmatrix: bool = False
 
     for w in waves:
         w_type = str(getattr(getattr(w, "type", ""), "value", getattr(w, "type", ""))).lower()
@@ -5165,10 +5216,12 @@ def _build_resonance_param_metadata(
                 if matched_res is not None:
                     break
         else:
+            w_formula = str(getattr(w, "formula", "") or "").lower()
             for r in resonances:
                 if r.name and r.name in pname:
                     matched_res = r
                     matched_wave_l = getattr(w, "l", None)
+                    matched_is_kmatrix = ("kmatrix" in w_formula) or ("kmatrix" in w_model)
                     break
             if matched_res is not None:
                 break
@@ -5265,7 +5318,10 @@ def _build_resonance_param_metadata(
         refl_match = re.search(r"shared([ab])_", pname)
         refl_sym = "^{(+)}" if refl_match and refl_match.group(1) == "a" else ("^{(-)}" if refl_match and refl_match.group(1) == "b" else "")
         refl_rank = 0 if (refl_match and refl_match.group(1) == "a") else (1 if (refl_match and refl_match.group(1) == "b") else 2)
-        if matched_res is not None:
+        if matched_is_kmatrix and "globalphase" in pname and matched_wave_l is not None:
+            wave_lbl = {0: "S", 1: "P", 2: "D", 3: "F"}.get(int(matched_wave_l), f"L={matched_wave_l}")
+            label = _safe_mathtext_label(f"$\\phi{refl_sym}({wave_lbl}\\mathrm{{-wave}})$", pname)
+        elif matched_res is not None:
             label = _safe_mathtext_label(f"$\\phi{refl_sym}({res_tex_inner})$", pname)
         else:
             label = format_mcmc_parameter_label(pname, short=False)
@@ -5668,6 +5724,7 @@ def plot_resonance_parameters_vs_t(
                         masses=masses_map,
                         couplings_etapi=coupl_map,
                         ratios=spec["ratios"],
+                        pole_ratios=spec.get("pole_ratios"),
                         L=spec["angular_momentum"],
                         R=spec["meson_radius"],
                         use_cm=spec["use_chew_mandelstam"],
@@ -5843,7 +5900,7 @@ def plot_spd_total_intensity_vs_t(
          and fractional shares of total intensity vs -t.
     """
     generated: List[Path] = []
-    if len(sorted_tbins) < 2 or not magnitudes:
+    if not sorted_tbins or not magnitudes:
         return generated
 
     try:
@@ -6587,6 +6644,7 @@ def plot_amplitudes_across_tbins(
     formats: Tuple[str, ...] = ("png", "pdf"),
     style: Optional[str] = None,
     sharey: bool = False,
+    allow_single_tbin: bool = False,
 ) -> List[Path]:
     """
     Plot fitted partial wave amplitudes, phases, and total intensity across all t-bins
@@ -6616,7 +6674,7 @@ def plot_amplitudes_across_tbins(
         return generated
 
     tbins_list = tbins if tbins is not None else config.dataset.get_t_bins()
-    if not tbins_list or len(tbins_list) < 2:
+    if not tbins_list or (len(tbins_list) < 2 and not allow_single_tbin):
         return generated
 
     effective_style = style or (getattr(config.plotting, "style", "default") if getattr(config, "plotting", None) else "default")
@@ -6631,12 +6689,12 @@ def plot_amplitudes_across_tbins(
         out_dir = Path(output_dir)
     else:
         base_dir = None
-        if getattr(config, "multi_start", None) and getattr(config.multi_start, "output_dir", None):
-            cand = Path(config.multi_start.output_dir)
+        if run_dir:
+            cand = Path(run_dir)
             if cand.is_dir():
                 base_dir = cand
-        if base_dir is None and run_dir:
-            cand = Path(run_dir)
+        if base_dir is None and getattr(config, "multi_start", None) and getattr(config.multi_start, "output_dir", None):
+            cand = Path(config.multi_start.output_dir)
             if cand.is_dir():
                 base_dir = cand
         if base_dir is None:

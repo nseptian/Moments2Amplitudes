@@ -367,7 +367,7 @@ def translate_formula_to_cpp(
         km_l = 0
         km_r = 5.0677
         km_cm = True
-        km_ratios: Dict[str, float] = {}
+        raw_ratio_items: List[tuple] = []
         km_pvec_order = -1
         km_pvec_mthr: Optional[float] = None
         km_pvec_mexp = 1.20
@@ -387,9 +387,10 @@ def translate_formula_to_cpp(
                 km_pvec_mexp = float(tok.split("=", 1)[1].strip())
             elif low_tok.startswith("r_") and "=" in tok:
                 ch_key, val_s = tok.split("=", 1)
-                km_ratios[ch_key[2:].strip()] = float(val_s.strip())
+                raw_ratio_items.append((ch_key[2:].strip(), float(val_s.strip())))
             else:
                 pole_names.append(tok)
+        km_ratios, km_pole_ratios = _sym.parse_kmatrix_ratios(raw_ratio_items, pole_names)
         phase_m = re.search(r'exp\(\s*i\s*\*\s*([A-Za-z0-9_]+)\s*\)', formula)
         phase_var = phase_m.group(1) if phase_m else None
         pole_phase_names: Optional[List[Optional[str]]] = None
@@ -401,6 +402,8 @@ def translate_formula_to_cpp(
         all_channels = _sym.a0_980_channels(split_kk=split_kk)
         # Filter channels to those actually declared via g_<pole>_<ch> in wave parameters or fixed r_<ch> ratios
         declared_chs = set(km_ratios.keys())
+        for _pr_map in km_pole_ratios.values():
+            declared_chs.update(_pr_map.keys())
         for p_tok in parameters:
             if p_tok.startswith("g_"):
                 for pn in pole_names:
@@ -430,6 +433,7 @@ def translate_formula_to_cpp(
             phase_var,
             tuple(pole_phase_names) if pole_phase_names else None,
             tuple(sorted(km_ratios.items())),
+            tuple((pn, tuple(sorted(m.items()))) for pn, m in sorted(km_pole_ratios.items())),
             km_pvec_order,
             km_pvec_mthr,
             km_pvec_mexp,
@@ -447,6 +451,7 @@ def translate_formula_to_cpp(
                     phase_name=phase_var,
                     pole_phase_names=pole_phase_names,
                     channel_coupling_ratios=km_ratios or None,
+                    pole_channel_coupling_ratios=km_pole_ratios or None,
                     pvec_poly_order=km_pvec_order,
                     pvec_m_threshold=km_pvec_mthr,
                     pvec_m_expansion=km_pvec_mexp,

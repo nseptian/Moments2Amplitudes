@@ -5,6 +5,7 @@
 # independent per channel & t-bin.
 
 fit_mode: "coupled"
+init_from_joint: "logs_Joint_AllWaves_KMatrixPVector_DirectBG_a0980_pi11600_a21320_a21700"
 
 project:
   name: "CoupledChannel_EtaPi0_EtaPrimePi0_DirectBG_a0980_pi11600_a21320_a21700"
@@ -48,8 +49,12 @@ extra_channels:
       step: 0.10
     included_L: [0, 1, 2, 3, 4]
     max_l: 4
-    use_covariance: true
+    use_covariance: false
     scale: 1.0
+    pvec_order_by_l:
+      0: 1
+      1: 1
+      2: 1
 
 chi2:
   included_L: [0, 1, 2, 3, 4]
@@ -83,12 +88,10 @@ waves:
         g_etapi_fixed: false
         g_etapi_limits: [0.05, 1.5]
         g_etaprimepi: 0.20
-        g_etaprimepi_fixed: false
-        g_etaprimepi_limits: [0.0, 1.5]
+        g_etaprimepi_fixed: true
         gaussian_constraints:
           mass: [0.923, 0.02]
           g_etapi: [0.341, 0.05]
-          g_etaprimepi: [0.20, 0.15]   # eta'pi0 starts at 1.35 GeV (weak sensitivity to a0(980))
         phase: 0.0
         phase_fixed: false
         shared_phase: true
@@ -127,13 +130,13 @@ waves:
         mass_limits: [1.50, 1.80]
         g_etapi: 0.431
         g_etapi_fixed: false
-        g_etapi_limits: [0.20, 1.5]
+        g_etapi_limits: [0.25, 1.20]
         g_etaprimepi: 0.69
         g_etaprimepi_fixed: false
         g_etaprimepi_limits: [-2.0, 2.0]
         gaussian_constraints:
           mass: [1.661, 0.02]
-          g_etapi: [0.431, 0.06]
+          g_etapi: [0.431, 0.015]
         phase: 0.0
         phase_fixed: false
         shared_phase: true
@@ -174,15 +177,15 @@ waves:
         mass: 1.318
         mass_fixed: false
         mass_limits: [1.20, 1.45]
-        g_etapi: 0.199
+        g_etapi: 0.47
         g_etapi_fixed: false
-        g_etapi_limits: [0.05, 2.0]
-        g_etaprimepi: 0.088
+        g_etapi_limits: [0.10, 2.0]
+        g_etaprimepi: 0.209
         g_etaprimepi_fixed: false
         g_etaprimepi_limits: [0.0, 1.0]
         gaussian_constraints:
-          g_etapi: [0.199, 0.05]
-          g_etaprimepi: [0.088, 0.05]  # prevent etapi <-> etaprimepi coupling swap
+          g_etapi: [0.47, 0.06]
+          g_etaprimepi: [0.209, 0.10]  # prevent etapi <-> etaprimepi coupling swap
         phase: 0.0
         phase_fixed: true
         shared_phase: true
@@ -192,13 +195,14 @@ waves:
         mass_limits: [1.55, 1.85]
         g_etapi: 0.756
         g_etapi_fixed: false
-        g_etapi_limits: [0.35, 1.5]
+        g_etapi_limits: [0.30, 1.50]
         g_etaprimepi: 0.336
         g_etaprimepi_fixed: false
-        g_etaprimepi_limits: [-2.0, 2.0]
+        g_etaprimepi_limits: [0.0, 1.5]
         gaussian_constraints:
-          mass: [1.706, 0.02]
-          g_etapi: [0.756, 0.08]
+          mass: [1.706, 0.012]
+          g_etapi: [0.756, 0.04]
+          g_etaprimepi: [0.336, 0.20]  # prevent sign flip / coupling swap
         phase: 0.0
         phase_fixed: false
         shared_phase: true
@@ -218,14 +222,14 @@ minimizer:
   algorithm: "Minuit2"
   strategy: 1
   tolerance: 1.0e-3
-  max_calls: 1000000
+  max_calls: 3000000
   print_level: 2
 
 multi_start:
   enabled: true
-  n_starts: 10
+  n_starts: 120
   skip_existing: false
-  n_threads: 10
+  n_threads: 120
   n_tbin_workers: 1
   output_dir: "logs_CoupledChannel_EtaPi0_EtaPrimePi0_DirectBG_a0980_pi11600_a21320_a21700"
   plateau_delta_chi2: 0.1

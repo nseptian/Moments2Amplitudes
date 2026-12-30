@@ -26,7 +26,7 @@ from __future__ import annotations
 import concurrent.futures
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -63,6 +63,7 @@ class ChannelDataset:
     max_l: int
     use_covariance: bool = True
     scale: float = 1.0  # optional relative normalization factor between datasets
+    pvec_order_by_l: Dict[int, int] = field(default_factory=dict)  # optional per-L pvec_order override
 
 
 def _parse_kmatrix_spec(formula: str, parameters: Sequence[str], split_kk_default: bool = False) -> Dict[str, Any]:
@@ -75,7 +76,7 @@ def _parse_kmatrix_spec(formula: str, parameters: Sequence[str], split_kk_defaul
     km_l = 0
     km_r = 5.0677
     km_cm = True
-    km_ratios: Dict[str, float] = {}
+    raw_ratio_items: List[tuple] = []
     km_pvec_order = -1
     km_pvec_mthr: Optional[float] = None
     km_pvec_mexp = 1.20
@@ -95,9 +96,10 @@ def _parse_kmatrix_spec(formula: str, parameters: Sequence[str], split_kk_defaul
             km_pvec_mexp = float(tok.split("=", 1)[1].strip())
         elif low_tok.startswith("r_") and "=" in tok:
             ch_key, val_s = tok.split("=", 1)
-            km_ratios[ch_key[2:].strip()] = float(val_s.strip())
+            raw_ratio_items.append((ch_key[2:].strip(), float(val_s.strip())))
         else:
             pole_names.append(tok)
+    km_ratios, km_pole_ratios = _sym.parse_kmatrix_ratios(raw_ratio_items, pole_names)
 
     phase_m = re.search(r'exp\(\s*i\s*\*\s*([A-Za-z0-9_]+)\s*\)', formula)
     phase_var = phase_m.group(1) if phase_m else None
@@ -110,6 +112,8 @@ def _parse_kmatrix_spec(formula: str, parameters: Sequence[str], split_kk_defaul
 
     all_channels = _sym.a0_980_channels(split_kk=split_kk)
     declared_chs = set(km_ratios.keys())
+    for _pr_map in km_pole_ratios.values():
+        declared_chs.update(_pr_map.keys())
     for p_tok in parameters:
         if p_tok.startswith("g_"):
             for pn in pole_names:
@@ -128,6 +132,7 @@ def _parse_kmatrix_spec(formula: str, parameters: Sequence[str], split_kk_defaul
         "phase_name": phase_var,
         "pole_phase_names": pole_phase_names,
         "ratios": km_ratios,
+        "pole_ratios": km_pole_ratios,
         "pvec_order": km_pvec_order,
         "pvec_mthr": km_pvec_mthr,
         "pvec_mexp": km_pvec_mexp,
@@ -164,6 +169,11 @@ def _load_channels_from_yaml(config_path: str | Path, config: FitConfig) -> List
         m1_ec = d_raw[0]["mass"] if isinstance(d_raw[0], dict) and d_raw[0].get("mass") is not None else resolve_daughter_mass(d_raw[0]["name"] if isinstance(d_raw[0], dict) else str(d_raw[0]))
         m2_ec = d_raw[1]["mass"] if isinstance(d_raw[1], dict) and d_raw[1].get("mass") is not None else resolve_daughter_mass(d_raw[1]["name"] if isinstance(d_raw[1], dict) else str(d_raw[1]))
         mb = ec.get("mass_bins", {}) or {}
+        raw_pvec = ec.get("pvec_order_by_l") or {}
+        pvec_map = {int(k): int(v) for k, v in raw_pvec.items()} if isinstance(raw_pvec, dict) else {}
+        if "pvec_order" in ec and not pvec_map:
+            default_po = int(ec["pvec_order"])
+            pvec_map = {l_k: default_po for l_k in (0, 1, 2, 3, 4)}
         channels.append(
             ChannelDataset(
                 name=str(ec["name"]),
@@ -181,6 +191,7 @@ def _load_channels_from_yaml(config_path: str | Path, config: FitConfig) -> List
                 max_l=int(ec.get("max_l", config.chi2.max_l)),
                 use_covariance=bool(ec.get("use_covariance", config.dataset.use_covariance)),
                 scale=float(ec.get("scale", 1.0)),
+                pvec_order_by_l=pvec_map,
             )
         )
     return channels
@@ -195,10 +206,53 @@ def _mass_bins_list(m_min: float, m_max: float, m_step: float) -> List[float]:
     return bins
 
 
+def _load_warm_start_from_joint(init_from_joint: Optional[str | Path], primary_ch: str) -> Dict[str, float]:
+    """Load shared + primary-channel per-t-bin parameters from a joint fit ROOT result."""
+    if not init_from_joint:
+        return {}
+    p = Path(init_from_joint)
+    if not p.is_absolute():
+        p = get_repo_root() / p
+
+    joint_root: Optional[Path] = None
+    if p.is_file():
+        joint_root = p
+    elif p.is_dir():
+        from .export_joint import _find_best_result_root
+        starts_d = (p / "fit" / "starts") if (p / "fit" / "starts").is_dir() else p
+        joint_root = _find_best_result_root(starts_d, "joint")
+
+    if joint_root is None or not joint_root.is_file():
+        print(f"[CC][WARN] init_from_joint='{init_from_joint}' had no JointResults_*.root; using random initialization.")
+        return {}
+
+    import uproot
+    warm: Dict[str, float] = {}
+    try:
+        with uproot.open(joint_root) as rf:
+            if "joint_params" not in rf:
+                return {}
+            pt = rf["joint_params"]
+            names = [str(n) for n in pt["name"].array(library="np")]
+            vals = [float(v) for v in pt["value"].array(library="np")]
+        for n, v in zip(names, vals):
+            if "::" in n:
+                tb, loc = n.split("::", 1)
+                warm[f"{primary_ch}_{tb}::{loc}"] = v
+            else:
+                warm[n] = v
+        print(f"[CC] Warm-starting {len(warm)} shared+{primary_ch} parameters from: {joint_root}")
+    except Exception as exc:
+        print(f"[CC][WARN] Failed to load warm-start from {joint_root}: {exc}")
+        return {}
+    return warm
+
+
 def generate_coupled_macro(
     config: FitConfig,
     channels: Sequence[ChannelDataset],
     output_macro_path: Path,
+    init_from_joint: Optional[str | Path] = None,
 ) -> Path:
     """Generate a self-contained coupled-channel multi-t-bin ROOT macro."""
     shared_constraints: List[Tuple[str, float, float]] = []
@@ -217,6 +271,16 @@ def generate_coupled_macro(
             if ch_ds.name not in ch_names_in_k:
                 continue
             out_idx = ch_names_in_k.index(ch_ds.name)
+            ch_pvec_order = ch_ds.pvec_order_by_l.get(w.l, spec["pvec_order"])
+            ch_formula = w.formula or ""
+            if ch_pvec_order != spec["pvec_order"]:
+                ch_formula = re.sub(r'pvec_order\s*=\s*-?\d+', f'pvec_order={ch_pvec_order}', ch_formula)
+            ch_params = [
+                pn for pn in params
+                if not ((pn.startswith("re_") or pn.startswith("im_"))
+                        and pn.rsplit("_", 1)[-1].isdigit()
+                        and int(pn.rsplit("_", 1)[-1]) > ch_pvec_order)
+            ]
             expr = _sym.build_kmatrix_pvector_expr(
                 channels=spec["channels"],
                 pole_names=spec["pole_names"],
@@ -228,12 +292,13 @@ def generate_coupled_macro(
                 phase_name=spec["phase_name"],
                 pole_phase_names=spec["pole_phase_names"],
                 channel_coupling_ratios=spec["ratios"] or None,
-                pvec_poly_order=spec["pvec_order"],
+                pole_channel_coupling_ratios=spec.get("pole_ratios") or None,
+                pvec_poly_order=ch_pvec_order,
                 pvec_m_threshold=spec["pvec_mthr"],
                 pvec_m_expansion=spec["pvec_mexp"],
                 include_phase_space_prefactor=False,
             )
-            p_lines, expr_code = _sym.compile_sympy_to_cpp(expr, params, mass_name="mass")
+            p_lines, expr_code = _sym.compile_sympy_to_cpp(expr, ch_params, mass_name="mass")
             if ch_ds.scale != 1.0:
                 expr_code = f"({ch_ds.scale}) * ({expr_code})"
             full_code = (
@@ -246,8 +311,8 @@ def generate_coupled_macro(
                 "expr_code": full_code,
                 "wave_name": wn,
                 "out_idx": out_idx,
-                "parameters": params,
-                "formula": w.formula,
+                "parameters": ch_params,
+                "formula": ch_formula,
             }
 
         # Collect unique Gaussian constraints on shared resonance parameters ONCE
@@ -424,7 +489,7 @@ def generate_coupled_macro(
                 w = ws["wave"]
                 fm = func_map[(ch_ds.name, w.l)]
                 lines.append(
-                    f'        blk->fitter->SetWaveCustomFormula({w.l}, "{fm["wave_name"]}", {fm["func_name"]}, "{w.formula}", {ch_ds.m1}, {ch_ds.m2});'
+                    f'        blk->fitter->SetWaveCustomFormula({w.l}, "{fm["wave_name"]}", {fm["func_name"]}, "{fm["formula"]}", {ch_ds.m1}, {ch_ds.m2});'
                 )
             lines.extend([
                 "        blk->pm = std::make_unique<MassDependentFitter::ParameterManager>(*blk->fitter);",
@@ -457,7 +522,7 @@ def generate_coupled_macro(
                             return r
                     raise ValueError(f"No resonance matching pole '{pole_name}' in wave L={w.l}.")
 
-                for p_name in ws["parameters"]:
+                for p_name in func_map[(ch_ds.name, w.l)]["parameters"]:
                     if p_name.startswith("Mass_"):
                         r_obj = _find_r(p_name[5:])
                         par = f"MD_shared_{wn}_{p_name}"
@@ -549,6 +614,27 @@ def generate_coupled_macro(
             f'    if (globalIndex.count("{gc_par}")) constraints.push_back({{globalIndex["{gc_par}"], "{gc_par}", {gc_mu}, {1.0/(gc_sig*gc_sig):.12g}}});'
         )
 
+    primary_ch = channels[0].name if channels else "etapi"
+    warm_map = _load_warm_start_from_joint(init_from_joint, primary_ch)
+    if warm_map:
+        lines.append("    std::map<TString, double> warmInit;")
+        for wk, wv in warm_map.items():
+            lines.append(f'    warmInit["{wk}"] = {wv:.12g};')
+        lines.extend([
+            "    size_t nWarm = 0;",
+            "    for (size_t i = 0; i < globalNames.size(); ++i) {",
+            "        if (globalFixed[i]) continue;",
+            "        auto itW = warmInit.find(globalNames[i]);",
+            "        if (itW != warmInit.end()) {",
+            "            double v = itW->second;",
+            "            if (globalHasLimits[i]) v = std::min(globalUpper[i], std::max(globalLower[i], v));",
+            "            globalInit[i] = v;",
+            "            ++nWarm;",
+            "        }",
+            "    }",
+            '    std::cout << "[CC][WARM_START] seed=" << seed << " applied=" << nWarm << " parameters from joint fit." << std::endl;',
+        ])
+
     lines.extend([
         '    std::cout << "[CC][INIT] seed=" << seed << " n_blocks=" << blocks.size()',
         '              << " n_global_params=" << globalNames.size()',
@@ -557,8 +643,8 @@ def generate_coupled_macro(
         "    ROOT::Math::Functor wrapped(functor, static_cast<unsigned int>(globalNames.size()));",
         '    std::unique_ptr<ROOT::Math::Minimizer> min(ROOT::Math::Factory::CreateMinimizer("Minuit2", "Migrad"));',
         f"    min->SetPrintLevel({config.minimizer.print_level});",
-        f"    min->SetMaxFunctionCalls({config.minimizer.max_calls});",
-        "    min->SetMaxIterations(100000);",
+        f"    min->SetMaxFunctionCalls(std::max<unsigned int>({config.minimizer.max_calls}u, 5000u * static_cast<unsigned int>(globalNames.size())));",
+        "    min->SetMaxIterations(std::max<unsigned int>(100000u, 500u * static_cast<unsigned int>(globalNames.size())));",
         f"    min->SetTolerance({config.minimizer.tolerance});",
         f"    min->SetStrategy({config.minimizer.strategy});",
         "    min->SetFunction(wrapped);",
@@ -630,7 +716,9 @@ def run_coupled_multi_start(
     # Ensure ACLiC shared libraries are compiled once sequentially before parallel workers launch
     _driver.ensure_aclic_updated(config)
 
-    generate_coupled_macro(config, channels, macro_path)
+    raw_cfg = yaml.safe_load(Path(config_path).read_text()) or {}
+    init_joint = raw_cfg.get("init_from_joint") or (raw_cfg.get("multi_start") or {}).get("init_from_joint")
+    generate_coupled_macro(config, channels, macro_path, init_from_joint=init_joint)
 
     seeds = config.multi_start.get_seeds(n_starts_override=n_starts)
     threads = n_threads or config.multi_start.n_threads or min(len(seeds), 10)
