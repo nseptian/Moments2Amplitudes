@@ -407,6 +407,7 @@ def build_kmatrix_pvector_expr(
     pole_phase_names: Optional[Sequence[Optional[str]]] = None,
     channel_coupling_ratios: Optional[Dict[str, float]] = None,
     pole_channel_coupling_ratios: Optional[Dict[str, Dict[str, float]]] = None,
+    ref_channel_index: int = 0,
     pvec_poly_order: int = -1,
     pvec_m_threshold: Optional[float] = None,
     pvec_m_expansion: float = 1.20,
@@ -442,6 +443,8 @@ def build_kmatrix_pvector_expr(
         raise ValueError("channels must be non-empty for K-matrix / P-vector builder.")
     if not pole_names:
         raise ValueError("pole_names must be non-empty for K-matrix / P-vector builder.")
+    if not (0 <= ref_channel_index < n_ch):
+        raise ValueError(f"ref_channel_index={ref_channel_index} out of range for {n_ch} channels.")
 
     m = sp.Symbol(mass_name, real=True, positive=True)
     s = m**2
@@ -483,7 +486,7 @@ def build_kmatrix_pvector_expr(
         if pole_phase_names and i < len(pole_phase_names) and pole_phase_names[i]:
             beta_r = beta_r * sp.exp(sp.I * sp.Symbol(pole_phase_names[i], real=True))
         denom = m_r**2 - s
-        ref_ch = channels[output_channel_index].name
+        ref_ch = channels[ref_channel_index].name
         g_vec = []
         for a, ch in enumerate(channels):
             ratio_val: Optional[float] = None

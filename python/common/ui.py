@@ -25,7 +25,7 @@ try:
         TimeElapsedColumn,
         TimeRemainingColumn,
     )
-    from rich.table import Table
+    from rich.table import Column, Table
     from rich.text import Text
     from rich.tree import Tree
     from rich import box
@@ -478,3 +478,90 @@ def print_interrupt_status(message: str, *, style: str = "yellow") -> None:
         _CONSOLE.print(f"[bold {style}]{message}[/bold {style}]")
     else:
         print(message, flush=True)
+
+
+class GPUStageProgress:
+    """Rich multi-stage progress bar for JAX GPU fits (falls back to flushed lines)."""
+
+    def __init__(self, stages: Sequence[Tuple[str, int]]) -> None:
+        self._stages = list(stages)
+        self.enabled = bool(HAS_RICH and _CONSOLE is not None and sys.stdout.isatty())
+        self._progress = None
+        self._tasks: Dict[str, int] = {}
+
+    def __enter__(self) -> "GPUStageProgress":
+        if self.enabled:
+            _CONSOLE.print()
+            self._progress = Progress(
+                SpinnerColumn(style="cyan"),
+                TextColumn("[bold cyan]{task.description:<22}[/bold cyan]", table_column=Column(no_wrap=True)),
+                BarColumn(bar_width=22, complete_style="green", finished_style="bold green"),
+                MofNCompleteColumn(table_column=Column(justify="right", no_wrap=True)),
+                TextColumn("{task.fields[info]}", table_column=Column(no_wrap=True, overflow="ellipsis")),
+                TimeElapsedColumn(),
+                TimeRemainingColumn(),
+                console=_CONSOLE,
+                refresh_per_second=4,
+                transient=False,
+                redirect_stdout=True,
+                redirect_stderr=True,
+            )
+            self._progress.__enter__()
+            for name, total in self._stages:
+                self._tasks[name] = self._progress.add_task(name, total=max(1, int(total)), info="waiting")
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        if self._progress is not None:
+            self._progress.__exit__(exc_type, exc_val, exc_tb)
+            self._progress = None
+
+    def update(self, name: str, *, advance: int = 0, completed: Optional[int] = None, info: str = "") -> None:
+        if self.enabled and self._progress is not None and name in self._tasks:
+            kwargs: Dict[str, object] = {"info": info}
+            if completed is not None:
+                kwargs["completed"] = completed
+            elif advance:
+                kwargs["advance"] = advance
+            self._progress.update(self._tasks[name], **kwargs)
+        else:
+            print(f"  [{name}] {info}", flush=True)
+
+
+def print_gpu_summary_table(
+    title: str,
+    *,
+    total_chi2: float,
+    moments_chi2: float,
+    penalty: float,
+    edm: float,
+    min_eig: float,
+    is_valid: bool,
+    time_s: float,
+    block_chi2: Dict[str, float],
+    out_path: str,
+) -> None:
+    """Print a compact Rich summary table matching Minuit2 multi-start fit summaries."""
+    status_tag = "[bold green]OK (VALID)[/bold green]" if is_valid else "[bold yellow]CHECK[/bold yellow]"
+    if HAS_RICH and _CONSOLE is not None:
+        tbl = Table(title=title, box=box.ROUNDED, show_header=True, header_style="bold cyan", expand=False)
+        tbl.add_column("Metric / Block", style="bold", no_wrap=True)
+        tbl.add_column("Value", justify="right", no_wrap=True)
+        tbl.add_row("Status", status_tag)
+        tbl.add_row("Total chi2", f"{total_chi2:.6f}")
+        tbl.add_row("Moments chi2", f"{moments_chi2:.4f}")
+        tbl.add_row("Prior penalty", f"{penalty:.4f}")
+        tbl.add_row("EDM", f"{edm:.3e}")
+        tbl.add_row("Hessian min_eig", f"{min_eig:.3e}")
+        tbl.add_row("Wall time", f"{time_s:.2f} s")
+        for label, val in block_chi2.items():
+            tbl.add_row(f"  {label}", f"{val:.2f}")
+        _CONSOLE.print(tbl)
+        _CONSOLE.print(f"[bold cyan]Output ROOT:[/bold cyan] {out_path}")
+    else:
+        print(f"\n=== {title} ===")
+        print(f"  status={'OK' if is_valid else 'CHECK'} | total={total_chi2:.6f} (mom={moments_chi2:.4f}, pen={penalty:.4f})")
+        print(f"  EDM={edm:.3e} | min_eig={min_eig:.3e} | time={time_s:.2f}s")
+        for label, val in block_chi2.items():
+            print(f"  {label}: {val:.2f}")
+        print(f"  OUT: {out_path}", flush=True)

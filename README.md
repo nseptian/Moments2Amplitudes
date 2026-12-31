@@ -115,7 +115,14 @@ mom2amp cs configs/a2CS_SPiecewise_DBreitWigner.yaml --tbin all
 
 # Or run multi-start fit + MCMC propagation in one command
 mom2amp fit configs/a2CS_SPiecewise_DBreitWigner.yaml --propagate
+
+# Optional 100% GPU JAX backend (independent, joint, coupled, and propagate)
+pixi install -e gpu
+pixi run -e gpu mom2amp fit configs/<config>.yaml --backend jax
+pixi run -e gpu mom2amp propagate configs/<config>.yaml --backend jax
 ```
+
+*(You can also set `backend: "jax"` directly in YAML — see Section 12 of [`docs/MOM2AMP.md`](docs/MOM2AMP.md) for setup, multi-GPU usage, and benchmarks.)*
 
 ### Documentation Guides
 - **[`docs/MOMENTFIT.md`](docs/MOMENTFIT.md)** — Linear algebra (`Moments`), positive-definite covariance export, BruFit MCMC runner, monitor, collector, and retry workflow.

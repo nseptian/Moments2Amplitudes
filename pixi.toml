@@ -16,6 +16,7 @@ test = "pytest -q tests/"
 [environments]
 default = { features = ["py312"] }
 py39 = { features = ["py39"] }
+gpu = { features = ["py312", "gpu"] }
 
 [dependencies]
 # --- Shared Packages ---
@@ -53,6 +54,12 @@ scripts = ["scripts/pixi_activate_py312.sh"]
 PYTHONNOUSERSITE = "1"
 MOMS2AMPS = "${PIXI_PROJECT_ROOT}"
 MPLCONFIGDIR = "/tmp"
+
+# --- Feature gpu (Optional: JAX CUDA 13 + Optax + evosax for GPU optimization) ---
+[feature.gpu.pypi-dependencies]
+jax = { version = ">=0.5", extras = ["cuda13"] }
+optax = ">=0.2"
+evosax = ">=0.1.6"
 
 # --- Feature py39 (Python 3.9 + ROOT 6.28 for Linear Algebra & Moments.Main) ---
 [feature.py39.dependencies]

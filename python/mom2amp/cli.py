@@ -160,6 +160,45 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _maybe_reexec_gpu_env() -> Optional[int]:
+    """
+    If ``jax`` is not importable in the current interpreter, transparently re-exec
+    the current ``mom2amp`` command inside the optional ``gpu`` Pixi environment.
+
+    Returns ``None`` when already running in a JAX-capable interpreter (or when
+    no GPU env is found, returning exit code ``1`` after printing an error).
+    """
+    import importlib.util
+    import os
+    import shutil
+
+    if importlib.util.find_spec("jax") is not None:
+        return None
+    if os.environ.get("MOM2AMP_GPU_REEXEC") == "1":
+        print("[ERROR] backend='jax' requested, but 'jax' is not importable in the gpu environment.")
+        return 1
+
+    repo_root = Path(__file__).resolve().parents[2]
+    gpu_python = repo_root / ".pixi" / "envs" / "gpu" / "bin" / "python"
+    env = os.environ.copy()
+    env["MOM2AMP_GPU_REEXEC"] = "1"
+    py_dir = str(repo_root / "python")
+    existing_pp = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{py_dir}:{existing_pp}" if existing_pp else py_dir
+
+    if gpu_python.is_file():
+        print("[JAX] Auto-switching to GPU environment (.pixi/envs/gpu/bin/python)...", flush=True)
+        os.execve(str(gpu_python), [str(gpu_python), "-m", "mom2amp.cli", *sys.argv[1:]], env)
+
+    pixi_bin = shutil.which("pixi")
+    if pixi_bin:
+        print("[JAX] Auto-switching to GPU environment via `pixi run -e gpu`...", flush=True)
+        os.execve(pixi_bin, [pixi_bin, "run", "-e", "gpu", "mom2amp", *sys.argv[1:]], env)
+
+    print("[ERROR] backend='jax' requested, but neither .pixi/envs/gpu/bin/python nor `pixi` was found. Run `pixi install -e gpu`.")
+    return 1
+
+
 def cmd_fit(args: argparse.Namespace) -> int:
     """Run parallel multi-start randomized fit (and optional MCMC propagation with --propagate)."""
     config_path = Path(args.config)
@@ -189,6 +228,69 @@ def cmd_fit(args: argparse.Namespace) -> int:
     fit_mode = str(raw_yaml.get("fit_mode") or "").strip().lower()
     if not fit_mode:
         fit_mode = "coupled" if (raw_yaml.get("extra_channels") or []) else "independent"
+
+    backend = str(getattr(args, "backend", None) or raw_yaml.get("backend") or "minuit2").strip().lower()
+    if backend == "jax":
+        reexec_rc = _maybe_reexec_gpu_env()
+        if reexec_rc is not None:
+            return reexec_rc
+        from .jax_joint import default_brufit_moments_path
+        bm_path = getattr(args, "brufit_moments", None) or str(default_brufit_moments_path())
+        jax_cache = getattr(args, "jax_cache", None)
+        if fit_mode == "coupled":
+            from .jax_coupled import run_gpu_coupled_s2
+            out_dir = Path(run_dir or cfg.multi_start.output_dir or f"logs_coupled_{cfg.project.name}")
+            if not out_dir.is_absolute():
+                out_dir = Path.cwd() / out_dir
+            res = run_gpu_coupled_s2(
+                config_path,
+                bm_path,
+                out_root_path=out_dir / "fit" / "starts" / "CoupledResults_jax_best.root",
+                cache_path=jax_cache or str(out_dir / ".jax_coupled_cache.npz"),
+            )
+            return 0 if res.get("is_valid") else 1
+        if fit_mode == "joint":
+            from .jax_joint import run_gpu_joint_s2
+            ref_root = getattr(args, "ref_root", None)
+            out_dir = Path(run_dir or cfg.multi_start.output_dir or f"logs_joint_{cfg.project.name}")
+            if not out_dir.is_absolute():
+                out_dir = Path.cwd() / out_dir
+            res = run_gpu_joint_s2(
+                config_path,
+                bm_path,
+                ref_root_path=ref_root,
+                out_root_path=out_dir / "fit" / "starts" / "JointResults_jax_best.root",
+                cache_path=jax_cache or str(out_dir / ".jax_joint_cache.npz"),
+            )
+            return 0 if res.get("is_valid") else 1
+        if fit_mode == "independent":
+            from .jax_tbin import run_gpu_independent_fit
+            out_dir = Path(run_dir or cfg.multi_start.output_dir or f"logs_{cfg.project.name}")
+            if not out_dir.is_absolute():
+                out_dir = Path.cwd() / out_dir
+            eff_cache = jax_cache or str(out_dir / ".jax_tbin_cache.npz")
+            res_map = run_gpu_independent_fit(
+                config_path,
+                bm_path,
+                run_dir=str(out_dir),
+                tbins=tbins if tbins else None,
+                cache_path=eff_cache,
+                n_starts=n_starts_eff or 2048,
+            )
+            if not all(r.get("is_valid") for r in res_map.values()):
+                return 1
+            if getattr(args, "propagate", False):
+                from .jax_tbin import run_gpu_propagate
+                req_entries = getattr(args, "target_entries", None) or 200
+                run_gpu_propagate(
+                    config_path,
+                    bm_path,
+                    run_dir=str(out_dir),
+                    tbins=tbins if tbins else None,
+                    target_entries=req_entries,
+                    cache_path=eff_cache,
+                )
+            return 0
 
     if fit_mode == "coupled":
         from .coupled import run_coupled_multi_start
@@ -284,19 +386,52 @@ def cmd_propagate(args: argparse.Namespace) -> int:
     req_entries = getattr(args, "target_entries", None) if getattr(args, "target_entries", None) is not None else getattr(args, "max_entries", None)
     run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
     from .export_joint import detect_fit_mode, export_joint_or_coupled_to_nominal
-    if detect_fit_mode(config_path) in ("joint", "coupled"):
+    prop_fit_mode = detect_fit_mode(config_path)
+    if prop_fit_mode in ("joint", "coupled"):
         export_joint_or_coupled_to_nominal(config_path, run_dir=run_dir)
-    res = run_mcmc_propagation_tbins(
-        cfg,
-        tbins=tbins,
-        best_params_file=args.best_params,
-        n_workers=args.n_workers,
-        n_tbin_workers=n_tbin_workers,
-        target_entries=req_entries,
-        stride=getattr(args, "stride", None),
-        output_file=args.output_file,
-        run_dir=run_dir,
-    )
+    import yaml
+    raw_yaml_p = yaml.safe_load(config_path.read_text()) or {}
+    prop_backend = str(getattr(args, "backend", None) or raw_yaml_p.get("backend") or "minuit2").strip().lower()
+    if prop_backend == "jax":
+        reexec_rc = _maybe_reexec_gpu_env()
+        if reexec_rc is not None:
+            return reexec_rc
+        from .jax_joint import default_brufit_moments_path
+        bm_path = getattr(args, "brufit_moments", None) or str(default_brufit_moments_path())
+        out_dir = Path(run_dir or cfg.multi_start.output_dir or f"logs_{cfg.project.name}")
+        if not out_dir.is_absolute():
+            out_dir = Path.cwd() / out_dir
+        if prop_fit_mode == "coupled":
+            from .jax_coupled import run_gpu_coupled_propagate
+            res = run_gpu_coupled_propagate(
+                config_path,
+                bm_path,
+                run_dir=str(out_dir),
+                target_entries=req_entries or 200,
+                cache_path=getattr(args, "jax_cache", None) or str(out_dir / ".jax_coupled_cache.npz"),
+            )
+        else:
+            from .jax_tbin import run_gpu_propagate
+            res = run_gpu_propagate(
+                config_path,
+                bm_path,
+                run_dir=str(out_dir),
+                tbins=tbins,
+                target_entries=req_entries or 200,
+                cache_path=getattr(args, "jax_cache", None) or str(out_dir / ".jax_tbin_cache.npz"),
+            )
+    else:
+        res = run_mcmc_propagation_tbins(
+            cfg,
+            tbins=tbins,
+            best_params_file=args.best_params,
+            n_workers=args.n_workers,
+            n_tbin_workers=n_tbin_workers,
+            target_entries=req_entries,
+            stride=getattr(args, "stride", None),
+            output_file=args.output_file,
+            run_dir=run_dir,
+        )
 
     success = res.get("success", False) or "output_file" in res
     if success and getattr(args, "draw_plots", False):
@@ -934,6 +1069,10 @@ def main():
     fit_ms.add_argument("--n-threads", type=int, default=None, metavar="N", help="Parallel worker threads per fit.")
     fit_ms.add_argument("--tbin-workers", type=int, default=None, metavar="N", help="Max concurrent t-bins running in parallel.")
     fit_ms.add_argument("--timeout", type=int, default=None, metavar="SEC", help="Per-seed ROOT fit timeout in seconds (0 disables timeout).")
+    fit_ms.add_argument("--backend", choices=("minuit2", "jax"), default=None, help="Optimization backend (overrides YAML 'backend:', default 'minuit2').")
+    fit_ms.add_argument("--brufit-moments", dest="brufit_moments", type=str, default=None, metavar="FILE", help="Dumped ConfigureAmpsNoValues(2,2,2) moment formulas for --backend jax.")
+    fit_ms.add_argument("--jax-cache", dest="jax_cache", type=str, default=None, metavar="FILE", help="Optional .npz cache path for --backend jax.")
+    fit_ms.add_argument("--ref-root", dest="ref_root", type=str, default=None, metavar="FILE", help="Reference JointResults_*.root parameter layout for joint --backend jax.")
 
     fit_prop = p_fit.add_argument_group("Optional MCMC Propagation (--propagate)")
     fit_prop.add_argument("--propagate", action="store_true", help="Also run MCMC uncertainty propagation after fit convergence.")
@@ -965,6 +1104,9 @@ def main():
     prop_exec.add_argument("--target-entries", "--max-entries", dest="target_entries", type=int, default=None, metavar="N", help="Target number of posterior entries to propagate.")
     prop_exec.add_argument("--stride", type=int, default=None, metavar="N", help="MCMC thinning stride override (default: auto-calculated).")
     prop_exec.add_argument("--timeout", dest="mcmc_timeout", type=int, default=None, metavar="SEC", help="Per-worker MCMC propagation timeout in seconds (0 disables timeout).")
+    prop_exec.add_argument("--backend", choices=("minuit2", "jax"), default=None, help="Propagation backend (overrides YAML 'backend:', default 'minuit2').")
+    prop_exec.add_argument("--brufit-moments", dest="brufit_moments", type=str, default=None, metavar="FILE", help="Dumped ConfigureAmpsNoValues(2,2,2) moment formulas for --backend jax.")
+    prop_exec.add_argument("--jax-cache", dest="jax_cache", type=str, default=None, metavar="FILE", help="Optional .npz cache path for --backend jax.")
 
     prop_plt = p_prop.add_argument_group("Post-Propagation Plotting")
     prop_plt.add_argument("--plot", dest="draw_plots", action="store_true", help="Automatically draw propagated amplitude plots after completion.")

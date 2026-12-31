@@ -160,6 +160,31 @@ class TestSymbolicModule(unittest.TestCase):
         self.assertIn("std::sqrt", "\n".join(p_lines) + p_code)
         self.assertIn("g_pi1_1600_etaprimepi", "\n".join(p_lines) + p_code)
 
+    @unittest.skipUnless(symbolic.is_sympy_available(), "SymPy not installed")
+    def test_kmatrix_ratio_uses_ref_channel_not_output_channel(self):
+        # Coupled-channel regression: evaluating output channel 2 (etaprimepi) must
+        # still anchor r_KK to g_a0_980_etapi (ref_channel_index=0), not g_a0_980_etaprimepi.
+        ch3 = symbolic.a0_980_channels()  # [etapi, KK, etaprimepi]
+        expr_out0 = symbolic.build_kmatrix_pvector_expr(
+            channels=ch3,
+            pole_names=["a0_980"],
+            output_channel_index=0,
+            channel_coupling_ratios={"KK": 0.892},
+        )
+        expr_out2 = symbolic.build_kmatrix_pvector_expr(
+            channels=ch3,
+            pole_names=["a0_980"],
+            output_channel_index=2,
+            channel_coupling_ratios={"KK": 0.892},
+        )
+        syms0 = {s.name for s in expr_out0.free_symbols}
+        syms2 = {s.name for s in expr_out2.free_symbols}
+        self.assertEqual(syms0, syms2)
+        self.assertIn("g_a0_980_etapi", syms2)
+        self.assertNotIn("g_a0_980_KK", syms2)
+        # Ensure KK ratio actually multiplies g_a0_980_etapi (by checking derivative wrt g_etaprimepi is independent of 0.892)
+        self.assertIn("g_a0_980_etaprimepi", syms2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -606,6 +606,45 @@ Two extensions eliminate per-$t$-bin parameter drift and fixed coupling-ratio as
     \item \textbf{Joint multi-$t$-bin fit (\texttt{mom2amp.joint}):} Minimizes $\chi^2_{\text{joint}} = \sum_{t} \chi^2_t(\boldsymbol{\theta}_{\text{shared}}, \boldsymbol{\theta}_t) + \sum_{p\in\mathcal{P}_{\text{prior}}} ((\theta_p - \mu_p)/\sigma_p)^2$, sharing all pole masses $M_r$ and decay couplings $g_{r,c}$ across all $t$-bins while keeping production parameters ($\beta_r, c_n^{\text{re/im}}, \phi$) $t$-dependent. Shared Gaussian priors are evaluated once.
     \item \textbf{Coupled-channel fit (\texttt{mom2amp.coupled}):} Extends the joint functor across multiple final states (currently $\eta\pi^0$ in 5 $t$-bins plus preliminary $\eta'\pi^0$ moments in \texttt{t000100}), enforcing $P$-vector universality by sharing $M_r$ and $g_{r,c}$ across all channels and $t$-bins. This frees all $g_{r,\eta'\pi}$ couplings directly against $\eta'\pi^0$ data instead of fixing ratios.
 \end{itemize}
-\textit{Performance note:} Because Minuit2 computes finite-difference gradients across $N_{\text{free}} \sim 240\text{--}396$ parameters and currently evaluates all blocks on every perturbation, single-seed cold-start runs take hours. Planned optimizations include (i) per-block dirty-parameter caching (only re-evaluating block $i$ when one of its local or shared parameters changes, yielding $\sim 5\text{--}6\times$ speedup with zero accuracy loss), (ii) warm-starting from converged single-$t$-bin fits, and (iii) two-stage \texttt{strategy: 0} $\to$ \texttt{strategy: 1} minimization.
+\textit{Performance note:} Because Minuit2 computes finite-difference gradients across $N_{\text{free}} \sim 240\text{--}403$ parameters and evaluates all blocks on every perturbation, single-seed cold-start CPU runs take hours. This bottleneck is fully resolved by the optional GPU-accelerated JAX backend described below.
+
+\subsubsection{GPU-Accelerated JAX Optimization and Exact Hessian Inference}
+To replace slow CPU finite-difference multi-start Minuit2 runs while preserving exact numerical parity with \texttt{Chi2Engine}, an optional \textbf{100\% GPU, zero-Minuit2} backend is implemented using \textbf{JAX} and \textbf{Optax} (\texttt{mom2amp.jax\_tbin}, \texttt{mom2amp.jax\_joint}, and \texttt{mom2amp.jax\_coupled}, enabled via \texttt{backend: "jax"} in YAML or \texttt{--backend jax} on the CLI).
+
+\paragraph{Bilinear Moment Tensor and Vectorized $K$-Matrix Evaluation.}
+The unnormalized moments $H_\alpha(s)$ with $\alpha\in\{0,1,2\}$ (excluding $H_3$ terms not present in the \texttt{MCMCTree}) are pure real-valued bilinear forms of the 18 partial-wave amplitudes $A_i(s)\in\mathbb{C}$ ($i$ indexing reflectivity $a/b$, $\ell\le 2$, and $|m|\le\ell$):
+\begin{equation}
+    H_k(s) = \sum_{i,j} C_{kij}\,\operatorname{Re}\!\left[A_i(s) A_j^*(s)\right],
+    \qquad
+    \chi^2(\boldsymbol{\theta}) = \sum_{b,m} \left(\boldsymbol{H}_{\text{model}}^{(b,m)} - \boldsymbol{H}_{\text{data}}^{(b,m)}\right)^{\!\top} \matr{W}_{b,m} \left(\boldsymbol{H}_{\text{model}}^{(b,m)} - \boldsymbol{H}_{\text{data}}^{(b,m)}\right) + \sum_{p\in\mathcal{P}_{\text{prior}}}\left(\frac{\theta_p - \mu_p}{\sigma_p}\right)^2,
+\end{equation}
+where the fixed Clebsch--Gordan tensor $C_{kij}$ is bundled once from BruFit's \texttt{ConfigureAmpsNoValues(2,2,2)} (\texttt{brufit\_moments\_L2\_M2\_R2.txt}, verified to $<1.5\times 10^{-14}$), and $\matr{W}_{b,m}$ is the inverse moment covariance matrix (with the same singular-matrix diagonal fallback as \texttt{Chi2Engine}). Partial-wave amplitudes are computed directly in batched \texttt{jax.numpy} rather than expanded SymPy expressions, keeping XLA compilation under $\sim 1\text{ s}$. For D-wave ($a_2(1320)+a_2(1700)$), the reflectivity-shared \texttt{globalphase} rotates only the $a_2(1700)$ pole inside the $P$-vector, matching \texttt{include/FitInternalUtils.h}. For coupled-channel fits, fixed coupling ratios (e.g.\ $r_{K\bar{K}}$) are anchored to a single reference channel (\texttt{ref\_channel\_index=0}, i.e.\ $\eta\pi^0$) across all output channels so that $\eta\pi^0$ and $\eta'\pi^0$ share one universal $K$-matrix.
+
+\paragraph{Three-Stage Mixed-Precision Pipeline on Turing GPUs.}
+On Turing GPUs (e.g.\ $8\times$ NVIDIA Tesla T4, SM 7.5), \texttt{float64} throughput is $1/32$ of \texttt{float32}. Accordingly, the solver uses a three-stage mixed-precision design:
+\begin{enumerate}
+    \item \textbf{Multi-GPU Global Search (\texttt{Adam f32} $\to$ \texttt{L-BFGS f64}):} Using \texttt{jax.pmap} and \texttt{jax.vmap}, $8\times 1024 = 8192$ cold-start seeds (joint) or $8\times 512 = 4096$ seeds (coupled-channel) are optimized in normalized $O(1)$ internal coordinates with \texttt{optax.adam} in \texttt{float32} (using a \texttt{float32}-safe branch-cut regulator $s_c = m^2 + \ii\cdot 10^{-5}$ to avoid machine-epsilon underflow in Chew--Mandelstam logarithms). The top candidates per GPU are promoted to \texttt{optax.lbfgs} in \texttt{float64} ($s_c = m^2 + \ii\cdot 10^{-12}$).
+    \item \textbf{Top-$K$ Diverse Per-Block Recombination:} Because the moments $\chi^2$ separates into $\sum_{b}\chi^2_b$ for fixed shared parameters $(\{M_r, g_{r,c}\})$, combinatorial local minima proliferate exponentially with the number of blocks. Up to $K=5$ distinct Stage~1b basins (separated in normalized shared-parameter space) are selected, and each block is independently re-searched to escape suboptimal local traps before joint polishing.
+    \item \textbf{Exact Joint Damped Newton Polish and Analytical Hesse Errors:} All parameters are unfrozen and polished jointly with \texttt{L-BFGS f64} followed by Levenberg--Marquardt damped Newton steps using the exact analytical Hessian $\matr{H} = \nabla^2\chi^2(\boldsymbol{\theta})$ from \texttt{jax.hessian}. Parameter uncertainties are obtained directly as $\sigma_i = \sqrt{2(\matr{H}^{-1})_{ii}}$ with formal optimality verified via $\lambda_{\min}(\matr{H}) > 0$, $\text{EDM} = \frac{1}{2}\mathbf{g}^\top \matr{H}^{-1}\mathbf{g} < 10^{-3}$, active-limit checks, and plateau replication reporting ($\Delta\chi^2 \le 0.5$).
+\end{enumerate}
+
+\paragraph{Numerical Parity and Performance Benchmark.}
+Table~\ref{tab:jax_benchmark} summarizes verified parity and cold-start performance on the 5-$t$-bin Joint S2 $\eta\pi^0$ fit ($338$ free parameters: $8$ shared + $5\times 66$ local). At the exact same parameter vector (\texttt{JointResults\_186.root}), \texttt{float64} JAX agrees with C++ \texttt{Chi2Engine} to $\Delta\chi^2 = -8.98\times 10^{-9}$ ($<5\times 10^{-13}$ relative). Pure gradient-free Differential Evolution (\texttt{DE/rand/1/bin}) achieves $2.24\times 10^5$ full 5-$t$-bin evaluations/s ($\sim 1.12\times 10^6$ $t$-bin evals/s) on one T4 in \texttt{float32} yet stalls in 338 dimensions, demonstrating the decisive advantage of reverse-mode autodiff and per-block recombination.
+
+\begin{table}[htbp]
+\centering
+\begin{tabular}{llrrrl}
+\toprule
+Method & Hardware / Budget & $\chi^2_{\text{total}}$ & $\chi^2_{\text{mom}}$ & EDM & Wall Time \\
+\midrule
+C++ Minuit2 (best of 2{,}056) & CPU (125 cores) & 20235.2807 & 20102.9736 & $9.18\times 10^{-7}$ & $10{,}037\text{ s}$ (seed 186) \\
+Pure gradient-free DE (\texttt{f32}) & $1\times$T4, 409{,}600 evals & 195566.40 & --- & --- & $4.04\text{ s}$ (stalled) \\
+JAX autodiff ($8192$ cold starts) & $8\times$T4, Stage~1 only & 20244.95 & 20132.46 & --- & $218\text{ s}$ ($3.6\text{ min}$) \\
+\textbf{JAX 3-stage (zero Minuit2)} & \textbf{$8\times$T4, Stages~1--3} & \textbf{20079.5986} & \textbf{19954.8898} & $\mathbf{6.87\times 10^{-22}}$ & $\mathbf{\sim 4.5\text{ min}}$ \\
+\bottomrule
+\end{tabular}
+\caption{Cold-start benchmark on the 5-$t$-bin Joint S2 $\eta\pi^0$ $K$-matrix/$P$-vector fit (338 free parameters). The full 3-stage GPU JAX pipeline improves on the best of 2{,}056 CPU Minuit2 starts by $\Delta\chi^2 = -155.68$ with a strictly positive-definite exact Hessian ($\lambda_{\min} = 2.51\times 10^{-5}$). At this speed, coupled-channel ($\eta\pi^0 + \eta'\pi^0$) fits can be cold-started directly without initialization bias from single-channel joint fits.}
+\label{tab:jax_benchmark}
+\end{table}
 
 \end{document}

@@ -13,8 +13,7 @@ Sharing rules:
     shared across **all channels and all t-bins**.
   - Production couplings ``beta_*``, direct P-vector backgrounds ``re_*``/``im_*``,
     and reflectivity-shared relative phases ``MD_shared{a,b}_*_globalphase`` are
-    shared across **channels within the same t-bin** (true P-vector universality),
-    and float independently across t-bins.
+    independent per channel and t-bin (prefixed with ``<ch>_<tbin>::``).
   - Gaussian constraints on shared resonance parameters are evaluated **once**.
 
 Zero C++ library recompilation required — generates a self-contained ROOT macro
@@ -26,7 +25,7 @@ from __future__ import annotations
 import concurrent.futures
 import re
 import time
-from dataclasses import dataclass, field, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -257,6 +256,7 @@ def generate_coupled_macro(
     """Generate a self-contained coupled-channel multi-t-bin ROOT macro."""
     shared_constraints: List[Tuple[str, float, float]] = []
     wave_specs: List[Dict[str, Any]] = []
+    primary_ch_name = channels[0].name if channels else None
     # Map (ch_name, wave_l) -> compiled C++ function metadata
     func_map: Dict[Tuple[str, int], Dict[str, Any]] = {}
 
@@ -271,6 +271,7 @@ def generate_coupled_macro(
             if ch_ds.name not in ch_names_in_k:
                 continue
             out_idx = ch_names_in_k.index(ch_ds.name)
+            ref_idx = ch_names_in_k.index(primary_ch_name) if (primary_ch_name and primary_ch_name in ch_names_in_k) else 0
             ch_pvec_order = ch_ds.pvec_order_by_l.get(w.l, spec["pvec_order"])
             ch_formula = w.formula or ""
             if ch_pvec_order != spec["pvec_order"]:
@@ -293,6 +294,7 @@ def generate_coupled_macro(
                 pole_phase_names=spec["pole_phase_names"],
                 channel_coupling_ratios=spec["ratios"] or None,
                 pole_channel_coupling_ratios=spec.get("pole_ratios") or None,
+                ref_channel_index=ref_idx,
                 pvec_poly_order=ch_pvec_order,
                 pvec_m_threshold=spec["pvec_mthr"],
                 pvec_m_expansion=spec["pvec_mexp"],
@@ -721,14 +723,51 @@ def run_coupled_multi_start(
     generate_coupled_macro(config, channels, macro_path, init_from_joint=init_joint)
 
     seeds = config.multi_start.get_seeds(n_starts_override=n_starts)
-    threads = n_threads or config.multi_start.n_threads or min(len(seeds), 10)
+    skip_existing = bool(getattr(config.multi_start, "skip_existing", False))
+    skipped_results: List[Dict[str, Any]] = []
+    pending_seeds: List[int] = []
+    if skip_existing:
+        import uproot
+        for s in seeds:
+            rf = starts_dir / f"CoupledResults_{s}.root"
+            log_f = starts_dir / f"coupled_seed_{s}.log"
+            loaded = False
+            if rf.is_file() and rf.stat().st_size > 0:
+                try:
+                    with uproot.open(rf) as uf:
+                        if "coupled_chi2" in uf:
+                            ct = uf["coupled_chi2"]
+                            skipped_results.append({
+                                "seed": s,
+                                "chi2": float(ct["total_chi2"].array(library="np")[0]),
+                                "moments_chi2": float(ct["moments_chi2"].array(library="np")[0]),
+                                "penalty": float(ct["constraint_penalty"].array(library="np")[0]),
+                                "edm": float(ct["edm"].array(library="np")[0]),
+                                "is_valid": int(ct["is_valid"].array(library="np")[0]) == 1,
+                                "at_limit": int(ct["at_limit"].array(library="np")[0]) == 1,
+                                "status": int(ct["status"].array(library="np")[0]),
+                                "ret_code": 0,
+                                "log_file": str(log_f),
+                            })
+                            loaded = True
+                except Exception:
+                    loaded = False
+            if not loaded:
+                pending_seeds.append(s)
+    else:
+        pending_seeds = list(seeds)
+
+    threads = n_threads or config.multi_start.n_threads or min(max(len(pending_seeds), 1), 10)
+    exec_line = f"{len(seeds)} starts (seeds {seeds[0]}-{seeds[-1]}) | {threads} threads"
+    if skip_existing:
+        exec_line += f" | skip_existing=True (skipping {len(skipped_results)}, running {len(pending_seeds)})"
     print_header(
         "Moments2Amplitudes Coupled-Channel Fit",
         subtitle="\n".join([
             f"Project:       {config.project.name}",
             f"Channels ({len(channels)}):  " + ", ".join(f"{c.name} ({len(c.t_bins)} t-bins)" for c in channels),
             f"Output Dir:    {out_root}",
-            f"Execution:     {len(seeds)} starts (seeds {seeds[0]}-{seeds[-1]}) | {threads} threads",
+            f"Execution:     {exec_line}",
             "Partial Waves:",
             *[f"  L={w.l} ({w.name}): {w.formula}" for w in config.waves],
         ]),
@@ -737,7 +776,7 @@ def run_coupled_multi_start(
 
     _ensure_proc_registry()
     _driver._STOP_REQUESTED.clear()
-    results: List[Dict[str, Any]] = []
+    results: List[Dict[str, Any]] = list(skipped_results)
     interrupted = False
 
     def _run_seed(seed_val: int, prog: MultiTBinProgress) -> Dict[str, Any]:
@@ -763,9 +802,12 @@ def run_coupled_multi_start(
         }
 
     with MultiTBinProgress(["coupled"], total_per_tbin=len(seeds)) as prog:
+        for r in skipped_results:
+            outcome = "limit" if (r["at_limit"] and not r["is_valid"]) else ("ok" if (r["is_valid"] and r["status"] == 0) else "fail")
+            prog.record_seed("coupled", outcome=outcome, chi2=r["chi2"])
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=threads)
         try:
-            fmap = {executor.submit(_run_seed, s, prog): s for s in seeds}
+            fmap = {executor.submit(_run_seed, s, prog): s for s in pending_seeds}
             for fut in concurrent.futures.as_completed(fmap):
                 r = fut.result()
                 results.append(r)
