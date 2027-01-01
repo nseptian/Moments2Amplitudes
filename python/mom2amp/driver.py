@@ -352,6 +352,200 @@ def translate_formula_to_cpp(
             "const double phase2 = (p.size() > 7) ? p[7] : ((p.size() > 6) ? p[6] : 0.0); // Relative phase",
         ]
 
+    # Check if formula requests symbolic coupled-channel K-matrix / P-vector via ampform/sympy
+    km_m = re.search(
+        r'\b(?P<fn>kmatrix_pvector(?:_split_kk)?)\s*\(\s*(?P<poles>[^)]+)\s*\)',
+        formula,
+    )
+    if km_m:
+        import threading as _th
+        from . import symbolic as _sym
+
+        split_kk = "split_kk" in km_m.group("fn")
+        raw_args = [p.strip() for p in km_m.group("poles").split(",") if p.strip()]
+        pole_names: List[str] = []
+        km_l = 0
+        km_r = 5.0677
+        km_cm = True
+        raw_ratio_items: List[tuple] = []
+        km_pvec_order = -1
+        km_pvec_mthr: Optional[float] = None
+        km_pvec_mexp = 1.20
+        for tok in raw_args:
+            low_tok = tok.lower()
+            if low_tok.startswith("l="):
+                km_l = int(tok.split("=", 1)[1].strip())
+            elif low_tok.startswith("r="):
+                km_r = float(tok.split("=", 1)[1].strip())
+            elif low_tok.startswith("chew_mandelstam=") or low_tok.startswith("cm="):
+                km_cm = tok.split("=", 1)[1].strip().lower() in ("1", "true", "yes", "on")
+            elif low_tok.startswith("pvec_order="):
+                km_pvec_order = int(tok.split("=", 1)[1].strip())
+            elif low_tok.startswith("pvec_mthr="):
+                km_pvec_mthr = float(tok.split("=", 1)[1].strip())
+            elif low_tok.startswith("pvec_mexp="):
+                km_pvec_mexp = float(tok.split("=", 1)[1].strip())
+            elif low_tok.startswith("r_") and "=" in tok:
+                ch_key, val_s = tok.split("=", 1)
+                raw_ratio_items.append((ch_key[2:].strip(), float(val_s.strip())))
+            else:
+                pole_names.append(tok)
+        km_ratios, km_pole_ratios = _sym.parse_kmatrix_ratios(raw_ratio_items, pole_names)
+        phase_m = re.search(r'exp\(\s*i\s*\*\s*([A-Za-z0-9_]+)\s*\)', formula)
+        phase_var = phase_m.group(1) if phase_m else None
+        pole_phase_names: Optional[List[Optional[str]]] = None
+        if len(pole_names) > 1:
+            candidates = [f"phase_{pn}" if f"phase_{pn}" in parameters else None for pn in pole_names]
+            if any(candidates):
+                pole_phase_names = candidates
+                phase_var = None  # Use per-pole phase inside P-vector (e.g. a2_1320 fixed at 0, a2_1700 rotates)
+        all_channels = _sym.a0_980_channels(split_kk=split_kk)
+        # Filter channels to those actually declared via g_<pole>_<ch> in wave parameters or fixed r_<ch> ratios
+        declared_chs = set(km_ratios.keys())
+        for _pr_map in km_pole_ratios.values():
+            declared_chs.update(_pr_map.keys())
+        for p_tok in parameters:
+            if p_tok.startswith("g_"):
+                for pn in pole_names:
+                    prefix_g = f"g_{pn}_"
+                    if p_tok.startswith(prefix_g):
+                        declared_chs.add(p_tok[len(prefix_g):])
+        if declared_chs:
+            km_channels = [ch for ch in all_channels if ch.name in declared_chs]
+            if not km_channels:
+                raise ValueError(f"No matching K-matrix channels found for declared couplings: {sorted(declared_chs)}")
+        else:
+            km_channels = all_channels
+
+        global _KM_CPP_CACHE, _KM_CPP_LOCK
+        try:
+            _KM_CPP_LOCK
+        except NameError:
+            _KM_CPP_LOCK = _th.Lock()
+            _KM_CPP_CACHE = {}
+
+        cache_key = (
+            tuple((ch.name, ch.m1, ch.m2, ch.weight) for ch in km_channels),
+            tuple(pole_names),
+            km_l,
+            km_r,
+            km_cm,
+            phase_var,
+            tuple(pole_phase_names) if pole_phase_names else None,
+            tuple(sorted(km_ratios.items())),
+            tuple((pn, tuple(sorted(m.items()))) for pn, m in sorted(km_pole_ratios.items())),
+            km_pvec_order,
+            km_pvec_mthr,
+            km_pvec_mexp,
+            tuple(parameters),
+        )
+        with _KM_CPP_LOCK:
+            cached = _KM_CPP_CACHE.get(cache_key)
+            if cached is None:
+                km_expr = _sym.build_kmatrix_pvector_expr(
+                    channels=km_channels,
+                    pole_names=pole_names,
+                    angular_momentum=km_l,
+                    meson_radius=km_r,
+                    use_chew_mandelstam=km_cm,
+                    phase_name=phase_var,
+                    pole_phase_names=pole_phase_names,
+                    channel_coupling_ratios=km_ratios or None,
+                    pole_channel_coupling_ratios=km_pole_ratios or None,
+                    pvec_poly_order=km_pvec_order,
+                    pvec_m_threshold=km_pvec_mthr,
+                    pvec_m_expansion=km_pvec_mexp,
+                    include_phase_space_prefactor=False,
+                )
+                cached = _sym.compile_sympy_to_cpp(km_expr, parameters, mass_name="mass")
+                _KM_CPP_CACHE[cache_key] = cached
+        sym_lines, sym_code = list(cached[0]), cached[1]
+        prefix_m = re.match(r'^\s*(?P<prefix>.+?)\s*\*\s*kmatrix_pvector', formula)
+        if prefix_m:
+            trans_prefix = _translate_subexpr(prefix_m.group("prefix"), system)
+            return sym_lines, f"{trans_prefix} * ({sym_code})"
+        return sym_lines, sym_code
+
+    # Check if formula requests symbolic dispersive Flatté + BW (e.g. a0(980) + a0(1450))
+    disp_bw_m = re.search(
+        r'\b(?P<fn>dispersive_flatte_bw(?:_split_kk)?)\s*\(\s*'
+        r'(?P<kfl>[A-Za-z0-9_]+)\s*,\s*(?P<mfl>[A-Za-z0-9_]+)\s*,\s*'
+        r'(?P<g1>[A-Za-z0-9_]+)\s*,\s*(?P<g2>[A-Za-z0-9_]+)\s*,\s*(?P<g3>[A-Za-z0-9_]+)\s*,\s*'
+        r'(?P<kbw>[A-Za-z0-9_]+)\s*,\s*(?P<mbw>[A-Za-z0-9_]+)\s*,\s*(?P<wbw>[A-Za-z0-9_]+)\s*\)',
+        formula,
+    )
+    if disp_bw_m:
+        from . import symbolic as _sym
+
+        split_kk = "split_kk" in disp_bw_m.group("fn")
+        channels = [
+            _sym.ChannelSpec(
+                ch.name,
+                ch.m1,
+                ch.m2,
+                disp_bw_m.group("g1") if ch.name == "etapi" else (disp_bw_m.group("g2") if ch.name in ("KK", "kpkm", "k0k0b") else disp_bw_m.group("g3")),
+                weight=ch.weight,
+            )
+            for ch in _sym.a0_980_channels(split_kk=split_kk)
+        ]
+        expr_fb = _sym.build_flatte_bw_expr(
+            channels=channels,
+            dispersive=True,
+            k_fl_name=disp_bw_m.group("kfl"),
+            m_fl_name=disp_bw_m.group("mfl"),
+            phase_fl_name="phase_flatte" if "phase_flatte" in parameters else None,
+            k_bw_name=disp_bw_m.group("kbw"),
+            m_bw_name=disp_bw_m.group("mbw"),
+            w_bw_name=disp_bw_m.group("wbw"),
+            phase_bw_name="phase_bw" if "phase_bw" in parameters else None,
+            include_phase_space_prefactor=False,
+        )
+        sym_lines, sym_code = _sym.compile_sympy_to_cpp(expr_fb, parameters, mass_name="mass")
+        prefix_m = re.match(r'^\s*(?P<prefix>.+?)\s*\*\s*dispersive_flatte_bw', formula)
+        if prefix_m:
+            trans_prefix = _translate_subexpr(prefix_m.group("prefix"), system)
+            return sym_lines, f"{trans_prefix} * ({sym_code})"
+        return sym_lines, sym_code
+
+    # Check if formula requests symbolic dispersive (Chew-Mandelstam) Flatté via ampform/sympy
+    disp_m = re.search(
+        r'\b(?P<fn>dispersive_flatte(?:_split_kk)?)\s*\(\s*'
+        r'(?P<k>[A-Za-z0-9_]+)\s*,\s*(?P<m0>[A-Za-z0-9_]+)\s*,\s*'
+        r'(?P<g1>[A-Za-z0-9_]+)\s*,\s*(?P<g2>[A-Za-z0-9_]+)\s*,\s*(?P<g3>[A-Za-z0-9_]+)\s*\)',
+        formula,
+    )
+    if disp_m:
+        from . import symbolic as _sym
+
+        split_kk = disp_m.group("fn") == "dispersive_flatte_split_kk"
+        channels = _sym.a0_980_channels(split_kk=split_kk)
+        phase_m = re.search(r'exp\(\s*i\s*\*\s*([A-Za-z0-9_]+)\s*\)', formula)
+        phase_var = phase_m.group(1) if phase_m else None
+        # Update coupling param names if formula uses custom aliases (e.g. g_s)
+        channels = [
+            _sym.ChannelSpec(
+                ch.name,
+                ch.m1,
+                ch.m2,
+                disp_m.group("g1") if ch.name == "etapi" else (disp_m.group("g2") if ch.name in ("KK", "kpkm", "k0k0b") else disp_m.group("g3")),
+                weight=ch.weight,
+            )
+            for ch in channels
+        ]
+        disp_expr = _sym.build_dispersive_flatte_expr(
+            channels=channels,
+            k_name=disp_m.group("k"),
+            m0_name=disp_m.group("m0"),
+            phase_name=phase_var,
+            include_phase_space_prefactor=False,
+        )
+        sym_lines, sym_code = _sym.compile_sympy_to_cpp(disp_expr, parameters, mass_name="mass")
+        prefix_m = re.match(r'^\s*(?P<prefix>.+?)\s*\*\s*dispersive_flatte', formula)
+        if prefix_m:
+            trans_prefix = _translate_subexpr(prefix_m.group("prefix"), system)
+            return sym_lines, f"{trans_prefix} * ({sym_code})"
+        return sym_lines, sym_code
+
     # Check if formula matches legacy symbolic Flatté fraction (skip when function-style flatte(...) or multi-term '+' is used)
     has_func_flatte = bool(re.search(r'\bflatte(?:_etapi)?\s*\(', formula, re.IGNORECASE))
     if not has_func_flatte and (("g_etapi" in formula and "rho" in formula) or ("g_s" in formula and "rho" in formula)) and "+" not in formula.split("rho_etaprimepi")[-1]:
@@ -456,7 +650,9 @@ def generate_root_macro(config: FitConfig, output_macro_path: Path) -> Path:
         param_lines, expr = translate_formula_to_cpp(w.formula, w.parameters, config.system)
         param_code = "\n    ".join(param_lines)
 
-        if w.model in (ModelType.TWO_BREIT_WIGNER, ModelType.BARRIER_TWO_BREIT_WIGNER, ModelType.FLATTE_BREIT_WIGNER):
+        if w.model in (ModelType.TWO_BREIT_WIGNER, ModelType.BARRIER_TWO_BREIT_WIGNER, ModelType.FLATTE_BREIT_WIGNER) or (
+            w.formula and "kmatrix_pvector" in w.formula and len(w.resonances) > 1
+        ):
             wave_name = _get_two_bw_wave_name(w)
             safe_name = f"{w.l}_{wave_name.replace('-', '_')}"
             func_name = f"eval_formula_{safe_name}"
@@ -592,7 +788,9 @@ def generate_root_macro(config: FitConfig, output_macro_path: Path) -> Path:
         form_str = (w.formula or "").replace('"', '\\"')
         param_list_str = ", ".join(f'"{p}"' for p in w.parameters) if w.parameters else ""
 
-        if w.model in (ModelType.TWO_BREIT_WIGNER, ModelType.BARRIER_TWO_BREIT_WIGNER, ModelType.FLATTE_BREIT_WIGNER):
+        if w.model in (ModelType.TWO_BREIT_WIGNER, ModelType.BARRIER_TWO_BREIT_WIGNER, ModelType.FLATTE_BREIT_WIGNER) or (
+            w.formula and "kmatrix_pvector" in w.formula and len(w.resonances) > 1
+        ):
             wave_name = _get_two_bw_wave_name(w)
             lines.append(f'    massDepConfig.massDependentWaves[{w.l}].push_back({{"{wave_name}", {m_type}, {w.poly_order}, "{form_str}", {{{param_list_str}}}}});')
             if getattr(getattr(w, "non_resonances", None), "compass_bkg", None) and w.non_resonances.compass_bkg.enabled:
@@ -761,7 +959,9 @@ def generate_root_macro(config: FitConfig, output_macro_path: Path) -> Path:
         # Set COMPASS nonresonant background parameter defaults/limits/fixes (independent per amplitude)
         if getattr(getattr(w, "non_resonances", None), "compass_bkg", None) and w.non_resonances.compass_bkg.enabled:
             bkg = w.non_resonances.compass_bkg
-            if w.model in (ModelType.TWO_BREIT_WIGNER, ModelType.BARRIER_TWO_BREIT_WIGNER, ModelType.FLATTE_BREIT_WIGNER):
+            if w.model in (ModelType.TWO_BREIT_WIGNER, ModelType.BARRIER_TWO_BREIT_WIGNER, ModelType.FLATTE_BREIT_WIGNER) or (
+            w.formula and "kmatrix_pvector" in w.formula and len(w.resonances) > 1
+        ):
                 bkg_wave_names = [_get_two_bw_wave_name(w)]
             else:
                 bkg_wave_names = [res.name for res in w.resonances] if w.resonances else [f"wave_{w.l}"]
@@ -1083,6 +1283,139 @@ def generate_root_macro(config: FitConfig, output_macro_path: Path) -> Path:
                     f'        }}',
                     f'    }}',
                 ])
+        elif w.formula and "kmatrix_pvector" in w.formula:
+            wave_name = _get_two_bw_wave_name(w) if len(w.resonances) > 1 else (w.resonances[0].name if w.resonances else w.name)
+            res_by_name = {r.name: r for r in w.resonances}
+
+            def _find_res_for_pole(pole_name: str):
+                if pole_name in res_by_name:
+                    return res_by_name[pole_name]
+                for r in w.resonances:
+                    if pole_name in r.name or r.name in pole_name:
+                        return r
+                raise ValueError(
+                    f"K-matrix pole '{pole_name}' in wave L={w.l} has no matching entry in resonances: "
+                    f"{[r.name for r in w.resonances]}. Declare it explicitly in the YAML config."
+                )
+
+            lines.append(f'    // K-matrix / P-vector parameter initialization for {wave_name} (from YAML config)')
+            lines.append(f'    if (seed > 0) gRandom->SetSeed(static_cast<UInt_t>(seed * 10007 + {w.l} * 31 + 1));')
+            for p_name in (w.parameters or []):
+                if p_name.startswith("Mass_"):
+                    pole = p_name[5:]
+                    res_obj = _find_res_for_pole(pole)
+                    if res_obj.mass is None:
+                        raise ValueError(f"K-matrix pole '{pole}' in wave L={w.l} must specify 'mass' in YAML config.")
+                    par = f"MD_shared_{wave_name}_{p_name}"
+                    lines.append(f'    if (paramManager.HasParameter("{par}")) {{')
+                    lines.append(f'        paramManager.SetParameterInitialValue("{par}", {res_obj.mass});')
+                    if res_obj.mass_fixed:
+                        lines.append(f'        paramManager.FixParameter("{par}");')
+                    elif res_obj.mass_limits and len(res_obj.mass_limits) == 2:
+                        lines.append(f'        paramManager.SetParameterLimits("{par}", {res_obj.mass_limits[0]}, {res_obj.mass_limits[1]});')
+                    gc_map = getattr(res_obj, "gaussian_constraints", None) or {}
+                    if "mass" in gc_map and not res_obj.mass_fixed:
+                        constr = gc_map["mass"]
+                        if isinstance(constr, dict) and "mean" in constr and "sigma" in constr:
+                            gc_mean, gc_sigma = constr["mean"], constr["sigma"]
+                        elif isinstance(constr, (list, tuple)) and len(constr) == 2:
+                            gc_mean, gc_sigma = constr[0], constr[1]
+                        else:
+                            raise ValueError(f"Invalid gaussian_constraints['mass'] on resonance '{res_obj.name}': {constr}")
+                        lines.append(
+                            f'        if (!paramManager.SetGaussianConstraint("{par}", {gc_mean}, {gc_sigma})) {{ '
+                            f'throw std::runtime_error("Failed to apply Gaussian constraint for parameter: {par}"); }}'
+                        )
+                    lines.append('    }')
+                elif p_name.startswith("g_"):
+                    # Expected pattern: g_<pole>_<channel>
+                    ch_suffix = p_name.rsplit("_", 1)[-1]
+                    pole = p_name[2 : -(len(ch_suffix) + 1)]
+                    res_obj = _find_res_for_pole(pole)
+                    ch_map = {
+                        "etapi": (res_obj.g_etapi, res_obj.g_etapi_fixed, res_obj.g_etapi_limits),
+                        "KK": (res_obj.g_KK, res_obj.g_KK_fixed, res_obj.g_KK_limits),
+                        "kpkm": (res_obj.g_KK, res_obj.g_KK_fixed, res_obj.g_KK_limits),
+                        "k0k0b": (res_obj.g_KK, res_obj.g_KK_fixed, res_obj.g_KK_limits),
+                        "etaprimepi": (res_obj.g_etaprimepi, res_obj.g_etaprimepi_fixed, res_obj.g_etaprimepi_limits),
+                    }
+                    if ch_suffix not in ch_map:
+                        raise ValueError(f"Unknown K-matrix channel '{ch_suffix}' in parameter '{p_name}'.")
+                    g_val, g_fixed, g_limits = ch_map[ch_suffix]
+                    if g_val is None:
+                        raise ValueError(
+                            f"K-matrix coupling '{p_name}' in wave L={w.l} must specify 'g_{ch_suffix}' on resonance '{res_obj.name}' in YAML config."
+                        )
+                    par = f"MD_shared_{wave_name}_{p_name}"
+                    lines.append(f'    if (paramManager.HasParameter("{par}")) {{')
+                    lines.append(f'        paramManager.SetParameterInitialValue("{par}", {g_val});')
+                    if g_fixed:
+                        lines.append(f'        paramManager.FixParameter("{par}");')
+                    elif g_limits and len(g_limits) == 2:
+                        lines.append(f'        paramManager.SetParameterLimits("{par}", {g_limits[0]}, {g_limits[1]});')
+                    gc_map = getattr(res_obj, "gaussian_constraints", None) or {}
+                    gc_key = f"g_{ch_suffix}"
+                    if gc_key in gc_map and not g_fixed:
+                        constr = gc_map[gc_key]
+                        if isinstance(constr, dict) and "mean" in constr and "sigma" in constr:
+                            gc_mean, gc_sigma = constr["mean"], constr["sigma"]
+                        elif isinstance(constr, (list, tuple)) and len(constr) == 2:
+                            gc_mean, gc_sigma = constr[0], constr[1]
+                        else:
+                            raise ValueError(f"Invalid gaussian_constraints['{gc_key}'] on resonance '{res_obj.name}': {constr}")
+                        lines.append(
+                            f'        if (!paramManager.SetGaussianConstraint("{par}", {gc_mean}, {gc_sigma})) {{ '
+                            f'throw std::runtime_error("Failed to apply Gaussian constraint for parameter: {par}"); }}'
+                        )
+                    lines.append('    }')
+                elif p_name.startswith("beta_"):
+                    if not (w.init and w.init.coupling):
+                        raise ValueError(f"K-matrix wave L={w.l} must specify init.coupling bounds for '{p_name}' in YAML config.")
+                    cmin = w.init.coupling.min_val
+                    cmax = w.init.coupling.max_val
+                    lines.extend([
+                        f'    for (int m = -{w.l}; m <= {w.l}; ++m) {{',
+                        f'        for (const char* prefix : {{"a", "b"}}) {{',
+                        f'            TString bName = Form("MD_%s_%d_%d_{wave_name}_{p_name}", prefix, {w.l}, m);',
+                        f'            if (paramManager.HasParameter(bName)) {{',
+                        f'                paramManager.SetParameterInitialValue(bName, gRandom->Uniform({cmin}, {cmax}));',
+                        f'            }}',
+                        f'        }}',
+                        f'    }}',
+                    ])
+                elif p_name.startswith("re_") or p_name.startswith("im_"):
+                    pscale = float(getattr(w.init, "poly_scale", 10.0) or 10.0)
+                    pgrowth = float(getattr(w.init, "poly_growth", 1.0) or 1.0)
+                    try:
+                        pord = int(p_name.rsplit("_", 1)[-1])
+                    except ValueError:
+                        pord = 0
+                    span = pscale * (pgrowth ** pord)
+                    lines.extend([
+                        f'    for (int m = -{w.l}; m <= {w.l}; ++m) {{',
+                        f'        for (const char* prefix : {{"a", "b"}}) {{',
+                        f'            TString pName = Form("MD_%s_%d_%d_{wave_name}_{p_name}", prefix, {w.l}, m);',
+                        f'            if (paramManager.HasParameter(pName)) {{',
+                        f'                paramManager.SetParameterInitialValue(pName, gRandom->Uniform({-span}, {span}));',
+                        f'            }}',
+                        f'        }}',
+                        f'    }}',
+                    ])
+                elif p_name == "phase" or p_name.startswith("phase_"):
+                    # When shared_phase=true, BuildWaveParametersGeneric maps phase / phase_<pole>
+                    # to MD_shared{a,b}_<wave>_globalphase (shared across m in same reflectivity).
+                    # Fix the unused local MD_{a,b}_L_m_<wave>_<p_name> slot so Minuit2 has no flat direction.
+                    lines.extend([
+                        f'    for (int m = -{w.l}; m <= {w.l}; ++m) {{',
+                        f'        for (const char* prefix : {{"a", "b"}}) {{',
+                        f'            TString phName = Form("MD_%s_%d_%d_{wave_name}_{p_name}", prefix, {w.l}, m);',
+                        f'            if (paramManager.HasParameter(phName)) {{',
+                        f'                paramManager.SetParameterInitialValue(phName, 0.0);',
+                        f'                paramManager.FixParameter(phName);',
+                        f'            }}',
+                        f'        }}',
+                        f'    }}',
+                    ])
         else:
             for res in w.resonances:
                 if w.model in (ModelType.FLATTE, ModelType.FLATTE_BREIT_WIGNER) or (w.formula and "flatte" in w.formula.lower()):
@@ -1373,6 +1706,62 @@ def generate_root_macro(config: FitConfig, output_macro_path: Path) -> Path:
     return output_macro_path
 
 
+_ACTIVE_PROCS_LOCK = None
+_STOP_REQUESTED = None
+_ACTIVE_PROCS: set = set()
+
+
+def _ensure_proc_registry():
+    global _ACTIVE_PROCS_LOCK, _STOP_REQUESTED, _ACTIVE_PROCS
+    if _ACTIVE_PROCS_LOCK is None:
+        import threading as _th
+        _ACTIVE_PROCS_LOCK = _th.Lock()
+        _STOP_REQUESTED = _th.Event()
+        _ACTIVE_PROCS = set()
+
+
+def terminate_active_subprocesses(grace_seconds: float = 0.5) -> int:
+    """Terminate all active ROOT subprocesses spawned by execute_root_command."""
+    import signal
+
+    _ensure_proc_registry()
+    _STOP_REQUESTED.set()
+    with _ACTIVE_PROCS_LOCK:
+        procs = list(_ACTIVE_PROCS)
+    killed = 0
+    for proc in procs:
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+                killed += 1
+            except ProcessLookupError:
+                pass
+            except Exception:
+                try:
+                    proc.terminate()
+                    killed += 1
+                except Exception:
+                    pass
+    if killed:
+        deadline = time.time() + grace_seconds
+        for proc in procs:
+            rem = max(0.0, deadline - time.time())
+            if proc.poll() is None:
+                try:
+                    proc.wait(timeout=rem)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+    return killed
+
+
 def execute_root_command(
     macro_path: Path,
     args: Tuple,
@@ -1381,6 +1770,10 @@ def execute_root_command(
     timeout: Optional[int] = None,
 ) -> Tuple[int, str]:
     """Execute a single ROOT invocation in batch mode and capture output using ROOT 6.36."""
+    _ensure_proc_registry()
+    if _STOP_REQUESTED.is_set():
+        return -1, "[STOPPED] Execution cancelled by user interrupt"
+
     arg_strs = []
     for a in args:
         if isinstance(a, str):
@@ -1409,9 +1802,10 @@ def execute_root_command(
 
     ret_code = -1
     log_content = ""
+    proc: Optional[subprocess.Popen] = None
     try:
         with open(log_path, "w") as log_f:
-            proc = subprocess.run(
+            proc = subprocess.Popen(
                 cmd,
                 stdin=subprocess.DEVNULL,
                 stdout=log_f,
@@ -1419,10 +1813,23 @@ def execute_root_command(
                 cwd=str(macro_path.parent),
                 text=True,
                 env=env,
-                timeout=timeout,
+                start_new_session=True,
             )
-            ret_code = proc.returncode
+            with _ACTIVE_PROCS_LOCK:
+                _ACTIVE_PROCS.add(proc)
+            try:
+                ret_code = proc.wait(timeout=timeout)
+            finally:
+                with _ACTIVE_PROCS_LOCK:
+                    _ACTIVE_PROCS.discard(proc)
     except subprocess.TimeoutExpired:
+        if proc is not None and proc.poll() is None:
+            import signal
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except Exception:
+                proc.kill()
+            proc.wait()
         with open(log_path, "a") as log_f:
             log_f.write(f"\n[ERROR] Process timed out after {timeout} seconds\n")
         log_content = f"[TIMEOUT] Execution timed out after {timeout} seconds"
@@ -1457,6 +1864,8 @@ def run_multi_start(
     output_dir: Optional[str] = None,
     config_source_path: Optional[Path | str] = None,
     tag: str = "",
+    multi_progress: Optional[object] = None,
+    tbin_label: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Run parallel multi-start randomized fits to find the central global minimum.
@@ -1502,16 +1911,35 @@ def run_multi_start(
     raw_seed_timeout = getattr(config.minimizer, "timeout", None) if config and hasattr(config, "minimizer") else None
     seed_timeout = int(raw_seed_timeout) if (raw_seed_timeout is not None and raw_seed_timeout > 0) else None
     timeout_desc = f"{seed_timeout}s" if seed_timeout is not None else "none (unlimited)"
-    print(f"\n=======================================================")
-    print(f" Moments2Amplitudes Multi-Start Fit{header_tag}")
-    print(f" Project:      {config.project.name}")
-    if config.dataset.t_bin:
-        print(f" t-Bin:        {config.dataset.t_bin}")
-    print(f" Total Trials: {starts} (Seed range: {seed_desc})")
-    print(f" Threads:      {threads}")
-    print(f" Seed Timeout: {timeout_desc}")
-    print(f" Run Dir:      {rundir.root}")
-    print(f"=======================================================\n")
+    quiet_banner = bool(multi_progress is not None and getattr(multi_progress, "enabled", False))
+    t_key_display = tbin_label or tag.strip("[]") or config.dataset.t_bin or "fit"
+    if not quiet_banner:
+        from common.ui import print_header
+
+        mass_range_str = f"{config.dataset.mass_bins.min:.2f}-{config.dataset.mass_bins.max:.2f} GeV (step {config.dataset.mass_bins.step:.2f})"
+        wave_lines = []
+        for w in config.waves:
+            if w.type != WaveType.MASS_DEPENDENT:
+                wave_lines.append(f"  L={w.l} ({w.name}): {w.type.value}")
+            elif w.formula:
+                poly_tag = f"poly={w.poly_order}" if w.poly_order is not None else ""
+                wave_lines.append(f"  L={w.l} ({w.name}): {w.formula}" + (f" [{poly_tag}]" if poly_tag else ""))
+            else:
+                wave_lines.append(f"  L={w.l} ({w.name}): {w.type.value}")
+        subtitle_lines = [
+            f"Project:       {config.project.name}",
+            f"Input Data:    {config.dataset.moments_dir}",
+            f"Output Dir:    {rundir.root}",
+            f"Moments:       L={config.chi2.included_L} | Mass: {mass_range_str} | cov={config.dataset.use_covariance}",
+            f"Execution:     {t_key_display} | {starts} starts (seeds {seed_desc}) | {threads} threads/fit | timeout={timeout_desc}",
+            "Partial Waves:",
+            *wave_lines,
+        ]
+        print_header(
+            "Moments2Amplitudes Multi-Start Fits",
+            subtitle="\n".join(subtitle_lines),
+            style="blue",
+        )
 
     results: List[Dict[str, Any]] = []
 
@@ -1546,6 +1974,10 @@ def run_multi_start(
             except Exception:
                 pass
 
+        _t_key = tbin_label or tag.strip("[]") or config.dataset.t_bin or "fit"
+        _mp = active_mp if "active_mp" in locals() else multi_progress
+        if _mp is not None and getattr(_mp, "enabled", False) and _t_key:
+            _mp.mark_seed_started(_t_key)
         ret_code, output = execute_root_command(
             macro_path,
             ("single", seed_val, 0, -1, str(rundir.fit_starts_dir), ""),
@@ -1597,27 +2029,76 @@ def run_multi_start(
 
     start_time = time.time()
     completed = 0
+    n_converged = 0
+    best_chi2_seen = float("inf")
+    t_key = tbin_label or tag.strip("[]") or config.dataset.t_bin or "fit"
+    owns_progress = not (multi_progress is not None and getattr(multi_progress, "enabled", False))
+    active_mp = multi_progress
+    interrupted = False
+
+    if owns_progress:
+        _ensure_proc_registry()
+        _STOP_REQUESTED.clear()
 
     try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=threads) as executor:
-            future_map = {executor.submit(run_seed_task, s): s for s in seeds}
-            for future in concurrent.futures.as_completed(future_map):
-                res = future.result()
-                results.append(res)
-                completed += 1
-                if res.get("skipped"):
-                    status_tag = "CACHED"
-                elif res.get("at_limit") and not res["is_valid"]:
-                    status_tag = "FAIL (AT_LIMIT)"
-                elif res["is_valid"] and res["status"] == 0:
-                    status_tag = "CONVERGED"
-                else:
-                    status_tag = "FAIL"
-                prefix = f"{tag} " if tag else ""
-                print(
-                    f"{prefix}[{completed:3d}/{starts:3d}] Seed {res['seed']:4d} | "
-                    f"Chi2: {res['chi2']:10.2f} | Status: {status_tag} ({res['status']})"
-                )
+        from contextlib import nullcontext
+        from common.ui import MultiTBinProgress, print_interrupt_status
+
+        if owns_progress:
+            active_mp = MultiTBinProgress([t_key], total_per_tbin=starts)
+            mp_ctx = active_mp
+        else:
+            mp_ctx = nullcontext(multi_progress)
+
+        with mp_ctx as prog_obj:
+            active_mp = prog_obj
+            use_mp = active_mp is not None and getattr(active_mp, "enabled", False)
+            executor = concurrent.futures.ThreadPoolExecutor(max_workers=threads)
+            try:
+                future_map = {executor.submit(run_seed_task, s): s for s in seeds}
+                for future in concurrent.futures.as_completed(future_map):
+                    res = future.result()
+                    results.append(res)
+                    completed += 1
+                    if res.get("skipped"):
+                        status_tag = "CACHED"
+                        outcome = "cached"
+                    elif res.get("at_limit") and not res["is_valid"]:
+                        status_tag = "FAIL (AT_LIMIT)"
+                        outcome = "limit"
+                    elif res["is_valid"] and res["status"] == 0:
+                        status_tag = "CONVERGED"
+                        outcome = "ok"
+                    else:
+                        status_tag = "FAIL"
+                        outcome = "fail"
+                    if outcome == "ok" and res["chi2"] < 1e8:
+                        n_converged += 1
+                        if res["chi2"] < best_chi2_seen:
+                            best_chi2_seen = res["chi2"]
+                    if use_mp:
+                        active_mp.record_seed(t_key, outcome=outcome, chi2=res["chi2"])
+                    else:
+                        prefix = f"{tag} " if tag else ""
+                        print(
+                            f"{prefix}[{completed:3d}/{starts:3d}] Seed {res['seed']:4d} | "
+                            f"Chi2: {res['chi2']:10.2f} | Status: {status_tag} ({res['status']})"
+                        )
+            except KeyboardInterrupt:
+                interrupted = True
+                if use_mp:
+                    active_mp.mark_stopping(t_key)
+                terminate_active_subprocesses()
+                executor.shutdown(wait=False, cancel_futures=True)
+                if owns_progress and use_mp:
+                    active_mp.mark_stopped(t_key)
+                if not owns_progress:
+                    raise
+            else:
+                executor.shutdown(wait=True)
+        if interrupted and owns_progress:
+            print_interrupt_status("■ Stopped running fits (Ctrl+C).", style="red")
+            raise KeyboardInterrupt
     finally:
         _cleanup_empty_gen_bru_amps(macro_path)
 
@@ -1672,28 +2153,30 @@ def run_multi_start(
 
     n_at_limit = sum(1 for r in all_results if r.get("at_limit", False))
     summary_tag = f" {tag}" if tag else ""
-    print("\n-------------------------------------------------------")
-    if len(all_results) > len(results):
-        print(f" Multi-Start Summary{summary_tag}: {len(current_valid)}/{starts} converged in current run ({len(valid_results)}/{len(all_results)} total converged in directory) in {elapsed:.1f}s")
-    else:
-        print(f" Multi-Start Summary{summary_tag}: {len(valid_results)}/{starts} converged in {elapsed:.1f}s")
-    if n_at_limit > 0:
-        print(f" Boundary Limit Rejections{summary_tag}: {n_at_limit} start(s) terminated at parameter limits (marked not converged)")
+    if not quiet_banner:
+        print("\n-------------------------------------------------------")
+        if len(all_results) > len(results):
+            print(f" Multi-Start Summary{summary_tag}: {len(current_valid)}/{starts} converged in current run ({len(valid_results)}/{len(all_results)} total converged in directory) in {elapsed:.1f}s")
+        else:
+            print(f" Multi-Start Summary{summary_tag}: {len(valid_results)}/{starts} converged in {elapsed:.1f}s")
+        if n_at_limit > 0:
+            print(f" Boundary Limit Rejections{summary_tag}: {n_at_limit} start(s) terminated at parameter limits (marked not converged)")
 
     if not valid_results:
-        print(f"[ERROR]{summary_tag} No fits converged cleanly. Check logs in:", rundir.fit_starts_dir)
-        for r in results:
-            if r.get("log_file") and Path(r["log_file"]).is_file():
-                try:
-                    with open(r["log_file"], "r") as lf:
-                        log_text = lf.read()
-                    for line in log_text.splitlines():
-                        if "*** Break ***" in line or "illegal instruction" in line or "segmentation violation" in line or "bus error" in line or "fatal error" in line:
-                            print(f"[ERROR]{summary_tag} Process crashed with fatal error: {line.strip()}")
-                            break
-                    break
-                except Exception:
-                    pass
+        if not quiet_banner:
+            print(f"[ERROR]{summary_tag} No fits converged cleanly. Check logs in:", rundir.fit_starts_dir)
+            for r in results:
+                if r.get("log_file") and Path(r["log_file"]).is_file():
+                    try:
+                        with open(r["log_file"], "r") as lf:
+                            log_text = lf.read()
+                        for line in log_text.splitlines():
+                            if "*** Break ***" in line or "illegal instruction" in line or "segmentation violation" in line or "bus error" in line or "fatal error" in line:
+                                print(f"[ERROR]{summary_tag} Process crashed with fatal error: {line.strip()}")
+                                break
+                        break
+                    except Exception:
+                        pass
         return {"converged": False, "results": results, "rundir": rundir}
 
     min_chi2 = valid_results[0]["chi2"]
@@ -1703,9 +2186,10 @@ def run_multi_start(
     plateau_thresh = min_chi2 + config.multi_start.plateau_delta_chi2
     plateau_fits = [r for r in valid_results if r["chi2"] <= plateau_thresh]
 
-    print(f" Best Minimum Chi2:    {min_chi2:.4f} (Seed {best_seed})")
-    print(f" Plateau Count (<= {plateau_thresh:.4f}): {len(plateau_fits)}/{len(valid_results)}")
-    print("-------------------------------------------------------\n")
+    if not quiet_banner:
+        print(f" Best Minimum Chi2:    {min_chi2:.4f} (Seed {best_seed})")
+        print(f" Plateau Count (<= {plateau_thresh:.4f}): {len(plateau_fits)}/{len(valid_results)}")
+        print("-------------------------------------------------------\n")
 
     # Save nominal best root file
     best_target = rundir.save_nominal_best(best_file)
@@ -1714,7 +2198,8 @@ def run_multi_start(
     if Path(best_file).is_file():
         import shutil
         shutil.copyfile(best_file, legacy_best)
-        print(f"[OK]{summary_tag} Saved nominal best parameters to: {best_target}")
+        if not quiet_banner:
+            print(f"[OK]{summary_tag} Saved nominal best parameters to: {best_target}")
 
     # Plot multi-start landscape using plotter
     try:
@@ -1835,14 +2320,35 @@ def run_multi_start_tbins(
     if threads is None:
         threads = max(1, half_cpus // max_tbin_workers)
 
-    print(f"\n=======================================================")
-    print(f" Moments2Amplitudes Parallel t-Bins Execution")
-    print(f" Project:           {config.project.name}")
-    print(f" t-Bins ({len(tbins_list)}):     {', '.join(tbins_list)}")
-    print(f" Starts per t-bin:  {starts} (Seed range: {seed_desc})")
-    print(f" Threads per fit:   {threads}")
-    print(f" Concurrent t-Bins: {max_tbin_workers}")
-    print(f"=======================================================\n")
+    from common.ui import print_header
+
+    out_display = output_dir or config.multi_start.output_dir or f"runs/{config.project.name}_<t_bin>"
+    mass_bins_disp = config.get_mass_bins()
+    mass_range_str = f"{len(mass_bins_disp)} bins [{mass_bins_disp[0]:.3f}, {mass_bins_disp[-1]:.3f}] GeV" if mass_bins_disp else "none"
+    wave_lines = []
+    for w in config.waves:
+        if w.init and w.init.fixed_zero:
+            wave_lines.append(f"  L={w.l} ({w.name}): fixed_zero")
+        elif w.formula:
+            poly_tag = f"poly={w.poly_order}" if w.poly_order is not None else ""
+            wave_lines.append(f"  L={w.l} ({w.name}): {w.formula}" + (f" [{poly_tag}]" if poly_tag else ""))
+        else:
+            wave_lines.append(f"  L={w.l} ({w.name}): {w.type.value}")
+
+    subtitle_lines = [
+        f"Project:       {config.project.name}",
+        f"Input Data:    {config.dataset.moments_dir}",
+        f"Output Dir:    {out_display}",
+        f"Moments:       L={config.chi2.included_L} | Mass: {mass_range_str} | cov={config.dataset.use_covariance}",
+        f"Execution:     {len(tbins_list)} t-bins ({', '.join(tbins_list)}) | {starts} starts/t-bin (seeds {seed_desc}) | {threads} threads/fit | {max_tbin_workers} concurrent",
+        "Partial Waves:",
+        *wave_lines,
+    ]
+    print_header(
+        "Moments2Amplitudes Multi-Start Fits",
+        subtitle="\n".join(subtitle_lines),
+        style="blue",
+    )
 
     def run_single_tbin(t_name: str) -> Dict[str, Any]:
         cfg_t = copy.deepcopy(config)
@@ -1885,35 +2391,56 @@ def run_multi_start_tbins(
             output_dir=t_out,
             config_source_path=config_source_path,
             tag=f"[{t_name}]",
+            multi_progress=multi_prog,
+            tbin_label=t_name,
         )
         res["t_bin"] = t_name
         return res
 
+    from common.ui import MultiTBinProgress, print_interrupt_status
+
+    _ensure_proc_registry()
+    _STOP_REQUESTED.clear()
+    total_seeds_display = len(config.multi_start.get_seeds()) if n_starts is None else n_starts
     results_by_tbin: Dict[str, Dict[str, Any]] = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_tbin_workers) as executor:
-        future_to_tbin = {executor.submit(run_single_tbin, t): t for t in tbins_list}
-        for future in concurrent.futures.as_completed(future_to_tbin):
-            t_name = future_to_tbin[future]
-            try:
-                res = future.result()
-                results_by_tbin[t_name] = res
-            except Exception as e:
-                print(f"[ERROR] Failed fit for t-bin {t_name}: {e}")
-                results_by_tbin[t_name] = {"t_bin": t_name, "converged": False, "error": str(e)}
+    interrupted = False
+    with MultiTBinProgress(tbins_list, total_per_tbin=total_seeds_display) as multi_prog:
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=max_tbin_workers)
+        try:
+            future_to_tbin = {executor.submit(run_single_tbin, t): t for t in tbins_list}
+            for future in concurrent.futures.as_completed(future_to_tbin):
+                t_name = future_to_tbin[future]
+                try:
+                    res = future.result()
+                    results_by_tbin[t_name] = res
+                except Exception as e:
+                    if multi_prog.enabled:
+                        multi_prog.mark_error(t_name, str(e))
+                    else:
+                        print(f"[ERROR] Failed fit for t-bin {t_name}: {e}")
+                    results_by_tbin[t_name] = {"t_bin": t_name, "converged": False, "error": str(e)}
+        except KeyboardInterrupt:
+            interrupted = True
+            multi_prog.mark_stopping()
+            terminate_active_subprocesses()
+            executor.shutdown(wait=False, cancel_futures=True)
+            multi_prog.mark_stopped()
+        else:
+            executor.shutdown(wait=True)
+    if interrupted:
+        print_interrupt_status("■ Stopped running fits (Ctrl+C).", style="red")
+        raise KeyboardInterrupt
 
     # Consolidated summary table across t-bins
-    print(f"\n=========================================================================================")
-    print(f" Parallel t-Bins Execution Summary ({len(tbins_list)} t-bins)")
-    print(f"=========================================================================================")
-    print(f" {'t-bin':<10} {'Chi2':<12} {'Best Seed':<12} {'Plateau':<14} {'Status':<12} {'Run Directory'}")
-    print(f" -----------------------------------------------------------------------------------------")
+    from common.ui import print_table
     all_converged = True
+    summary_rows = []
     for t_name in tbins_list:
         res = results_by_tbin.get(t_name, {})
         conv = res.get("converged", False)
         if not conv:
             all_converged = False
-        status_str = "CONVERGED" if conv else "FAILED"
+        status_str = "[bold green]CONVERGED[/bold green]" if conv else "[bold red]FAILED[/bold red]"
         rundir_obj = res.get("rundir")
         r_dir_str = str(rundir_obj.root) if rundir_obj else "-"
         best_seed_str = str(res.get("best_seed", "-"))
@@ -1922,8 +2449,14 @@ def run_multi_start_tbins(
         plateau_count = res.get("plateau_count", "-")
         valid_count = res.get("valid_count", "-")
         plat_str = f"{plateau_count}/{valid_count}" if plateau_count != "-" else "-"
-        print(f" {t_name:<10} {chi2_str:<12} {best_seed_str:<12} {plat_str:<14} {status_str:<12} {r_dir_str}")
-    print(f"=========================================================================================\n")
+        summary_rows.append((t_name, chi2_str, best_seed_str, plat_str, status_str, r_dir_str))
+    print_table(
+        f"Parallel t-Bins Execution Summary ({len(tbins_list)} t-bins)",
+        ["t-bin", "Chi2", "Best Seed", "Plateau", "Status", "Run Directory"],
+        summary_rows,
+        col_styles=["bold cyan", None, None, None, None, "dim"],
+        justify=["left", "right", "right", "center", "center", "left"],
+    )
 
     # Generate combined multi-start landscape plot across all t-bins in one figure
     if len(tbins_list) > 1:
@@ -2014,16 +2547,23 @@ def run_mcmc_propagation(
     macro_path = rundir.worker_macro
     generate_root_macro(config, macro_path)
 
+    from common.ui import create_progress_bar, print_header
+
     tag_str = f"{tag} " if tag else ""
     stride_str = f"{eff_stride}" if eff_stride > 0 else "auto"
-    print(f"\n=======================================================")
-    print(f" {tag_str}Moments2Amplitudes MCMC Propagation")
-    print(f" Project:      {config.project.name}")
-    print(f" Target Draws: {target_draws} (stride: {stride_str}, burn-in: {burn_in})")
-    print(f" Workers:      {workers}")
-    print(f" Best Params:  {best_params_file}")
-    print(f" Output File:  {out_file}")
-    print(f"=======================================================\n")
+    if not tag:
+        print_header(
+            "Moments2Amplitudes MCMC Propagation",
+            subtitle="\n".join([
+                f"Project:       {config.project.name}",
+                f"t-Bin:         {config.dataset.t_bin}",
+                f"Target Draws:  {target_draws} (stride={stride_str}, burn-in={burn_in})",
+                f"Workers:       {workers}",
+                f"Best Params:   {best_params_file}",
+                f"Output File:   {out_file}",
+            ]),
+            style="blue",
+        )
 
     # Partition draws evenly across workers in draw space [0, target_draws)
     draws_per_worker = target_draws // workers
@@ -2058,13 +2598,25 @@ def run_mcmc_propagation(
 
     start_time = time.time()
     try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
-            futures = [executor.submit(run_worker_task, task) for task in worker_tasks]
-            for f in concurrent.futures.as_completed(futures):
-                res = f.result()
-                print(f"{tag}[Worker {res['worker_id']}] Completed {res['entries']} entries (exit {res['ret_code']})")
-                if Path(res["output_file"]).is_file():
-                    worker_outputs.append(res["output_file"])
+        with create_progress_bar(
+            f"{config.dataset.t_bin or 'MCMC'}",
+            total=len(worker_tasks),
+            force_plain=bool(tag),
+        ) as (prog, task_id):
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+                futures = [executor.submit(run_worker_task, task) for task in worker_tasks]
+                for f in concurrent.futures.as_completed(futures):
+                    res = f.result()
+                    if prog is not None and task_id is not None:
+                        prog.update(
+                            task_id,
+                            advance=1,
+                            info=f"worker {res['worker_id']} ({res['entries']} draws, rc={res['ret_code']})",
+                        )
+                    else:
+                        print(f"{tag}[Worker {res['worker_id']}] Completed {res['entries']} entries (exit {res['ret_code']})")
+                    if Path(res["output_file"]).is_file():
+                        worker_outputs.append(res["output_file"])
     finally:
         _cleanup_empty_gen_bru_amps(macro_path)
 
@@ -2157,12 +2709,19 @@ def run_mcmc_propagation_tbins(
         cfg_workers = getattr(config.mcmc_propagation, "n_workers", None) or half_cpus
         effective_workers = min(cfg_workers, max(1, half_cpus // max_tbin_workers))
 
-    print(f"\n=======================================================")
-    print(f" Moments2Amplitudes Parallel MCMC Propagation Across t-Bins")
-    print(f" Project:           {config.project.name}")
-    print(f" t-Bins ({len(tbins_list)}):     {', '.join(tbins_list)}")
-    print(f" Concurrent t-Bins: {max_tbin_workers}")
-    print(f"=======================================================\n")
+    from common.ui import create_progress_bar, print_header, print_table
+
+    print_header(
+        "Moments2Amplitudes MCMC Propagation",
+        subtitle="\n".join([
+            f"Project:       {config.project.name}",
+            f"t-Bins ({len(tbins_list)}):    {', '.join(tbins_list)}",
+            f"Execution:     {max_tbin_workers} concurrent t-bins | {effective_workers} workers/t-bin",
+            f"Input Dir:     {config.dataset.moments_dir}",
+            f"Output Dir:    {run_dir or config.multi_start.output_dir or 'runs'}",
+        ]),
+        style="blue",
+    )
 
     repo_root = get_repo_root()
 
@@ -2203,33 +2762,41 @@ def run_mcmc_propagation_tbins(
         return res
 
     results_by_tbin: Dict[str, Dict[str, Any]] = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_tbin_workers) as executor:
-        future_to_tbin = {executor.submit(run_single_tbin_mcmc, t): t for t in tbins_list}
-        for future in concurrent.futures.as_completed(future_to_tbin):
-            t_name = future_to_tbin[future]
-            try:
-                res = future.result()
-                results_by_tbin[t_name] = res
-            except Exception as e:
-                print(f"[ERROR] [{t_name}] MCMC propagation failed: {e}")
-                results_by_tbin[t_name] = {"t_bin": t_name, "error": str(e)}
+    with create_progress_bar("MCMC t-bins", total=len(tbins_list)) as (prog, task_id):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_tbin_workers) as executor:
+            future_to_tbin = {executor.submit(run_single_tbin_mcmc, t): t for t in tbins_list}
+            for future in concurrent.futures.as_completed(future_to_tbin):
+                t_name = future_to_tbin[future]
+                try:
+                    res = future.result()
+                    results_by_tbin[t_name] = res
+                    if prog is not None and task_id is not None:
+                        prog.update(task_id, advance=1, info=f"[bold green]✓ {t_name}[/bold green]")
+                except Exception as e:
+                    if prog is not None and task_id is not None:
+                        prog.update(task_id, advance=1, info=f"[bold red]✗ {t_name}[/bold red]")
+                    else:
+                        print(f"[ERROR] [{t_name}] MCMC propagation failed: {e}")
+                    results_by_tbin[t_name] = {"t_bin": t_name, "error": str(e)}
 
     # Summary across t-bins
-    print(f"\n=========================================================================================")
-    print(f" Parallel MCMC Propagation Summary ({len(tbins_list)} t-bins)")
-    print(f"=========================================================================================")
-    print(f" {'t-bin':<10} {'Status':<12} {'MCMC Output File'}")
-    print(f" -----------------------------------------------------------------------------------------")
     all_success = True
+    summary_rows = []
     for t_name in tbins_list:
         res = results_by_tbin.get(t_name, {})
         succ = "output_file" in res
         if not succ:
             all_success = False
-        status_str = "SUCCESS" if succ else "FAILED"
+        status_str = "[bold green]✓ SUCCESS[/bold green]" if succ else "[bold red]✗ FAILED[/bold red]"
         out_f = res.get("output_file", res.get("error", "-"))
-        print(f" {t_name:<10} {status_str:<12} {out_f}")
-    print(f"=========================================================================================\n")
+        summary_rows.append((t_name, status_str, out_f))
+    print_table(
+        f"Parallel MCMC Propagation Summary ({len(tbins_list)} t-bins)",
+        ["t-bin", "Status", "MCMC Output File"],
+        summary_rows,
+        col_styles=["bold cyan", None, "dim"],
+        justify=["left", "center", "left"],
+    )
 
     return {
         "success": all_success,

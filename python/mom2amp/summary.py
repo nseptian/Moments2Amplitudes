@@ -392,6 +392,57 @@ class FitSummary:
         lines.append(div)
         return "\n".join(lines)
 
+    def print_rich(self) -> None:
+        """Display the fit summary using a styled Rich panel and table (or ASCII fallback)."""
+        from common.ui import is_rich_available, print_header, print_table
+
+        if not is_rich_available():
+            print(f"\n{self.generate_ascii_table()}\n")
+            return
+
+        if self.status == 0 and self.is_valid and not self.at_limit:
+            status_str = "CONVERGED (0)"
+            panel_style = "green"
+        elif self.at_limit:
+            status_str = f"NOT CONVERGED — AT LIMIT (Status {self.status})"
+            panel_style = "yellow"
+        else:
+            status_str = f"FAILED (Status {self.status}, Valid {int(self.is_valid)})"
+            panel_style = "red"
+
+        subtitle_parts = [
+            f"Min Chi2 = {self.chi2:.4f}",
+            f"Status: {status_str}",
+            f"Valid Errors: {int(self.is_valid_error)}",
+        ]
+        if self.total_starts > 0:
+            subtitle_parts.append(
+                f"Starts: {self.total_starts} ({self.converged_starts} converged, {self.plateau_count} plateau)"
+            )
+        print_header(
+            f"Moments2Amplitudes Fit Summary — {self.config.project.name}",
+            subtitle=" | ".join(subtitle_parts),
+            style=panel_style,
+        )
+
+        rows = []
+        for p in self.parameters:
+            err_s = f"± {p['error']:.5f}" if p["error"] > 0.0 else "[dim]fixed[/dim]"
+            mcmc_s = (
+                f"-{p['mcmc_err_lo']:.4f} / +{p['mcmc_err_hi']:.4f}"
+                if p["mcmc_median"] is not None
+                else "[dim]-[/dim]"
+            )
+            rows.append([p["label"], f"{p['value']:.5f}", err_s, mcmc_s])
+
+        print_table(
+            title="Fitted Parameters",
+            columns=["Parameter", "Nominal", "Minuit Err", "MCMC (-/+)"],
+            rows=rows,
+            col_styles=["bold", "cyan", "white", "magenta"],
+            justify=["left", "right", "right", "right"],
+        )
+
     def generate_markdown_report(self) -> str:
         """Produce a GitHub-flavored Markdown summary report."""
         if self.status == 0 and self.is_valid and not self.at_limit:

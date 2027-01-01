@@ -667,3 +667,78 @@ Because the bilinear relations linking angular moments to partial-wave amplitude
 - **Shared global phases** *(when `shared_phase` is `true` / `"l"`)*: `MD_shared{a,b}_<wave>_globalphase*` (per reflectivity) or `MD_<wave>_globalphase*` (per $L$). When `shared_phase: false` (`option == 0`), no `globalphase` parameters are created and production phases stay fixed at $0$.
 - **Wave couplings**: `MD_<wave>_<resonance>_<param>` (e.g. `MD_a_2_1_a2_1320_k`).
 - **Inner-loop optimizations**: Pre-compiled integer routing arrays eliminate inner-loop string/map lookups; contiguous `BinCovarianceCache` vectors allow zero-allocation $\chi^2$ evaluation; resonance parameters are pre-buffered once per Minuit step.
+
+---
+
+## 12. GPU-Accelerated JAX Backend (`--backend jax`)
+
+An optional **100% GPU, zero-Minuit2** optimization and uncertainty-propagation backend built on **JAX + Optax** accelerates `independent`, `joint`, `coupled`, and `propagate` modes by orders of magnitude on NVIDIA GPUs (tested on `8 × Tesla T4`, CUDA `13.3`).
+
+### Environment Setup
+Keep the default CPU environment lightweight by installing the optional `gpu` environment defined in [`pixi.toml`](../pixi.toml):
+```bash
+pixi install -e gpu
+pixi run -e gpu python -c "import jax; print(jax.devices())"
+```
+
+### Usage (YAML or CLI)
+Add a single line to any fit YAML config:
+```yaml
+backend: "jax"   # "minuit2" (default CPU) or "jax" (100% GPU)
+```
+Then run normally:
+```bash
+pixi run -e gpu mom2amp fit configs/<config>.yaml
+pixi run -e gpu mom2amp propagate configs/<config>.yaml
+pixi run -e gpu mom2amp plot configs/<config>.yaml
+```
+Or override on the command line without modifying the YAML:
+```bash
+pixi run -e gpu mom2amp fit configs/<config>.yaml --backend jax --output-dir logs_<name>_gpu
+```
+Optional flags:
+- `--brufit-moments FILE` (defaults to the bundled [`python/mom2amp/data/brufit_moments_L2_M2_R2.txt`](../python/mom2amp/data/brufit_moments_L2_M2_R2.txt)).
+- `--jax-cache FILE` (defaults to `<output_dir>/.jax_*_cache.npz`).
+- `--ref-root FILE` (optional for `joint`; otherwise the parameter registry is built directly from YAML).
+
+All available GPUs are used automatically via `jax.pmap` across all modes (`independent`, `joint`, `coupled`, and `propagate`); pin a single GPU with `CUDA_VISIBLE_DEVICES=0`. When `backend: "jax"` is set in YAML (or `--backend jax` is passed) from the default CPU environment, `mom2amp` transparently re-execs into `.pixi/envs/gpu/bin/python`.
+
+### Algorithm (3-Stage Mixed-Precision Pipeline)
+1. **Stage 1 — Global Multi-Start (`Adam f32 → L-BFGS f64`):**
+   - Evaluates the $K$-matrix/$P$-vector directly in batched `jax.numpy` and computes all 40 moments (`H_0`, `H_1`, `H_2`) via one bilinear `einsum` tensor multiply.
+   - Runs `optax.adam` in `float32` (32× higher peak compute than FP64 on Turing Tesla T4, using a `float32`-safe imaginary branch-cut regulator `1e-5j`), then promotes top candidates to `optax.lbfgs` in `float64` (`1e-12j`, exact parity with C++ `Chi2Engine`).
+2. **Stage 2 — Top-$K$ Diverse Per-Block Recombination:**
+   - Selects up to `n_recomb_basins=5` distinct Stage 1b basins separated in shared `(Mass, g)` space (`min_shared_dist=0.25`).
+   - Because each $(channel, t\text{-bin})$ block decouples for fixed shared parameters, each block is independently re-searched to escape combinatorial local traps across blocks.
+3. **Stage 3 — Joint Damped Newton Polish & Exact Analytical Hesse Errors:**
+   - Unfreezes all parameters and polishes with `L-BFGS f64 → Damped Newton` using the exact analytical Hessian (`jax.hessian` in `float64`).
+   - Computes exact covariance errors $\sigma_i = \sqrt{2 (H^{-1})_{ii}}$, checks positive-definiteness ($\lambda_{\min}(H) > 0$), checks parameter limits, and computes exact $\text{EDM} = \frac{1}{2} g^\top H^{-1} g$.
+   - Selects the lowest-$\chi^2$ strictly valid basin and reports plateau replication (`plateau_delta_chi2=0.5`).
+
+### Modules & Verified Outputs
+| Mode | Module | Output ROOT |
+| :--- | :--- | :--- |
+| **General YAML model** | [`python/mom2amp/jax_model.py`](../python/mom2amp/jax_model.py) | Shared K-matrix/P-vector builder (arbitrary poles, `pvec_order`, `cm`, ratios, limits, priors) |
+| **Individual $t$-bin** | [`python/mom2amp/jax_tbin.py`](../python/mom2amp/jax_tbin.py) | `<run_dir>/<tbin>/fit/nominal_best.root` (YAML-driven via `jax_model.py`) |
+| **GPU `propagate`** | [`python/mom2amp/jax_tbin.py`](../python/mom2amp/jax_tbin.py) | `<run_dir>/<tbin>/mcmc/mcmc_propagated.root` |
+| **Joint multi-$t$-bin** | [`python/mom2amp/jax_joint.py`](../python/mom2amp/jax_joint.py) | `<run_dir>/fit/starts/JointResults_jax_best.root` (strict guard for `S2_PnoBG_D0 a0_980`) |
+| **Coupled-channel** | [`python/mom2amp/jax_coupled.py`](../python/mom2amp/jax_coupled.py) | `<run_dir>/fit/starts/CoupledResults_jax_best.root` (YAML-driven via `jax_model.py`) |
+| **Coupled `propagate`** | [`python/mom2amp/jax_coupled.py`](../python/mom2amp/jax_coupled.py) | `<run_dir>/<ch>/<tbin>/mcmc/mcmc_propagated.root` |
+
+### Verified Benchmark (`Joint S2`, `338` Free Parameters)
+| Method | Hardware / Budget | Total $\chi^2$ | EDM | Wall Time |
+| :--- | :--- | ---: | ---: | ---: |
+| **C++ Minuit2 (best of 2,056)** | CPU (125 cores) | `20235.2807` | `9.18e-07` | `10,037 s` (seed `186` alone) |
+| **Pure gradient-free DE (`f32`)** | `1 × T4`, `409,600` evals | `195566.40` | — | `4.04 s` (stalls in 338D) |
+| **JAX autodiff (`8,192` cold starts)** | `8 × T4`, Stage 1 only | `20244.95` | — | `218 s` (`3.6 min`) |
+| **JAX full 3-stage (zero Minuit2)** | `8 × T4`, Stage 1+2+3 | **`20079.5986`** | **`6.87e-22`** | `~4.5 min` |
+
+- **Exact `float64` GPU parity vs. C++ `Chi2Engine`** (`JointResults_186.root`): `diff = -8.98e-09` (`< 5e-13` relative error).
+- **Verified individual $t$-bin parity vs. CPU Minuit2 (`AllWaves_KMatrixPVector_S2_PnoBG_D0`, 5 $t$-bins, all `isValid=True`):**
+  `t010020` (`5418.2628`, `Δ=-1.2e-6`), `t020032` (`2953.2150`, `Δ=-3.0e-5`), `t032050` (`4260.0086`, `Δ=-9.7e-6`), `t050075` (`3372.5962`, `Δ=-1.2e-6`), `t075100` (`3943.6443`, `Δ=-1.3e-6`).
+- **Verified coupled-channel cold-start GPU fit ($\eta\pi^0 + \eta'\pi^0$, `403` free params):** `total_chi2 = 20660.9431` (`moments = 20456.2614`, `penalty = 204.6817`, `EDM = 1.425e-21`, `is_valid = 1`, `at_limit = 0`).
+- **Forward-only throughput (`1 × T4`):** `223,512` full 5-$t$-bin evals/s (`~1.12M` $t$-bin evals/s) in `float32`; `26,302` evals/s in `float64`.
+- **Scientific benefit:** At this speed, coupled-channel ($\eta\pi^0 + \eta'\pi^0$) fits can be **cold-started directly on GPU**, eliminating initialization bias from single-channel joint fits.
+- **Note on plotting:** [`plotter.py`](../python/mom2amp/plotter.py) remains CPU-bound (Matplotlib/`mplhep`) and reads all exported GPU ROOT files seamlessly via `mom2amp plot`.
+- **Note on `propagate` burn-in:** `mcmc_propagation.burn_in_percent` defaults to `10.0` (dynamically dropping the first 10% of `MCMCTree` entries when `burn_in <= 0` in both GPU JAX propagators and `src/MCMCFitter.cpp`) to exclude un-thermalized initial BruFit MCMC samples. Set `burn_in_percent` (or explicit `burn_in: <N>`) in YAML to override.
+- **Note on general YAML parity (`jax_model.py`, `float64` `t010020`):** `S2 a0_980` (`74` free, `diff=-8.94e-10`), `S2 a0_980+a0_1450` (`78` free, `diff=+2.32e-10`), `S1 a0_980+a0_1450` (`74` free, `diff=-6.01e-10`), `DirectBG a0_980+a0_1450` (`122` free, `diff=-1.02e-9`), and coupled-channel `S2_PnoBG_D0` (`diff=-3.64e-12`).

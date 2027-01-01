@@ -1,0 +1,201 @@
+# Fit configuration: Unitary K-matrix / P-vector for S (with direct nonresonant
+# production polynomial INSIDE P_a(s) for strict unitarity), P (exotic pi1(1400),
+# 2-channel without forbidden KK), and D (a2(1320)+a2(1700) with PDG coupling ratios).
+# Single-channel eta pi0 fit: fixed unobserved coupling ratios + Gaussian priors on g_etapi.
+
+project:
+  name: "AllWaves_KMatrixPVector_DirectBG_a0980_pi11400_a21320_a21700"
+  tag: "allwaves_kmatrix_directbg_a0980_pi11400_a21320_a21700"
+  description: "S-wave a0(980) 3-ch Chew-Mandelstam K-matrix/P-vector with order-1 direct BG inside P(s) + P-wave pi1(1400) + D-wave a2(1320)+a2(1700)"
+
+system:
+  name: "EtaPi0"
+  mass_variable: "Mpi0eta"
+  t_variable: "t"
+  daughters:
+    - name: "Eta"
+    - name: "Pi0"
+
+dataset:
+  moments_dir: "/d/grid17/septian/EtaPi0Analysis/run/MomentFit_m080200_FixedCov_Lmax4_InitValueScale1.0_step0.8"
+  tbins: ["t010020", "t020032", "t032050", "t050075", "t075100"]
+  results_filename: "ResultsBruMcmcFixedCovariance.root"
+  bin_prefix: "Mpi0eta"
+  var_bin_prefix: ""
+  mass_bins:
+    min: 0.86
+    max: 1.94
+    step: 0.04
+  use_covariance: true
+
+chi2:
+  included_L: [0, 1, 2, 3, 4]
+  max_l: 4
+
+waves:
+  - l: 0
+    name: "S-wave"
+    type: "mass_dependent"
+    formula: "sqrt(rho_system) * kmatrix_pvector(a0_980, r_KK=0.892, r_etaprimepi=0.587, pvec_order=2) * exp(i * phase)"
+    parameters:
+      - "Mass_a0_980"
+      - "beta_a0_980"
+      - "g_a0_980_etapi"
+      - "re_0"
+      - "im_0"
+      - "re_1"
+      - "im_1"
+      - "re_2"
+      - "im_2"
+      - "phase"
+    non_resonances:
+      poly_order: -1
+    resonances:
+      - name: "a0_980"
+        mass: 0.923
+        mass_fixed: false
+        mass_limits: [0.80, 0.99]
+        g_etapi: 0.341
+        g_etapi_fixed: false
+        g_etapi_limits: [0.05, 1.5]
+        gaussian_constraints:
+          mass: [0.923, 0.02]
+          g_etapi: [0.341, 0.05]
+        phase: 0.0
+        phase_fixed: false
+        shared_phase: true
+    init:
+      strategy: "random"
+      coupling:
+        strategy: "random"
+        min: -100.0
+        max: 100.0
+      phase:
+        strategy: "random"
+        fixed: false
+      poly_scale: 10.0
+      poly_growth: 1.0
+
+  - l: 1
+    name: "P-wave"
+    type: "mass_dependent"
+    formula: "sqrt(rho_system) * kmatrix_pvector(pi1_1400, L=1, cm=false, r_etaprimepi=1.60, pvec_order=1) * exp(i * phase)"
+    parameters:
+      - "Mass_pi1_1400"
+      - "beta_pi1_1400"
+      - "g_pi1_1400_etapi"
+      - "re_0"
+      - "im_0"
+      - "re_1"
+      - "im_1"
+      - "phase"
+    non_resonances:
+      poly_order: -1
+    resonances:
+      - name: "pi1_1400"
+        mass: 1.354
+        mass_fixed: false
+        mass_limits: [1.20, 1.8]
+        g_etapi: 0.431
+        g_etapi_fixed: false
+        g_etapi_limits: [0.35, 1.5]
+        gaussian_constraints:
+          mass: [1.354, 0.025]
+          g_etapi: [0.431, 0.025]
+        phase: 0.0
+        phase_fixed: false
+        shared_phase: true
+    init:
+      strategy: "random"
+      coupling:
+        strategy: "random"
+        min: -80.0
+        max: 80.0
+      phase:
+        strategy: "random"
+        fixed: false
+      poly_scale: 10.0
+      poly_growth: 1.0
+
+  - l: 2
+    name: "D-wave"
+    type: "mass_dependent"
+    formula: "sqrt(rho_system) * kmatrix_pvector(a2_1320, a2_1700, L=2, cm=false, r_KK=0.724, r_etaprimepi=0.444, pvec_order=1)"
+    parameters:
+      - "Mass_a2_1320"
+      - "beta_a2_1320"
+      - "g_a2_1320_etapi"
+      - "Mass_a2_1700"
+      - "beta_a2_1700"
+      - "g_a2_1700_etapi"
+      - "re_0"
+      - "im_0"
+      - "re_1"
+      - "im_1"
+      - "phase_a2_1700"
+    non_resonances:
+      poly_order: -1
+    resonances:
+      - name: "a2_1320"
+        mass: 1.318
+        mass_fixed: false
+        mass_limits: [1.20, 1.45]
+        g_etapi: 0.199
+        g_etapi_fixed: false
+        g_etapi_limits: [0.05, 2.0]
+        gaussian_constraints:
+          g_etapi: [0.199, 0.05]
+        phase: 0.0
+        phase_fixed: true
+        shared_phase: true
+      - name: "a2_1700"
+        mass: 1.706
+        mass_fixed: false
+        mass_limits: [1.55, 1.85]
+        g_etapi: 0.756
+        g_etapi_fixed: false
+        g_etapi_limits: [0.55, 0.85]
+        g_etapi_limits: [0.30, 1.50]
+        gaussian_constraints:
+          mass: [1.706, 0.02]
+          g_etapi: [0.756, 0.04]
+        phase: 0.0
+        phase_fixed: false
+        shared_phase: true
+    init:
+      strategy: "random"
+      coupling:
+        strategy: "random"
+        min: -80.0
+        max: 80.0
+      phase:
+        strategy: "random"
+        fixed: false
+      poly_scale: 10.0
+      poly_growth: 1.0
+
+minimizer:
+  algorithm: "Minuit2"
+  strategy: 1
+  tolerance: 1.0e-3
+  max_calls: 1000000
+  print_level: 0
+
+multi_start:
+  enabled: true
+  n_starts: 100
+  skip_existing: true
+  n_threads: 20
+  n_tbin_workers: 5
+  output_dir: "logs_AllWaves_KMatrixPVector_DirectBG_a0980_pi11400_a21320_a21700"
+  plateau_delta_chi2: 0.1
+  seed_offset: 1
+
+plotting:
+  enabled: true
+  style: "default"
+  moments_vs_t: true
+  moments_vs_t_sharey: false
+  amplitudes_vs_t: true
+  amplitudes_vs_t_sharey: false
+  distributions: true

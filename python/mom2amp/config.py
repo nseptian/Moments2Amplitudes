@@ -119,7 +119,7 @@ def parse_wave_config(wave_dict: Dict[str, Any]) -> WaveConfig:
     barrier_l = wave_dict.get("barrier_l", l_val)
     barrier_radius = float(wave_dict.get("barrier_radius", 5.0677))
 
-    model_str = wave_dict.get("model", "breit_wigner").lower()
+    model_str = (wave_dict.get("model") or "").lower()
     if "custom" in model_str:
         model_type = ModelType.CUSTOM
     elif "barrier" in model_str and "two" in model_str:
@@ -139,6 +139,8 @@ def parse_wave_config(wave_dict: Dict[str, Any]) -> WaveConfig:
         model_type = ModelType.FLATTE
     elif "poly" in model_str:
         model_type = ModelType.POLYNOMIAL
+    elif not model_str and wave_dict.get("formula"):
+        model_type = ModelType.CUSTOM
     else:
         if barrier:
             model_type = ModelType.BARRIER_BREIT_WIGNER
@@ -167,11 +169,19 @@ def parse_wave_config(wave_dict: Dict[str, Any]) -> WaveConfig:
             if not parameters:
                 parameters = ["k1", "Mass1", "Width1", "phase1", "k2", "Mass2", "Width2", "phase2"]
         elif model_type == ModelType.FLATTE:
-            formula = "flatte(k, Mass, g_etapi, g_KK, g_etaprimepi)"
+            if "dispersive_flatte_split_kk" in model_str:
+                formula = "dispersive_flatte_split_kk(k, Mass, g_etapi, g_KK, g_etaprimepi)"
+            elif "dispersive" in model_str:
+                formula = "dispersive_flatte(k, Mass, g_etapi, g_KK, g_etaprimepi)"
+            else:
+                formula = "flatte(k, Mass, g_etapi, g_KK, g_etaprimepi)"
             if not parameters:
                 parameters = ["k", "Mass", "g_etapi", "g_KK", "g_etaprimepi"]
         elif model_type == ModelType.FLATTE_BREIT_WIGNER:
-            formula = "flatte(k_fl, MassFlatte, g_etapi, g_KK, g_etaprimepi) * exp(i * phase_flatte) + bw(k_bw, MassBW, WidthBW) * exp(i * phase_bw)"
+            if "dispersive" in model_str:
+                formula = "dispersive_flatte_bw(k_fl, MassFlatte, g_etapi, g_KK, g_etaprimepi, k_bw, MassBW, WidthBW) * exp(i * phase_flatte)"
+            else:
+                formula = "flatte(k_fl, MassFlatte, g_etapi, g_KK, g_etaprimepi) * exp(i * phase_flatte) + bw(k_bw, MassBW, WidthBW) * exp(i * phase_bw)"
             if not parameters:
                 parameters = ["k_fl", "MassFlatte", "g_etapi", "g_KK", "g_etaprimepi", "k_bw", "MassBW", "WidthBW", "phase_flatte", "phase_bw"]
         elif model_type == ModelType.POLYNOMIAL:
@@ -288,7 +298,12 @@ def parse_wave_config(wave_dict: Dict[str, Any]) -> WaveConfig:
         width_val = None
         if "width" in res_dict and res_dict["width"] is not None:
             width_val = float(res_dict["width"])
-        elif wave_dict.get("model") not in ("flatte", "flatte_breit_wigner"):
+        elif wave_dict.get("model") not in (
+            "flatte",
+            "flatte_breit_wigner",
+            "dispersive_flatte",
+            "dispersive_flatte_split_kk",
+        ):
             width_val = 0.105
 
         fixed_zero_res = bool(res_dict.get("fixed_zero", res_dict.get("k_fixed", False)))
@@ -598,14 +613,25 @@ def load_config(file_path: Union[str, Path]) -> FitConfig:
         "daughters",
         [{"name": particle.name, "mass": particle.mass} for particle in default_system.daughters],
     )
+    daughters_parsed: List[SystemParticleConfig] = []
+    for particle in daughter_dicts:
+        if isinstance(particle, str):
+            daughters_parsed.append(SystemParticleConfig(name=particle))
+        elif isinstance(particle, dict):
+            mass_raw = particle.get("mass")
+            daughters_parsed.append(
+                SystemParticleConfig(
+                    name=str(particle["name"]),
+                    mass=float(mass_raw) if mass_raw is not None else None,
+                )
+            )
+        else:
+            raise ValueError(f"Invalid entry in system.daughters: {particle!r}")
     system = SystemConfig(
         name=str(system_dict.get("name", default_system.name)),
         mass_variable=str(system_dict.get("mass_variable", default_system.mass_variable)),
         t_variable=str(system_dict.get("t_variable", default_system.t_variable)),
-        daughters=[
-            SystemParticleConfig(name=str(particle["name"]), mass=float(particle["mass"]))
-            for particle in daughter_dicts
-        ],
+        daughters=daughters_parsed,
     )
 
     # Dataset
@@ -775,6 +801,7 @@ def load_config(file_path: Union[str, Path]) -> FitConfig:
         enabled=bool(mcmc_dict.get("enabled", False)),
         mcmc_tree_path=mcmc_dict.get("mcmc_tree_path", ""),
         burn_in=int(mcmc_dict.get("burn_in", 0)),
+        burn_in_percent=float(mcmc_dict.get("burn_in_percent", 10.0)),
         target_entries=int(target_entries_val),
         stride=stride_parsed,
         n_workers=int(mcmc_dict["n_workers"]) if "n_workers" in mcmc_dict and mcmc_dict["n_workers"] is not None else get_default_max_workers(),
@@ -1027,6 +1054,8 @@ def validate_config(config: FitConfig) -> List[str]:
     if config.mcmc_propagation.enabled:
         if config.mcmc_propagation.burn_in < 0:
             errors.append("mcmc_propagation burn_in must be non-negative.")
+        if not (0.0 <= config.mcmc_propagation.burn_in_percent < 100.0):
+            errors.append("mcmc_propagation burn_in_percent must be in [0, 100).")
         if config.mcmc_propagation.stride is not None and config.mcmc_propagation.stride < 1:
             errors.append("mcmc_propagation stride must be at least 1.")
 

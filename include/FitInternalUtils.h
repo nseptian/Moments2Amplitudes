@@ -155,6 +155,17 @@ namespace m2pw {
                 }
             }
 
+            // General CustomFormula / K-matrix suffixes: _Mass_<pole>, _Width_<pole>, _beta_<pole>, _g_<pole>_<ch>, _phase
+            for (const char* marker : {"_Mass_", "_Width_", "_beta_", "_g_"}) {
+                const int pos = parName.Index(marker);
+                if (pos > prefix.Length()) {
+                    return parName(prefix.Length(), pos - prefix.Length());
+                }
+            }
+            if (parName.EndsWith("_phase")) {
+                return parName(prefix.Length(), parName.Length() - prefix.Length() - 6);
+            }
+
             return parName(prefix.Length(), parName.Length() - prefix.Length());
         }
 
@@ -164,7 +175,8 @@ namespace m2pw {
             const TString& waveName,
             int funcType,
             const std::map<TString, std::vector<T>>& massDepPars,
-            std::vector<T>& params) {
+            std::vector<T>& params,
+            const std::vector<TString>& customParamNames = {}) {
 
             TString key = Form("%s_%s", baseName.Data(), waveName.Data());
             const auto it = massDepPars.find(key);
@@ -285,7 +297,50 @@ namespace m2pw {
                 return true;
             }
 
-            if (funcType != static_cast<int>(MassDependenceConfig::ModelType::CustomFormula) && funcType != 5) {
+            if (funcType == static_cast<int>(MassDependenceConfig::ModelType::CustomFormula) || funcType == 5) {
+                if (!customParamNames.empty()) {
+                    const TString sharedKey = SharedResonanceKeyForWave(waveName);
+                    auto sharedIt = massDepPars.find(sharedKey);
+                    const bool hasShared = (sharedIt != massDepPars.end());
+                    size_t sIdx = 0;
+                    size_t lIdx = 0;
+                    std::vector<T> assembled;
+                    assembled.reserve(customParamNames.size() + params.size());
+                    for (const auto& pt : customParamNames) {
+                        if (pt == "phase" || pt.BeginsWith("phase_")) {
+                            const TString reflTag = ReflectivityTagFromParameterName(baseName);
+                            auto gpIt = massDepPars.find(GlobalPhaseKeyForWave(waveName, reflTag));
+                            if (gpIt == massDepPars.end() && reflTag.Length() > 0) {
+                                gpIt = massDepPars.find(GlobalPhaseKeyForWave(waveName));
+                            }
+                            if (gpIt != massDepPars.end() && !gpIt->second.empty()) {
+                                assembled.push_back(gpIt->second[0]);
+                                if (lIdx < params.size()) {
+                                    ++lIdx; // skip unused local phase slot
+                                }
+                                continue;
+                            }
+                        }
+                        const bool isShared = pt.BeginsWith("Mass") || pt.BeginsWith("Width") ||
+                                              pt.BeginsWith("g_") || pt == "bkg_b" || pt == "bkg_c0";
+                        if (isShared) {
+                            if (!hasShared || sIdx >= sharedIt->second.size()) {
+                                return false;
+                            }
+                            assembled.push_back(sharedIt->second[sIdx++]);
+                        } else {
+                            if (lIdx >= params.size()) {
+                                return false;
+                            }
+                            assembled.push_back(params[lIdx++]);
+                        }
+                    }
+                    // Append any remaining local tail entries (e.g. conformal polynomial / bkg_re, bkg_im)
+                    while (lIdx < params.size()) {
+                        assembled.push_back(params[lIdx++]);
+                    }
+                    params.swap(assembled);
+                }
                 return true;
             }
 
@@ -297,8 +352,9 @@ namespace m2pw {
             const TString& waveName,
             int funcType,
             const std::map<TString, std::vector<double>>& massDepPars,
-            std::vector<double>& params) {
-            return BuildWaveParametersGeneric(baseName, waveName, funcType, massDepPars, params);
+            std::vector<double>& params,
+            const std::vector<TString>& customParamNames = {}) {
+            return BuildWaveParametersGeneric(baseName, waveName, funcType, massDepPars, params, customParamNames);
         }
 
     } // namespace internal

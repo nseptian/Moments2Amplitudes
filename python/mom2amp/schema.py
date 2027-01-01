@@ -51,10 +51,45 @@ class EnvironmentConfig:
     extra_root_includes: List[str] = field(default_factory=list)
 
 
+_PARTICLE_NAME_ALIASES: Dict[str, str] = {
+    "eta": "eta",
+    "etaprime": "eta'(958)",
+    "eta_prime": "eta'(958)",
+    "etap": "eta'(958)",
+    "eta'": "eta'(958)",
+    "pi0": "pi0",
+    "pi+": "pi+",
+    "pip": "pi+",
+    "pi-": "pi-",
+    "pim": "pi-",
+    "k+": "K+",
+    "kp": "K+",
+    "k-": "K-",
+    "km": "K-",
+    "k0": "K0",
+    "ks": "K(S)0",
+    "k0s": "K(S)0",
+    "kl": "K(L)0",
+    "k0l": "K(L)0",
+}
+
+
+def resolve_daughter_mass(name: str) -> float:
+    """Resolve a meson mass (GeV/c^2) from the PDG ``particle`` library."""
+    from .symbolic import get_pdg_mass
+
+    key = _PARTICLE_NAME_ALIASES.get(name.strip().lower(), name.strip())
+    return get_pdg_mass(key)
+
+
 @dataclass
 class SystemParticleConfig:
     name: str
-    mass: float
+    mass: Optional[float] = None
+
+    def __post_init__(self) -> None:
+        if self.mass is None:
+            self.mass = resolve_daughter_mass(self.name)
 
 
 @dataclass
@@ -63,8 +98,8 @@ class SystemConfig:
     mass_variable: str = "Mpi0eta"
     t_variable: str = "t"
     daughters: List[SystemParticleConfig] = field(default_factory=lambda: [
-        SystemParticleConfig("Eta", 0.547853),
-        SystemParticleConfig("Pi0", 0.1349768),
+        SystemParticleConfig("Eta"),
+        SystemParticleConfig("Pi0"),
     ])
 
     def phase_space_masses(self) -> Tuple[float, float]:
@@ -530,6 +565,7 @@ class MCMCPropagationConfig:
     enabled: bool = False
     mcmc_tree_path: str = ""
     burn_in: int = 0
+    burn_in_percent: float = 10.0
     target_entries: int = 200
     stride: Optional[int] = None
     n_workers: int = field(default_factory=get_default_max_workers)

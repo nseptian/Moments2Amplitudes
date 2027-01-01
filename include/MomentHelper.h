@@ -16,6 +16,7 @@
 #include <cmath>
 #include <iostream>
 #include <memory>
+#include <stdexcept>
 
 /**
  * @brief Class to load and manage moments from fit results
@@ -461,24 +462,7 @@ public:
 
     TString dirPath = gSystem->DirName(filePath);
     _filepath = dirPath;
-    Double_t acceptance = 1.0;
-    TFile* csFile = TFile::Open(dirPath + "/ResultsCrossSection.root");
-    if (csFile && !csFile->IsZombie()) {
-      if (auto* tree = csFile->Get<TTree>("CrossSection")) {
-        Double_t acc = 1.0;
-        tree->SetBranchAddress("Acceptance", &acc);
-        if (tree->GetEntries() > 0) tree->GetEntry(0);
-        acceptance = acc;
-      } else if (HS::FIT::CrossSection* cs = (HS::FIT::CrossSection*)csFile->Get("cs")) {
-        acceptance = cs->GetAcceptance();
-      }
-      csFile->Close();
-      delete csFile;
-    } else {
-      if (csFile) { csFile->Close(); delete csFile; }
-      acceptance = GetAcceptance();
-    }
-    if (acceptance <= 0.0) acceptance = 1.0;
+    const Double_t acceptance = GetAcceptance();
 
     int nRows = cov->GetNrows();
     std::vector<TString> varNames(nRows);
@@ -619,35 +603,50 @@ private:
   }
 
   Double_t GetAcceptance() const {
-    TFile *file = TFile::Open(_filepath + "/ResultsCrossSection.root");
-    if (!file || !file->IsOpen()) {
-      std::cerr << "Error: Cannot open file " << _filepath + "/ResultsCrossSection.root" << std::endl;
-      return 1.0; // Default acceptance if file cannot be opened
+    const TString csPath = _filepath + "/ResultsCrossSection.root";
+    TFile *file = TFile::Open(csPath);
+    if (!file || !file->IsOpen() || file->IsZombie()) {
+      if (file) { file->Close(); delete file; }
+      throw std::runtime_error(
+          std::string("Missing required acceptance file: ") + csPath.Data() +
+          " (run momentfit acceptance calculation first).");
     }
 
     // Try reading from modern CrossSectionEvaluator TTree first
     if (auto* tree = file->Get<TTree>("CrossSection")) {
-      Double_t acc = 1.0;
+      Double_t acc = 0.0;
       tree->SetBranchAddress("Acceptance", &acc);
-      if (tree->GetEntries() > 0) {
-        tree->GetEntry(0);
+      if (tree->GetEntries() <= 0) {
+        file->Close();
+        delete file;
+        throw std::runtime_error(
+            std::string("Empty CrossSection tree in acceptance file: ") + csPath.Data());
       }
+      tree->GetEntry(0);
       file->Close();
       delete file;
+      if (!std::isfinite(acc) || acc <= 0.0) {
+        throw std::runtime_error(
+            std::string("Invalid acceptance value (<= 0 or non-finite) in: ") + csPath.Data());
+      }
       return acc;
     }
 
     // Fallback to legacy CrossSection object
     HS::FIT::CrossSection* cross_section = (HS::FIT::CrossSection*)file->Get("cs");
     if (!cross_section) {
-      std::cerr << "Error: CrossSection not found in file " << _filepath + "/ResultsCrossSection.root" << std::endl;
       file->Close();
       delete file;
-      return 1.0; // Default acceptance if cross section is not found
+      throw std::runtime_error(
+          std::string("CrossSection object/tree not found in acceptance file: ") + csPath.Data());
     }
     Double_t acc = cross_section->GetAcceptance();
     file->Close();
     delete file;
+    if (!std::isfinite(acc) || acc <= 0.0) {
+      throw std::runtime_error(
+          std::string("Invalid acceptance value (<= 0 or non-finite) in: ") + csPath.Data());
+    }
     return acc;
   }
 
@@ -733,7 +732,6 @@ private:
     }
 
     Double_t acceptance = GetAcceptance();
-    if (acceptance <= 0.0) acceptance = 1.0;
 
     std::vector<TString> momNames = hBranches;
     momNames.push_back("H_0_0_0");
@@ -846,10 +844,6 @@ private:
     // Calculate unnormalized moments
     unnormalized_mean /= sumW;
     Double_t acceptance = GetAcceptance();
-    if (acceptance <= 0.0) {
-      std::cerr << "Warning: Acceptance is zero or negative, setting to 1.0" << std::endl;
-      acceptance = 1.0; // Default to 1.0 if acceptance is invalid
-    }
     unnormalized_sigma = TMath::Sqrt(TMath::Max(0.0, unnormalized_sigma / sumW - unnormalized_mean * unnormalized_mean));
     _unnormalized_moments[var_name] = unnormalized_mean / acceptance;
     _unnormalized_moments_err[var_name] = unnormalized_sigma / acceptance;
@@ -883,10 +877,6 @@ private:
     mean /= sumW;
     sigma = TMath::Sqrt(TMath::Max(0.0, sigma / sumW - mean * mean));
     Double_t acceptance = GetAcceptance();
-    if (acceptance <= 0.0) {
-      std::cerr << "Warning: Acceptance is zero or negative, setting to 1.0" << std::endl;
-      acceptance = 1.0; // Default to 1.0 if acceptance is invalid
-    }
     _unnormalized_moments["H_0_0_0"] = mean / acceptance;
     _unnormalized_moments_err["H_0_0_0"] = sigma / acceptance;
   }

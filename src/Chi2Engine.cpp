@@ -499,8 +499,20 @@ namespace m2pw {
                         }
 
                         int funcType = fitter_.massDepFuncs_[funcIndex].GetFuncType();
+                        std::vector<TString> customParamNames;
+                        if (funcType == static_cast<int>(MassDependentFitter::MassDependenceConfig::ModelType::CustomFormula) || funcType == 5) {
+                            for (const auto& [ellKey, wConfigs] : fitter_.GetMassDependenceConfig().massDependentWaves) {
+                                for (const auto& wc : wConfigs) {
+                                    if (wc.waveName == waveName && !wc.parameterNames.empty()) {
+                                        customParamNames = wc.parameterNames;
+                                        break;
+                                    }
+                                }
+                                if (!customParamNames.empty()) break;
+                            }
+                        }
                         std::vector<int> minuitIndices;
-                        if (!BuildWaveParametersGeneric(baseName, waveName, funcType, massDepParIndices, minuitIndices)) {
+                        if (!BuildWaveParametersGeneric(baseName, waveName, funcType, massDepParIndices, minuitIndices, customParamNames)) {
                             continue;
                         }
 

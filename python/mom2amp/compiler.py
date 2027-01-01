@@ -205,6 +205,7 @@ def compile_aclic_libraries(
     ]
 
     print(f"[ACLiC] Compiling C++ libraries using {Path(root_bin).name}...")
+    print("[ACLiC] Warning: make sure no other mom2amp fit / ROOT workers are running on this repo (concurrent ACLiC builds on src/ will race).")
     proc = subprocess.run(
         cmd,
         stdout=subprocess.PIPE,

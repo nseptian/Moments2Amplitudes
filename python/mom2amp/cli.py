@@ -103,40 +103,24 @@ def apply_cli_overrides(cfg: FitConfig, args: argparse.Namespace) -> None:
 
 def cmd_validate(args: argparse.Namespace) -> int:
     """Validate a YAML configuration file."""
+    from common.ui import render_validation_tree
+
     config_path = Path(args.config)
-    print(f"\nValidating configuration: {config_path}")
     try:
         cfg = load_config(config_path)
     except Exception as e:
-        print(f"[ERROR] Failed to load configuration: {e}")
+        render_validation_tree(str(config_path), ok=False, metadata=[], errors=[f"Failed to load configuration: {e}"])
         return 1
 
     apply_cli_overrides(cfg, args)
 
     errors = validate_config(cfg)
     if errors:
-        print("\n[VALIDATION FAILED] Found issues:")
-        for err in errors:
-            print(f"  - {err}")
+        render_validation_tree(str(config_path), ok=False, metadata=[], errors=errors)
         return 1
 
-    print("\n[OK] Configuration is valid!")
-    print(f"  Project:        {cfg.project.name}")
-    print(f"  Moments Dir:    {cfg.dataset.moments_dir}")
     tbins = cfg.dataset.get_t_bins()
-    if len(tbins) > 1:
-        print(f"  t-Bins ({len(tbins)}):     {', '.join(tbins)}")
-        for t in tbins:
-            print(f"    * {t}: {cfg.dataset.get_moments_dir(t)}")
-    elif len(tbins) == 1:
-        print(f"  t-bin:          {tbins[0]} (resolved dir: {cfg.dataset.get_moments_dir()})")
-    print(f"  Mass Bins:      {len(cfg.get_mass_bins())} bins ({cfg.get_mass_bins()[0]:.3f} to {cfg.get_mass_bins()[-1]:.3f} GeV)")
-    print(f"  Use Covariance: {cfg.dataset.use_covariance}")
-    print(f"  Chi2 Included L:{cfg.chi2.included_L}")
-    print(f"  Waves Defined:  {len(cfg.waves)}")
-    for w in cfg.waves:
-        res_names = [r.name for r in w.resonances] if w.resonances else "none"
-        print(f"    * L={w.l} ({w.name}): type={w.type.value}, model={w.model.value}, resonances={res_names}")
+    mass_bins = cfg.get_mass_bins()
     threads_display = (
         cfg.multi_start.n_threads
         if cfg.multi_start.n_threads is not None
@@ -145,17 +129,74 @@ def cmd_validate(args: argparse.Namespace) -> int:
     seeds = cfg.multi_start.get_seeds()
     s_start, s_end = cfg.multi_start.get_seed_range()
     skip_str = ", skip_existing=True" if cfg.multi_start.skip_existing else ""
-    print(f"  Multi-start:    {len(seeds)} trials (seeds {s_start}..{s_end}{skip_str}) on {threads_display} threads")
     min_to_str = f"{cfg.minimizer.timeout}s" if cfg.minimizer.timeout is not None else "none (unlimited)"
     mcmc_to_str = f"{cfg.mcmc_propagation.timeout}s" if cfg.mcmc_propagation.timeout is not None else "none (unlimited)"
-    print(f"  Minimizer:      {cfg.minimizer.algorithm} (seed timeout={min_to_str})")
-    print(f"  MCMC Prop:      enabled={cfg.mcmc_propagation.enabled} ({cfg.mcmc_propagation.target_entries} entries on {cfg.mcmc_propagation.n_workers} workers, timeout={mcmc_to_str})")
+    daughters_str = ", ".join(f"{d.name} ({d.mass:.5f} GeV)" for d in cfg.system.daughters)
     brufit_disp = (
         (cfg.environment.brufit_dir if cfg.environment and cfg.environment.brufit_dir else None)
         or os.environ.get("BRUFIT", "not set (using system default)")
     )
-    print(f"  BruFit Path:    {brufit_disp}")
+
+    metadata = [
+        ("Project", cfg.project.name),
+        ("System", f"{cfg.system.name} -> {daughters_str}"),
+        ("Mass Bins", f"{len(mass_bins)} bins ({mass_bins[0]:.3f} to {mass_bins[-1]:.3f} GeV)"),
+        ("Use Covariance", str(cfg.dataset.use_covariance)),
+        ("Chi2 Included L", str(cfg.chi2.included_L)),
+        ("Multi-start", f"{len(seeds)} trials (seeds {s_start}..{s_end}{skip_str}) on {threads_display} threads"),
+        ("Minimizer", f"{cfg.minimizer.algorithm} (seed timeout={min_to_str})"),
+        ("MCMC Prop", f"enabled={cfg.mcmc_propagation.enabled} ({cfg.mcmc_propagation.target_entries} entries on {cfg.mcmc_propagation.n_workers} workers, timeout={mcmc_to_str})"),
+        ("BruFit Path", str(brufit_disp)),
+    ]
+    tbin_items = [(t, str(cfg.dataset.get_moments_dir(t))) for t in tbins]
+    wave_items = [
+        (
+            f"L={w.l} ({w.name})",
+            f"type={w.type.value}, model={w.model.value}, poly={w.poly_order}, resonances={[r.name for r in w.resonances] if w.resonances else 'none'}",
+        )
+        for w in cfg.waves
+    ]
+    render_validation_tree(str(config_path), ok=True, metadata=metadata, waves=wave_items, tbins=tbin_items)
     return 0
+
+
+def _maybe_reexec_gpu_env() -> Optional[int]:
+    """
+    If ``jax`` is not importable in the current interpreter, transparently re-exec
+    the current ``mom2amp`` command inside the optional ``gpu`` Pixi environment.
+
+    Returns ``None`` when already running in a JAX-capable interpreter (or when
+    no GPU env is found, returning exit code ``1`` after printing an error).
+    """
+    import importlib.util
+    import os
+    import shutil
+
+    if importlib.util.find_spec("jax") is not None:
+        return None
+    if os.environ.get("MOM2AMP_GPU_REEXEC") == "1":
+        print("[ERROR] backend='jax' requested, but 'jax' is not importable in the gpu environment.")
+        return 1
+
+    repo_root = Path(__file__).resolve().parents[2]
+    gpu_python = repo_root / ".pixi" / "envs" / "gpu" / "bin" / "python"
+    env = os.environ.copy()
+    env["MOM2AMP_GPU_REEXEC"] = "1"
+    py_dir = str(repo_root / "python")
+    existing_pp = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{py_dir}:{existing_pp}" if existing_pp else py_dir
+
+    if gpu_python.is_file():
+        print("[JAX] Auto-switching to GPU environment (.pixi/envs/gpu/bin/python)...", flush=True)
+        os.execve(str(gpu_python), [str(gpu_python), "-m", "mom2amp.cli", *sys.argv[1:]], env)
+
+    pixi_bin = shutil.which("pixi")
+    if pixi_bin:
+        print("[JAX] Auto-switching to GPU environment via `pixi run -e gpu`...", flush=True)
+        os.execve(pixi_bin, [pixi_bin, "run", "-e", "gpu", "mom2amp", *sys.argv[1:]], env)
+
+    print("[ERROR] backend='jax' requested, but neither .pixi/envs/gpu/bin/python nor `pixi` was found. Run `pixi install -e gpu`.")
+    return 1
 
 
 def cmd_fit(args: argparse.Namespace) -> int:
@@ -177,11 +218,111 @@ def cmd_fit(args: argparse.Namespace) -> int:
     tbins = cfg.dataset.get_t_bins()
     n_tbin_workers = getattr(args, "tbin_workers", None)
     run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
+    n_starts_eff = getattr(args, "n_starts", None) or getattr(args, "trials", None)
+
+    # Dispatch based on YAML fit_mode ("independent" | "joint" | "coupled").
+    # If fit_mode is omitted, auto-select "coupled" when extra_channels is non-empty.
+    import yaml
+
+    raw_yaml = yaml.safe_load(config_path.read_text()) or {}
+    fit_mode = str(raw_yaml.get("fit_mode") or "").strip().lower()
+    if not fit_mode:
+        fit_mode = "coupled" if (raw_yaml.get("extra_channels") or []) else "independent"
+
+    backend = str(getattr(args, "backend", None) or raw_yaml.get("backend") or "minuit2").strip().lower()
+    if backend == "jax":
+        reexec_rc = _maybe_reexec_gpu_env()
+        if reexec_rc is not None:
+            return reexec_rc
+        from .jax_joint import default_brufit_moments_path
+        bm_path = getattr(args, "brufit_moments", None) or str(default_brufit_moments_path())
+        jax_cache = getattr(args, "jax_cache", None)
+        if fit_mode == "coupled":
+            from .jax_coupled import run_gpu_coupled_s2
+            out_dir = Path(run_dir or cfg.multi_start.output_dir or f"logs_coupled_{cfg.project.name}")
+            if not out_dir.is_absolute():
+                out_dir = Path.cwd() / out_dir
+            res = run_gpu_coupled_s2(
+                config_path,
+                bm_path,
+                out_root_path=out_dir / "fit" / "starts" / "CoupledResults_jax_best.root",
+                cache_path=jax_cache or str(out_dir / ".jax_coupled_cache.npz"),
+            )
+            return 0 if res.get("is_valid") else 1
+        if fit_mode == "joint":
+            from .jax_joint import run_gpu_joint_s2
+            ref_root = getattr(args, "ref_root", None)
+            out_dir = Path(run_dir or cfg.multi_start.output_dir or f"logs_joint_{cfg.project.name}")
+            if not out_dir.is_absolute():
+                out_dir = Path.cwd() / out_dir
+            res = run_gpu_joint_s2(
+                config_path,
+                bm_path,
+                ref_root_path=ref_root,
+                out_root_path=out_dir / "fit" / "starts" / "JointResults_jax_best.root",
+                cache_path=jax_cache or str(out_dir / ".jax_joint_cache.npz"),
+            )
+            return 0 if res.get("is_valid") else 1
+        if fit_mode == "independent":
+            from .jax_tbin import run_gpu_independent_fit
+            out_dir = Path(run_dir or cfg.multi_start.output_dir or f"logs_{cfg.project.name}")
+            if not out_dir.is_absolute():
+                out_dir = Path.cwd() / out_dir
+            eff_cache = jax_cache or str(out_dir / ".jax_tbin_cache.npz")
+            res_map = run_gpu_independent_fit(
+                config_path,
+                bm_path,
+                run_dir=str(out_dir),
+                tbins=tbins if tbins else None,
+                cache_path=eff_cache,
+                n_starts=n_starts_eff or 2048,
+            )
+            if not all(r.get("is_valid") for r in res_map.values()):
+                return 1
+            if getattr(args, "propagate", False):
+                from .jax_tbin import run_gpu_propagate
+                req_entries = getattr(args, "target_entries", None) or 200
+                run_gpu_propagate(
+                    config_path,
+                    bm_path,
+                    run_dir=str(out_dir),
+                    tbins=tbins if tbins else None,
+                    target_entries=req_entries,
+                    cache_path=eff_cache,
+                )
+            return 0
+
+    if fit_mode == "coupled":
+        from .coupled import run_coupled_multi_start
+
+        res = run_coupled_multi_start(
+            config_path,
+            n_starts=n_starts_eff,
+            n_threads=args.n_threads,
+            output_dir=run_dir,
+        )
+        return 0 if res.get("valid_results") else 1
+
+    if fit_mode == "joint":
+        from .joint import run_joint_multi_start
+
+        res = run_joint_multi_start(
+            config_path,
+            n_starts=n_starts_eff,
+            n_threads=args.n_threads,
+            output_dir=run_dir,
+            tbins=tbins if tbins else None,
+        )
+        return 0 if res.get("valid_results") else 1
+
+    if fit_mode != "independent":
+        print(f"[ERROR] Unknown fit_mode='{fit_mode}' (expected 'independent', 'joint', or 'coupled').")
+        return 1
 
     res = run_multi_start_tbins(
         cfg,
         tbins=tbins,
-        n_starts=getattr(args, "n_starts", None) or getattr(args, "trials", None),
+        n_starts=n_starts_eff,
         seed_start=getattr(args, "seed_start", None),
         seed_end=getattr(args, "seed_end", None),
         seed_range=getattr(args, "seed_range", None),
@@ -244,17 +385,53 @@ def cmd_propagate(args: argparse.Namespace) -> int:
     n_tbin_workers = getattr(args, "tbin_workers", None)
     req_entries = getattr(args, "target_entries", None) if getattr(args, "target_entries", None) is not None else getattr(args, "max_entries", None)
     run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
-    res = run_mcmc_propagation_tbins(
-        cfg,
-        tbins=tbins,
-        best_params_file=args.best_params,
-        n_workers=args.n_workers,
-        n_tbin_workers=n_tbin_workers,
-        target_entries=req_entries,
-        stride=getattr(args, "stride", None),
-        output_file=args.output_file,
-        run_dir=run_dir,
-    )
+    from .export_joint import detect_fit_mode, export_joint_or_coupled_to_nominal
+    prop_fit_mode = detect_fit_mode(config_path)
+    if prop_fit_mode in ("joint", "coupled"):
+        export_joint_or_coupled_to_nominal(config_path, run_dir=run_dir)
+    import yaml
+    raw_yaml_p = yaml.safe_load(config_path.read_text()) or {}
+    prop_backend = str(getattr(args, "backend", None) or raw_yaml_p.get("backend") or "minuit2").strip().lower()
+    if prop_backend == "jax":
+        reexec_rc = _maybe_reexec_gpu_env()
+        if reexec_rc is not None:
+            return reexec_rc
+        from .jax_joint import default_brufit_moments_path
+        bm_path = getattr(args, "brufit_moments", None) or str(default_brufit_moments_path())
+        out_dir = Path(run_dir or cfg.multi_start.output_dir or f"logs_{cfg.project.name}")
+        if not out_dir.is_absolute():
+            out_dir = Path.cwd() / out_dir
+        if prop_fit_mode == "coupled":
+            from .jax_coupled import run_gpu_coupled_propagate
+            res = run_gpu_coupled_propagate(
+                config_path,
+                bm_path,
+                run_dir=str(out_dir),
+                target_entries=req_entries or 200,
+                cache_path=getattr(args, "jax_cache", None) or str(out_dir / ".jax_coupled_cache.npz"),
+            )
+        else:
+            from .jax_tbin import run_gpu_propagate
+            res = run_gpu_propagate(
+                config_path,
+                bm_path,
+                run_dir=str(out_dir),
+                tbins=tbins,
+                target_entries=req_entries or 200,
+                cache_path=getattr(args, "jax_cache", None) or str(out_dir / ".jax_tbin_cache.npz"),
+            )
+    else:
+        res = run_mcmc_propagation_tbins(
+            cfg,
+            tbins=tbins,
+            best_params_file=args.best_params,
+            n_workers=args.n_workers,
+            n_tbin_workers=n_tbin_workers,
+            target_entries=req_entries,
+            stride=getattr(args, "stride", None),
+            output_file=args.output_file,
+            run_dir=run_dir,
+        )
 
     success = res.get("success", False) or "output_file" in res
     if success and getattr(args, "draw_plots", False):
@@ -286,12 +463,29 @@ def cmd_plot(args: argparse.Namespace) -> int:
     formats = tuple(args.formats.split(",")) if hasattr(args, "formats") and args.formats else ("png", "pdf")
     tbins = cfg.dataset.get_t_bins()
 
+    from .export_joint import detect_fit_mode, export_joint_or_coupled_to_nominal
+    fit_mode = detect_fit_mode(config_path)
+    if fit_mode in ("joint", "coupled"):
+        export_joint_or_coupled_to_nominal(
+            config_path,
+            run_dir=getattr(args, "run_dir", None) or getattr(args, "output_dir", None),
+        )
+
+    base_run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
+    if fit_mode == "coupled":
+        _base = Path(base_run_dir or cfg.multi_start.output_dir or f"logs_{cfg.project.name}")
+        if not _base.is_absolute():
+            _base = Path.cwd() / _base
+        primary_ch_name = getattr(cfg.system, "channel", None) or "etapi"
+        primary_run_dir = str(_base / primary_ch_name)
+    else:
+        primary_run_dir = base_run_dir
+
     if getattr(args, "moments_vs_t", False):
-        run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
         res_plots = plot_moments_across_tbins(
             cfg,
             tbins=tbins,
-            run_dir=run_dir,
+            run_dir=primary_run_dir,
             formats=formats,
             style=getattr(args, "style", None),
             sharey=getattr(args, "moments_vs_t_sharey", False),
@@ -300,11 +494,10 @@ def cmd_plot(args: argparse.Namespace) -> int:
         return 0 if res_plots else 1
 
     if getattr(args, "amplitudes_vs_t", False):
-        run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
         res_plots = plot_amplitudes_across_tbins(
             cfg,
             tbins=tbins,
-            run_dir=run_dir,
+            run_dir=primary_run_dir,
             formats=formats,
             style=getattr(args, "style", None),
             sharey=getattr(args, "amplitudes_vs_t_sharey", False),
@@ -313,11 +506,10 @@ def cmd_plot(args: argparse.Namespace) -> int:
         return 0 if res_plots else 1
 
     if getattr(args, "chi2_landscape", False) or getattr(args, "multistart_landscape", False):
-        run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
         res_plots = generate_multistart_landscape_all_tbins_plot(
             cfg,
             tbins=tbins,
-            run_dir=run_dir,
+            run_dir=base_run_dir,
             formats=formats,
             style=getattr(args, "style", None),
             bins=getattr(args, "chi2_bins", None),
@@ -326,7 +518,7 @@ def cmd_plot(args: argparse.Namespace) -> int:
             print(f"[SUCCESS] Generated multi-start Chi2 landscape plot across {len(tbins)} t-bins: {res_plots[0]}")
             return 0
         else:
-            parent_out = Path(run_dir) if run_dir else Path(cfg.multi_start.output_dir if cfg.multi_start.output_dir else "runs")
+            parent_out = Path(base_run_dir) if base_run_dir else Path(cfg.multi_start.output_dir if cfg.multi_start.output_dir else "runs")
             print(f"[WARNING] No multi-start fit starts found to plot in {parent_out}")
             return 1
 
@@ -339,7 +531,7 @@ def cmd_plot(args: argparse.Namespace) -> int:
         res = plot_tbins_parallel(
             cfg,
             tbins=tbins,
-            run_dir=getattr(args, "run_dir", None) or getattr(args, "output_dir", None),
+            run_dir=primary_run_dir,
             formats=formats,
             max_workers=max_workers,
             only_propagated=only_prop,
@@ -349,11 +541,10 @@ def cmd_plot(args: argparse.Namespace) -> int:
 
         # Automatically generate multi-start Chi2 landscape across all t-bins if starts exist and not filtered
         if not (only_prop or only_dist or only_amp):
-            run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
             res_plots = generate_multistart_landscape_all_tbins_plot(
                 cfg,
                 tbins=tbins,
-                run_dir=run_dir,
+                run_dir=base_run_dir,
                 formats=formats,
                 style=getattr(args, "style", None),
                 bins=getattr(args, "chi2_bins", None),
@@ -361,11 +552,128 @@ def cmd_plot(args: argparse.Namespace) -> int:
             if res_plots:
                 print(f"[OK] Saved multi-start Chi2 landscape across all {len(tbins)} t-bins to: {res_plots[0]}")
 
+        # For coupled-channel fits, also plot moments & amplitudes for every extra channel (e.g. etaprimepi)
+        if detect_fit_mode(config_path) == "coupled":
+            import yaml
+            from .schema import SystemParticleConfig
+
+            raw_cc = yaml.safe_load(config_path.read_text()) or {}
+            base_out = Path(
+                getattr(args, "run_dir", None)
+                or getattr(args, "output_dir", None)
+                or cfg.multi_start.output_dir
+                or f"logs_{cfg.project.name}"
+            )
+            if not base_out.is_absolute():
+                base_out = Path.cwd() / base_out
+            for ec in (raw_cc.get("extra_channels") or []):
+                ch_name = str(ec.get("name") or "")
+                ch_tbins = list(ec.get("tbins") or [])
+                if not ch_name or not ch_tbins:
+                    continue
+                cfg_ec = copy.deepcopy(cfg)
+                cfg_ec.system.channel = ch_name
+                cfg_ec.system.name = ch_name
+                d_raw = ec.get("daughters") or []
+                if len(d_raw) == 2:
+                    cfg_ec.system.daughters = [
+                        SystemParticleConfig(
+                            name=str(d["name"] if isinstance(d, dict) else d),
+                            mass=(float(d["mass"]) if isinstance(d, dict) and d.get("mass") is not None else None),
+                        )
+                        for d in d_raw
+                    ]
+                cfg_ec.dataset.moments_dir = str(ec["moments_dir"])
+                cfg_ec.dataset.results_filename = str(ec.get("results_filename", cfg.dataset.results_filename))
+                cfg_ec.dataset.bin_prefix = str(ec.get("bin_prefix", cfg.dataset.bin_prefix))
+                cfg_ec.dataset.var_bin_prefix = str(ec.get("var_bin_prefix", cfg.dataset.var_bin_prefix))
+                cfg_ec.dataset.t_bins = ch_tbins
+                cfg_ec.dataset.t_bin = ch_tbins[0]
+                cfg_ec.dataset.use_covariance = bool(ec.get("use_covariance", cfg.dataset.use_covariance))
+                mb = ec.get("mass_bins") or {}
+                if "min" in mb:
+                    cfg_ec.dataset.mass_bins.min = float(mb["min"])
+                if "max" in mb:
+                    cfg_ec.dataset.mass_bins.max = float(mb["max"])
+                if "step" in mb:
+                    cfg_ec.dataset.mass_bins.step = float(mb["step"])
+                if "included_L" in ec:
+                    cfg_ec.chi2.included_L = list(ec["included_L"])
+                if "max_l" in ec:
+                    cfg_ec.chi2.max_l = int(ec["max_l"])
+                raw_pvec = ec.get("pvec_order_by_l") or {}
+                pvec_map = {int(k): int(v) for k, v in raw_pvec.items()} if isinstance(raw_pvec, dict) else {}
+                if "pvec_order" in ec and not pvec_map:
+                    default_po = int(ec["pvec_order"])
+                    pvec_map = {l_k: default_po for l_k in (0, 1, 2, 3, 4)}
+                if pvec_map:
+                    import re as _re
+                    for w_ec in cfg_ec.waves:
+                        if int(w_ec.l) in pvec_map:
+                            po_val = pvec_map[int(w_ec.l)]
+                            if w_ec.formula:
+                                w_ec.formula = _re.sub(r'pvec_order\s*=\s*-?\d+', f'pvec_order={po_val}', w_ec.formula)
+                            w_ec.parameters = [
+                                pn for pn in (w_ec.parameters or [])
+                                if not ((pn.startswith("re_") or pn.startswith("im_"))
+                                        and pn.rsplit("_", 1)[-1].isdigit()
+                                        and int(pn.rsplit("_", 1)[-1]) > po_val)
+                            ]
+
+                ch_root = base_out / ch_name
+                if len(ch_tbins) == 1:
+                    cfg_ec.dataset.t_bin = ch_tbins[0]
+                    ec_rundir = get_run_directory(cfg_ec, str(ch_root))
+                    if ec_rundir.nominal_best_root.is_file():
+                        ec_res = run_all_diagnostics_and_plots(
+                            cfg_ec,
+                            ec_rundir,
+                            formats=formats,
+                            only_propagated=only_prop,
+                            only_distributions=only_dist,
+                            only_amplitudes=only_amp,
+                        )
+                        print(f"[OK] [{ch_name}/{ch_tbins[0]}] Generated {len(ec_res['plots'])} plot files in: {ec_rundir.plots_dir}")
+                    if not (only_prop or only_dist):
+                        ec_amp_t = plot_amplitudes_across_tbins(
+                            cfg_ec,
+                            tbins=ch_tbins,
+                            run_dir=str(ch_root),
+                            formats=formats,
+                            style=getattr(args, "style", None),
+                            sharey=getattr(args, "amplitudes_vs_t_sharey", False),
+                            allow_single_tbin=True,
+                        )
+                        if ec_amp_t:
+                            print(f"[OK] [{ch_name}] Generated {len(ec_amp_t)} spd/amplitudes summary plot files in: {ch_root / 'plots' / 'amplitudes_vs_t'}")
+                else:
+                    plot_tbins_parallel(
+                        cfg_ec,
+                        tbins=ch_tbins,
+                        run_dir=str(ch_root),
+                        formats=formats,
+                        max_workers=max_workers,
+                        only_propagated=only_prop,
+                        only_distributions=only_dist,
+                        only_amplitudes=only_amp,
+                    )
+
         return 0 if (res.get("success", False) or res.get("total_plots", 0) > 0) else 1
+
+    from common.ui import print_header
 
     run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
     rundir = get_run_directory(cfg, run_dir)
-    print(f"\nGenerating plots from run directory: {rundir.root}")
+    print_header(
+        "Moments2Amplitudes Plots",
+        subtitle="\n".join([
+            f"Project:       {cfg.project.name}",
+            f"t-Bin:         {cfg.dataset.t_bin}",
+            f"Formats:       {', '.join(formats)}",
+            f"Output Dir:    {rundir.plots_dir}",
+        ]),
+        style="blue",
+    )
     
     if not rundir.nominal_best_root.is_file():
         legacy_best = rundir.root / "central_best_params.root"
@@ -400,23 +708,38 @@ def cmd_summary(args: argparse.Namespace) -> int:
 
     apply_cli_overrides(cfg, args)
 
+    from common.ui import print_header, print_table
+    from .export_joint import detect_fit_mode, export_joint_or_coupled_to_nominal
+
+    if detect_fit_mode(config_path) in ("joint", "coupled"):
+        export_joint_or_coupled_to_nominal(
+            config_path,
+            run_dir=getattr(args, "run_dir", None) or getattr(args, "output_dir", None),
+        )
+
     tbins = cfg.dataset.get_t_bins()
     if len(tbins) > 1 and not (getattr(args, "tbin", None) or getattr(args, "t_bin", None)):
-        print(f"\nGenerating fit summaries across {len(tbins)} t-bins...")
+        print_header(
+            "Moments2Amplitudes Fit Summary",
+            subtitle="\n".join([
+                f"Project:       {cfg.project.name}",
+                f"t-Bins ({len(tbins)}):    {', '.join(tbins)}",
+                f"Output Dir:    {getattr(args, 'run_dir', None) or getattr(args, 'output_dir', None) or cfg.multi_start.output_dir or 'runs'}",
+            ]),
+            style="blue",
+        )
+        overview_rows = []
         for t_name in tbins:
             cfg_t = copy.deepcopy(cfg)
             cfg_t.dataset.t_bin = t_name
             rundir = get_run_directory(cfg_t, getattr(args, "run_dir", None) or getattr(args, "output_dir", None))
-            print(f"\n=======================================================")
-            print(f" Fit Summary: t-bin [{t_name}] ({rundir.root})")
-            print(f"=======================================================")
             target_root = rundir.nominal_best_root
             if not target_root.is_file():
                 legacy_best = rundir.root / "central_best_params.root"
                 if legacy_best.is_file():
                     target_root = legacy_best
                 else:
-                    print(f"[WARNING] No fit results found in {rundir.root}. Skipping.")
+                    overview_rows.append((t_name, "-", "-", "-", "[bold yellow]⚠ NO FIT[/bold yellow]", str(rundir.root)))
                     continue
             mcmc_target = rundir.mcmc_propagated_root if rundir.mcmc_propagated_root.is_file() else None
             summary = FitSummary(cfg_t, rundir)
@@ -426,11 +749,38 @@ def cmd_summary(args: argparse.Namespace) -> int:
                 if logs:
                     summary.load_from_log(logs[0], mcmc_file=mcmc_target)
             txt_path, md_path = summary.save_reports()
-            print(f"\n{summary.generate_ascii_table()}\n")
+            chi2_s = f"{summary.chi2:.2f}" if getattr(summary, "chi2", None) else "-"
+            if summary.status == 0 and summary.is_valid and not summary.at_limit:
+                status_s = "[bold green]✓ OK[/bold green]"
+            elif summary.at_limit:
+                status_s = "[bold yellow]⚠ LIMIT[/bold yellow]"
+            else:
+                status_s = "[bold red]✗ FAIL[/bold red]"
+            cov_s = "[bold green]yes[/bold green]" if summary.is_valid_error else "[yellow]no[/yellow]"
+            mcmc_s = "yes" if mcmc_target else "no"
+            overview_rows.append((t_name, chi2_s, mcmc_s, cov_s, status_s, str(rundir.root)))
+            print_header(f"Fit Summary  [{t_name}]", subtitle=f"Run Dir:       {rundir.root}", style="cyan")
+            summary.print_rich()
+        print_table(
+            f"Multi-t-Bin Fit Overview ({len(tbins)} t-bins)",
+            ["t-bin", "Min χ²", "MCMC", "Valid Err", "Status", "Run Directory"],
+            overview_rows,
+            col_styles=["bold cyan", None, None, None, None, "dim"],
+            justify=["left", "right", "center", "center", "center", "left"],
+        )
         return 0
 
     run_dir = getattr(args, "run_dir", None) or getattr(args, "output_dir", None)
     rundir = get_run_directory(cfg, run_dir)
+    print_header(
+        "Moments2Amplitudes Fit Summary",
+        subtitle="\n".join([
+            f"Project:       {cfg.project.name}",
+            f"t-Bin:         {cfg.dataset.t_bin}",
+            f"Run Dir:       {rundir.root}",
+        ]),
+        style="blue",
+    )
 
     target_root = rundir.nominal_best_root
     if not target_root.is_file():
@@ -450,7 +800,7 @@ def cmd_summary(args: argparse.Namespace) -> int:
         if logs:
             summary.load_from_log(logs[0], mcmc_file=mcmc_target)
     txt_path, md_path = summary.save_reports()
-    print(f"\n{summary.generate_ascii_table()}\n")
+    summary.print_rich()
     print(f"[OK] Saved reports:")
     print(f"  - Text:     {txt_path}")
     print(f"  - Markdown: {md_path}")
@@ -719,6 +1069,10 @@ def main():
     fit_ms.add_argument("--n-threads", type=int, default=None, metavar="N", help="Parallel worker threads per fit.")
     fit_ms.add_argument("--tbin-workers", type=int, default=None, metavar="N", help="Max concurrent t-bins running in parallel.")
     fit_ms.add_argument("--timeout", type=int, default=None, metavar="SEC", help="Per-seed ROOT fit timeout in seconds (0 disables timeout).")
+    fit_ms.add_argument("--backend", choices=("minuit2", "jax"), default=None, help="Optimization backend (overrides YAML 'backend:', default 'minuit2').")
+    fit_ms.add_argument("--brufit-moments", dest="brufit_moments", type=str, default=None, metavar="FILE", help="Dumped ConfigureAmpsNoValues(2,2,2) moment formulas for --backend jax.")
+    fit_ms.add_argument("--jax-cache", dest="jax_cache", type=str, default=None, metavar="FILE", help="Optional .npz cache path for --backend jax.")
+    fit_ms.add_argument("--ref-root", dest="ref_root", type=str, default=None, metavar="FILE", help="Reference JointResults_*.root parameter layout for joint --backend jax.")
 
     fit_prop = p_fit.add_argument_group("Optional MCMC Propagation (--propagate)")
     fit_prop.add_argument("--propagate", action="store_true", help="Also run MCMC uncertainty propagation after fit convergence.")
@@ -750,6 +1104,9 @@ def main():
     prop_exec.add_argument("--target-entries", "--max-entries", dest="target_entries", type=int, default=None, metavar="N", help="Target number of posterior entries to propagate.")
     prop_exec.add_argument("--stride", type=int, default=None, metavar="N", help="MCMC thinning stride override (default: auto-calculated).")
     prop_exec.add_argument("--timeout", dest="mcmc_timeout", type=int, default=None, metavar="SEC", help="Per-worker MCMC propagation timeout in seconds (0 disables timeout).")
+    prop_exec.add_argument("--backend", choices=("minuit2", "jax"), default=None, help="Propagation backend (overrides YAML 'backend:', default 'minuit2').")
+    prop_exec.add_argument("--brufit-moments", dest="brufit_moments", type=str, default=None, metavar="FILE", help="Dumped ConfigureAmpsNoValues(2,2,2) moment formulas for --backend jax.")
+    prop_exec.add_argument("--jax-cache", dest="jax_cache", type=str, default=None, metavar="FILE", help="Optional .npz cache path for --backend jax.")
 
     prop_plt = p_prop.add_argument_group("Post-Propagation Plotting")
     prop_plt.add_argument("--plot", dest="draw_plots", action="store_true", help="Automatically draw propagated amplitude plots after completion.")
@@ -862,5 +1219,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)
 

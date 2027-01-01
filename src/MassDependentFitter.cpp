@@ -536,7 +536,19 @@ namespace m2pw {
 
             std::vector<double> params;
             const int funcType = massDepFuncs_[funcIndex].GetFuncType();
-            if (!BuildWaveParameters(par_name, waveName, funcType, massDepPars, params)) {
+            std::vector<TString> customParamNames;
+            if (funcType == static_cast<int>(MassDependenceConfig::ModelType::CustomFormula) || funcType == 5) {
+                for (const auto& [ellKey, wConfigs] : GetMassDependenceConfig().massDependentWaves) {
+                    for (const auto& wc : wConfigs) {
+                        if (wc.waveName == waveName && !wc.parameterNames.empty()) {
+                            customParamNames = wc.parameterNames;
+                            break;
+                        }
+                    }
+                    if (!customParamNames.empty()) break;
+                }
+            }
+            if (!BuildWaveParameters(par_name, waveName, funcType, massDepPars, params, customParamNames)) {
                 continue;
             }
 

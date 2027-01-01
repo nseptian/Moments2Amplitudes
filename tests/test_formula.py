@@ -161,8 +161,10 @@ class TestFormula(unittest.TestCase):
         self.assertIn("std::polar(1.0, phase2)", expr)
 
     def test_translate_function_style_bw_and_flatte(self):
+        from mom2amp.symbolic import MASS_ETA, MASS_PI0
+
         _, expr_bw = translate_formula_to_cpp("sqrt(rho_system) * bw(k, M, width)", ["k", "M", "width"])
-        self.assertIn("m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.1349768)", expr_bw)
+        self.assertIn(f"m2pw::MassDependentFunction::PhaseSpaceFactor(mass, {MASS_ETA}, {MASS_PI0})", expr_bw)
         self.assertIn("m2pw::MassDependentFunction::BreitWigner(mass, k, M, width)", expr_bw)
 
         _, expr_pk = translate_formula_to_cpp("peak_bw(k, M, width)", ["k", "M", "width"])
