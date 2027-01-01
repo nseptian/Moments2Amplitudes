@@ -801,6 +801,7 @@ def load_config(file_path: Union[str, Path]) -> FitConfig:
         enabled=bool(mcmc_dict.get("enabled", False)),
         mcmc_tree_path=mcmc_dict.get("mcmc_tree_path", ""),
         burn_in=int(mcmc_dict.get("burn_in", 0)),
+        burn_in_percent=float(mcmc_dict.get("burn_in_percent", 10.0)),
         target_entries=int(target_entries_val),
         stride=stride_parsed,
         n_workers=int(mcmc_dict["n_workers"]) if "n_workers" in mcmc_dict and mcmc_dict["n_workers"] is not None else get_default_max_workers(),
@@ -1053,6 +1054,8 @@ def validate_config(config: FitConfig) -> List[str]:
     if config.mcmc_propagation.enabled:
         if config.mcmc_propagation.burn_in < 0:
             errors.append("mcmc_propagation burn_in must be non-negative.")
+        if not (0.0 <= config.mcmc_propagation.burn_in_percent < 100.0):
+            errors.append("mcmc_propagation burn_in_percent must be in [0, 100).")
         if config.mcmc_propagation.stride is not None and config.mcmc_propagation.stride < 1:
             errors.append("mcmc_propagation stride must be at least 1.")
 

@@ -585,6 +585,11 @@ def build_joint_s2_param_spec_from_yaml(config_path: str | Path) -> Dict[str, An
     (no reference ``JointResults_*.root`` required).
     """
     cfg = load_config(config_path)
+    waves_by_l = {w.l: [r.name for r in w.resonances] for w in cfg.waves}
+    if waves_by_l != {0: ["a0_980"], 1: ["pi1_1600"], 2: ["a2_1320", "a2_1700"]}:
+        raise ValueError(
+            f"jax_joint currently supports S2 a0_980 + pi1_1600 + a2_1320/a2_1700 only; got waves={waves_by_l}"
+        )
     res_map = {(w.l, r.name): r for w in cfg.waves for r in w.resonances}
     tbins = list(cfg.dataset.get_t_bins())
 

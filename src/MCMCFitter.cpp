@@ -43,7 +43,7 @@ namespace m2pw {
         }
 
         const Long64_t totalAvailable = moms.GetMCMCEntries();
-        if (burnIn < 0) burnIn = 0;
+        if (burnIn <= 0) burnIn = static_cast<Long64_t>(0.10 * totalAvailable);
         if (stride < 1) stride = 1;
 
         const Long64_t startEntry = burnIn;

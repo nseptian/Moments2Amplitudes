@@ -160,104 +160,54 @@ def load_coupled_dataset_cache(
 
 def _build_coupled_s2_layout(config_path: str | Path, data: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Build exact shared + per-(channel, tbin) free parameter registry for the
-    coupled-channel S2/PnoBG/D0 K-matrix/P-vector configuration.
+    Build exact shared + per-(channel, tbin) free parameter registry for any
+    coupled-channel K-matrix/P-vector YAML configuration via ``mom2amp.jax_model``.
     """
-    from .config import load_config
+    from .jax_model import build_block_local_layout, parse_waves_spec_from_yaml
 
-    cfg = load_config(config_path)
-    shared_defs = [
-        ("MD_shared_a0_980_Mass_a0_980", 0, "a0_980", "mass"),
-        ("MD_shared_a0_980_g_a0_980_etapi", 0, "a0_980", "g_etapi"),
-        ("MD_shared_pi1_1600_Mass_pi1_1600", 1, "pi1_1600", "mass"),
-        ("MD_shared_pi1_1600_g_pi1_1600_etapi", 1, "pi1_1600", "g_etapi"),
-        ("MD_shared_pi1_1600_g_pi1_1600_etaprimepi", 1, "pi1_1600", "g_etaprimepi"),
-        ("MD_shared_a2_1320_1700_Mass_a2_1320", 2, "a2_1320", "mass"),
-        ("MD_shared_a2_1320_1700_g_a2_1320_etapi", 2, "a2_1320", "g_etapi"),
-        ("MD_shared_a2_1320_1700_g_a2_1320_etaprimepi", 2, "a2_1320", "g_etaprimepi"),
-        ("MD_shared_a2_1320_1700_Mass_a2_1700", 2, "a2_1700", "mass"),
-        ("MD_shared_a2_1320_1700_g_a2_1700_etapi", 2, "a2_1700", "g_etapi"),
-        ("MD_shared_a2_1320_1700_g_a2_1700_etaprimepi", 2, "a2_1700", "g_etaprimepi"),
-    ]
-    res_map = {(w.l, r.name): r for w in cfg.waves for r in w.resonances}
-
-    shared_names, shared_init, shared_lo, shared_hi, shared_scales = [], [], [], [], []
-    priors_idx, priors_mu, priors_inv_sig2 = [], [], []
-    for i, (pname, ell, rname, field) in enumerate(shared_defs):
-        r = res_map[(ell, rname)]
-        val = float(getattr(r, field))
-        lim = getattr(r, f"{field}_limits")
-        shared_names.append(pname)
-        shared_init.append(val)
-        shared_lo.append(float(lim[0]))
-        shared_hi.append(float(lim[1]))
-        shared_scales.append(0.05 if field == "mass" else 0.15)
-        gc_map = getattr(r, "gaussian_constraints", None) or {}
-        if field in gc_map:
-            c = gc_map[field]
-            mu, sig = (c["mean"], c["sigma"]) if isinstance(c, dict) else (c[0], c[1])
-            priors_idx.append(i)
-            priors_mu.append(float(mu))
-            priors_inv_sig2.append(1.0 / (float(sig) ** 2))
-
-    # Fixed g_a0_980_etaprimepi from YAML
-    g_a0_etap_fixed = float(res_map[(0, "a0_980")].g_etaprimepi)
-
+    ch_names = [cm["name"] for cm in data["channels_meta"]]
+    wspec = parse_waves_spec_from_yaml(config_path, coupled_channels=ch_names)
+    shared_names = list(wspec["shared_names"])
+    shared_scales = list(wspec["shared_scales"])
     free_names = list(shared_names)
     free_scales = list(shared_scales)
     blocks = []
     offset = len(shared_names)
     for cm in data["channels_meta"]:
         ch_name = cm["name"]
-        pvec_s = int(cm["pvec_order_by_l"].get("0", 2))
-        s_terms = ["beta_a0_980"]
-        s_scs = [50.0]
-        for ord_i in range(pvec_s + 1):
-            sc = 100.0 if ord_i == 0 else (300.0 if ord_i == 1 else 500.0)
-            s_terms.extend([f"re_{ord_i}", f"im_{ord_i}"])
-            s_scs.extend([sc, sc])
+        pvec_override = {int(k): int(v) for k, v in (cm.get("pvec_order_by_l") or {}).items()}
         for tb in cm["t_bins"]:
             label = f"{ch_name}_{tb}"
             blk_start = offset
-            for refl in ("a", "b"):
-                for suff, sc in zip(s_terms, s_scs):
-                    free_names.append(f"{label}::MD_{refl}_0_0_a0_980_{suff}")
-                    free_scales.append(sc)
-                free_names.append(f"{label}::MD_shared{refl}_a0_980_globalphase")
-                free_scales.append(np.pi)
-            for refl in ("a", "b"):
-                for m in (-1, 0, 1):
-                    free_names.append(f"{label}::MD_{refl}_1_{m}_pi1_1600_beta_pi1_1600")
-                    free_scales.append(40.0)
-                free_names.append(f"{label}::MD_shared{refl}_pi1_1600_globalphase")
-                free_scales.append(np.pi)
-            for refl in ("a", "b"):
-                for m in (-2, -1, 0, 1, 2):
-                    for suff, sc in (("beta_a2_1320", 40.0), ("beta_a2_1700", 40.0), ("re_0", 20.0), ("im_0", 20.0)):
-                        free_names.append(f"{label}::MD_{refl}_2_{m}_a2_1320_1700_{suff}")
-                        free_scales.append(sc)
-                free_names.append(f"{label}::MD_shared{refl}_a2_1320_1700_globalphase")
-                free_scales.append(np.pi)
-            blk_len = len(free_names) - blk_start
+            loc_names, loc_scales, fixed_zeros, blk_waves = build_block_local_layout(
+                wspec, pvec_override=pvec_override, prefix=f"{label}::"
+            )
+            free_names.extend(loc_names)
+            free_scales.extend(loc_scales.tolist())
+            blk_len = len(loc_names)
             blocks.append({
                 "label": label,
                 "channel": ch_name,
                 "tbin": tb,
                 "start": blk_start,
                 "size": blk_len,
-                "pvec_s": pvec_s,
+                "blk_waves": blk_waves,
+                "fixed_zeros": fixed_zeros,
+                "pvec_s": next((bw["pvec_order"] for bw in blk_waves if bw["l"] == 0), 2),
             })
             offset = len(free_names)
 
     return {
+        "wave_spec": wspec,
         "shared_names": shared_names,
-        "shared_init": np.asarray(shared_init, dtype=np.float64),
-        "shared_lo": np.asarray(shared_lo, dtype=np.float64),
-        "shared_hi": np.asarray(shared_hi, dtype=np.float64),
-        "priors_idx": np.asarray(priors_idx, dtype=np.int32),
-        "priors_mu": np.asarray(priors_mu, dtype=np.float64),
-        "priors_inv_sig2": np.asarray(priors_inv_sig2, dtype=np.float64),
-        "g_a0_etap_fixed": g_a0_etap_fixed,
+        "shared_init": wspec["shared_init"],
+        "shared_lo": wspec["shared_lo"],
+        "shared_hi": wspec["shared_hi"],
+        "priors_idx": wspec["priors_idx"],
+        "priors_mu": wspec["priors_mu"],
+        "priors_inv_sig2": wspec["priors_inv_sig2"],
+        "fixed_shared": wspec["fixed_shared"],
+        "g_a0_etap_fixed": float(wspec["fixed_shared"].get("MD_shared_a0_980_g_a0_980_etaprimepi", 0.2)),
         "free_names": free_names,
         "free_scales": np.asarray(free_scales, dtype=np.float64),
         "blocks": blocks,
@@ -426,75 +376,35 @@ def run_gpu_coupled_s2(
         }
 
     def _make_full_chi2(dtype, eps_imag: float):
-        cdtype = jnp.complex128 if dtype == jnp.float64 else jnp.complex64
+        from .jax_model import build_channel_kinematics, eval_block_amplitudes
+
+        wspec = layout["wave_spec"]
         C = jnp.asarray(data["C"], dtype=dtype)
-        I3, I2 = jnp.eye(3, dtype=cdtype), jnp.eye(2, dtype=cdtype)
         p_idx = jnp.asarray(layout["priors_idx"])
         p_mu = jnp.asarray(layout["priors_mu"], dtype=dtype)
         p_is2 = jnp.asarray(layout["priors_inv_sig2"], dtype=dtype)
-        consts = {cm["name"]: _make_ch_consts(cm["name"], dtype, eps_imag) for cm in data["channels_meta"]}
-        g_a0_ep_j = jnp.asarray(g_a0_etap, dtype=dtype)
-
-        def _eval_block_chi2(sh, loc_blk, cc, ti: int):
-            m_a0, g_a0_ep = sh[0], sh[1]
-            m_pi1, g_pi1_e, g_pi1_ep = sh[2], sh[3], sh[4]
-            m_a2_1, g_a2_1_e, g_a2_1_ep = sh[5], sh[6], sh[7]
-            m_a2_2, g_a2_2_e, g_a2_2_ep = sh[8], sh[9], sh[10]
-            s_c = cc["s_c"]
-            oi = cc["out_idx"]
-            pi_ = cc["p_idx"]
-            ps = cc["ps_sqrt"]
-
-            # Universal K-matrix: r_KK ALWAYS anchors to g_*_etapi!
-            g_s = jnp.stack([g_a0_ep, jnp.asarray(0.892, dtype) * g_a0_ep, g_a0_ep_j])
-            denom_s = m_a0 * m_a0 - s_c
-            K_s = (g_s[None, :, None] * g_s[None, None, :]) / denom_s[:, None, None]
-            M_s_inv0 = jnp.linalg.inv(I3[None] - K_s * cc["sig_s"][:, None, :])[:, oi, :]
-
-            g_p = jnp.stack([g_pi1_e, g_pi1_ep])[None, :] * cc["B_p"]
-            denom_p = m_pi1 * m_pi1 - s_c
-            K_p = (g_p[:, :, None] * g_p[:, None, :]) / denom_p[:, None, None]
-            M_p_inv0 = jnp.linalg.inv(I2[None] - 1j * K_p * cc["rho_p"][:, None, :])[:, pi_, :]
-
-            g_d1 = jnp.stack([g_a2_1_e, jnp.asarray(0.724, dtype) * g_a2_1_e, g_a2_1_ep])[None, :] * cc["B_d"]
-            g_d2 = jnp.stack([g_a2_2_e, jnp.asarray(0.724, dtype) * g_a2_2_e, g_a2_2_ep])[None, :] * cc["B_d"]
-            d_d1, d_d2 = m_a2_1 * m_a2_1 - s_c, m_a2_2 * m_a2_2 - s_c
-            K_d = (g_d1[:, :, None] * g_d1[:, None, :]) / d_d1[:, None, None] + (g_d2[:, :, None] * g_d2[:, None, :]) / d_d2[:, None, None]
-            M_d_inv0 = jnp.linalg.inv(I3[None] - 1j * K_d * cc["rho_d"][:, None, :])[:, oi, :]
-
-            pvec_s = cc["pvec_s"]
-            n_s_per_r = 1 + 2 * (pvec_s + 1) + 1
-            s_loc = loc_blk[: 2 * n_s_per_r].reshape(2, n_s_per_r)
-            p_loc = loc_blk[2 * n_s_per_r : 2 * n_s_per_r + 8].reshape(2, 4)
-            d_loc = loc_blk[2 * n_s_per_r + 8 :].reshape(2, 21)
-
-            P_s = (s_loc[:, 0:1, None] * g_s[None, None, :]) / denom_s[None, :, None]
-            bg_s = s_loc[:, 1:2] + 1j * s_loc[:, 2:3]
-            if pvec_s >= 1:
-                bg_s = bg_s + (s_loc[:, 3:4] + 1j * s_loc[:, 4:5]) * cc["z_s"][None, :]
-            if pvec_s >= 2:
-                bg_s = bg_s + (s_loc[:, 5:6] + 1j * s_loc[:, 6:7]) * cc["z_s2"][None, :]
-            P_s = P_s.at[:, :, oi].add(bg_s)
-            A_s = ps[None, :] * jnp.einsum("mj,rmj->rm", M_s_inv0, P_s) * jnp.exp(1j * s_loc[:, -1:])
-
-            F_p0_u = jnp.einsum("mj,mj->m", M_p_inv0, g_p / denom_p[:, None])
-            A_p = ps[None, None, :] * p_loc[:, :3, None] * F_p0_u[None, None, :] * jnp.exp(1j * p_loc[:, 3:4, None])
-
-            d_m = d_loc[:, :20].reshape(2, 5, 4)
-            F_d_b1 = jnp.einsum("mj,mj->m", M_d_inv0, g_d1 / d_d1[:, None])
-            F_d_b2 = jnp.einsum("mj,mj->m", M_d_inv0, g_d2 / d_d2[:, None])
-            F_d_bg = M_d_inv0[:, oi] * cc["B_d"][:, oi]
-            F_d0 = (
-                d_m[:, :, 0:1] * F_d_b1[None, None, :]
-                + (d_m[:, :, 1:2] * jnp.exp(1j * d_loc[:, 20:21, None])) * F_d_b2[None, None, :]
-                + (d_m[:, :, 2:3] + 1j * d_m[:, :, 3:4]) * F_d_bg[None, None, :]
+        blk_by_ch_ti = {}
+        consts = {}
+        for cm in data["channels_meta"]:
+            cn = cm["name"]
+            ck = ch_kin[cn]
+            mk = build_channel_kinematics(
+                ck["masses"], cn, float(cm["m1"]), float(cm["m2"]),
+                wspec, dtype, eps_imag, scale=float(cm["scale"]),
             )
-            A_d = ps[None, None, :] * F_d0
+            mk["H_data"] = jnp.asarray(ck["H_data"], dtype=dtype)
+            mk["W_inv"] = jnp.asarray(ck["W_inv"], dtype=dtype)
+            consts[cn] = mk
+        for blk in layout["blocks"]:
+            ti = ch_kin[blk["channel"]]["t_bins"].index(blk["tbin"])
+            blk_by_ch_ti[(blk["channel"], ti)] = blk
 
-            A = jnp.concatenate([
-                jnp.concatenate([A_s[0:1], A_p[0], A_d[0]], axis=0),
-                jnp.concatenate([A_s[1:2], A_p[1], A_d[1]], axis=0),
-            ], axis=0).T
+        def _eval_block_chi2(sh, loc_blk, cc, ti: int, blk_waves=None):
+            if blk_waves is None:
+                # Match block by object identity in consts
+                cn_match = next(k for k, v in consts.items() if v is cc)
+                blk_waves = blk_by_ch_ti[(cn_match, ti)]["blk_waves"]
+            A = eval_block_amplitudes(wspec, blk_waves, sh, loc_blk, cc, dtype)
             RR = A.real[:, :, None] * A.real[:, None, :] + A.imag[:, :, None] * A.imag[:, None, :]
             delta = jnp.einsum("kij,mij->mk", C, RR) - cc["H_data"][ti]
             return jnp.einsum("mi,mij,mj->", delta, cc["W_inv"][ti], delta)
@@ -502,9 +412,12 @@ def run_gpu_coupled_s2(
         def chi2_fn(x):
             sh = x[:n_sh]
             total_mom = jnp.asarray(0.0, dtype=dtype)
-            for bi, blk in enumerate(layout["blocks"]):
+            for blk in layout["blocks"]:
                 ti = ch_kin[blk["channel"]]["t_bins"].index(blk["tbin"])
-                total_mom = total_mom + _eval_block_chi2(sh, x[blk["start"] : blk["start"] + blk["size"]], consts[blk["channel"]], ti)
+                total_mom = total_mom + _eval_block_chi2(
+                    sh, x[blk["start"] : blk["start"] + blk["size"]],
+                    consts[blk["channel"]], ti, blk_waves=blk["blk_waves"],
+                )
             d_pr = sh[p_idx] - p_mu
             return total_mom + jnp.sum(d_pr * d_pr * p_is2)
 
@@ -514,7 +427,10 @@ def run_gpu_coupled_s2(
             tot_mom = 0.0
             for blk in layout["blocks"]:
                 ti = ch_kin[blk["channel"]]["t_bins"].index(blk["tbin"])
-                cv = float(_eval_block_chi2(sh, x[blk["start"] : blk["start"] + blk["size"]], consts[blk["channel"]], ti))
+                cv = float(_eval_block_chi2(
+                    sh, x[blk["start"] : blk["start"] + blk["size"]],
+                    consts[blk["channel"]], ti, blk_waves=blk["blk_waves"],
+                ))
                 by_blk[blk["label"]] = cv
                 tot_mom += cv
             d_pr = sh[p_idx] - p_mu
@@ -719,12 +635,13 @@ def run_gpu_coupled_s2(
     best_idx = min(range(len(polished_basins)), key=lambda i: (0 if polished_basins[i]["is_valid"] else 1, polished_basins[i]["total"]))
     _print_basin_table("Coupled-Channel Candidate Basins", polished_basins, best_idx, plateau_tol=plateau_delta_chi2)
     win = polished_basins[best_idx]
-    all_names = list(layout["free_names"]) + ["MD_shared_a0_980_g_a0_980_etaprimepi"]
-    all_vals = list(win["x_np"]) + [g_a0_etap]
-    all_errs = list(win["errs_free"]) + [0.0]
-    all_shared = [i < n_sh for i in range(D)] + [True]
-    all_fixed = [False] * D + [True]
-    all_lim = win["all_lim"]
+    fixed_sh = layout.get("fixed_shared") or {}
+    all_names = list(layout["free_names"]) + list(fixed_sh.keys())
+    all_vals = list(win["x_np"]) + [float(v) for v in fixed_sh.values()]
+    all_errs = list(win["errs_free"]) + [0.0] * len(fixed_sh)
+    all_shared = [i < n_sh for i in range(D)] + [True] * len(fixed_sh)
+    all_fixed = [False] * D + [True] * len(fixed_sh)
+    all_lim = list(win["all_lim"][:D]) + [False] * len(fixed_sh)
     at_limit, is_valid, edm, evals, bd = win["at_limit"], win["is_valid"], win["edm"], [win["min_eig"]], win["bd"]
     out_p = write_coupled_results_root(
         out_root_path, all_names, np.asarray(all_vals), np.asarray(all_errs),
@@ -756,6 +673,7 @@ def _load_mcmc_draws_for_channel_tbin(
     moment_names: Sequence[str],
     target_entries: int,
     burn_in: int = 0,
+    burn_in_percent: float = 10.0,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Sample ``(entry_ids, weights, H_draws)`` with shape ``(N, n_m, n_mom)`` for one (channel, tbin)."""
     import uproot
@@ -774,9 +692,12 @@ def _load_mcmc_draws_for_channel_tbin(
             n = uf["MCMCTree"].num_entries
             min_entries = n if min_entries is None else min(min_entries, n)
 
-    avail = max(1, (min_entries or 1) - int(burn_in))
+    eff_burn_in = int(burn_in)
+    if eff_burn_in <= 0:
+        eff_burn_in = int((float(burn_in_percent) / 100.0) * (min_entries or 0))
+    avail = max(1, (min_entries or 1) - eff_burn_in)
     stride = max(1, avail // max(1, target_entries))
-    entry_ids = np.arange(int(burn_in), int(burn_in) + avail, stride, dtype=np.int64)[:target_entries]
+    entry_ids = np.arange(eff_burn_in, eff_burn_in + avail, stride, dtype=np.int64)[:target_entries]
     N = len(entry_ids)
 
     H_draws = np.zeros((N, len(masses), len(moment_names)), dtype=np.float64)
@@ -829,6 +750,7 @@ def run_gpu_coupled_propagate(
     cfg = load_config(config_path)
     raw_yaml = yaml.safe_load(Path(config_path).read_text()) or {}
     burn_in = int(getattr(cfg.mcmc_propagation, "burn_in", 0) or 0)
+    burn_in_percent = float(getattr(cfg.mcmc_propagation, "burn_in_percent", 10.0))
     out_root = Path(run_dir or cfg.multi_start.output_dir or f"logs_coupled_{cfg.project.name}")
     if not out_root.is_absolute():
         out_root = Path.cwd() / out_root
@@ -936,82 +858,23 @@ def run_gpu_coupled_propagate(
                 _cm_sigma_np(s_c_np, MASS_KP, MASS_KP),
                 _cm_sigma_np(s_c_np, MASS_ETAP, MASS_PI0),
             ], axis=-1), dtype=jnp.complex128)
-            rho_p = jnp.asarray(np.stack([_rho_np(s_c_np, MASS_ETA, MASS_PI0), _rho_np(s_c_np, MASS_ETAP, MASS_PI0)], axis=-1), dtype=jnp.complex128)
-            B_p = jnp.asarray(np.stack([_barrier_np(s_c_np, MASS_ETA, MASS_PI0, 1), _barrier_np(s_c_np, MASS_ETAP, MASS_PI0, 1)], axis=-1), dtype=jnp.complex128)
-            rho_d = jnp.asarray(np.stack([_rho_np(s_c_np, MASS_ETA, MASS_PI0), _rho_np(s_c_np, MASS_KP, MASS_KP), _rho_np(s_c_np, MASS_ETAP, MASS_PI0)], axis=-1), dtype=jnp.complex128)
-            B_d = jnp.asarray(np.stack([_barrier_np(s_c_np, MASS_ETA, MASS_PI0, 2), _barrier_np(s_c_np, MASS_KP, MASS_KP, 2), _barrier_np(s_c_np, MASS_ETAP, MASS_PI0, 2)], axis=-1), dtype=jnp.complex128)
-            sq_diff, sq_exp = np.sqrt(s_c_np - sp_c), np.sqrt(1.44 - sp_c)
-            z_s = jnp.asarray((sq_diff - sq_exp) / (sq_diff + sq_exp), dtype=jnp.complex128)
-            z_s2 = z_s * z_s
-            W_t = jnp.asarray(data[f"{cn}_W_inv"][ti], dtype=jnp.float64)
-            oi = 0 if cn == "etapi" else (2 if cn == "etaprimepi" else 1)
-            pi_ = 0 if cn == "etapi" else 1
-            pvec_s = int(blk["pvec_s"])
+            from .jax_model import build_channel_kinematics, eval_block_amplitudes
 
+            wspec = layout["wave_spec"]
+            blk_waves = blk["blk_waves"]
+            ch_kin_blk = build_channel_kinematics(
+                masses_np, cn, m1, m2, wspec, jnp.float64, 1e-12, scale=float(cm["scale"])
+            )
+            W_t = jnp.asarray(data[f"{cn}_W_inv"][ti], dtype=jnp.float64)
             lo64 = jnp.asarray(sh_lo, dtype=jnp.float64)
             hi64 = jnp.asarray(sh_hi, dtype=jnp.float64)
             sc64 = jnp.asarray(loc_scales, dtype=jnp.float64)
-            g_fix_j = jnp.asarray(g_a0_ep_nom, dtype=jnp.float64)
 
             def unpack64(u):
                 return jnp.concatenate([lo64 + (hi64 - lo64) * jax.nn.sigmoid(u[:n_sh]), u[n_sh:] * sc64])
 
             def eval_amps_and_moms(x):
-                sh = x[:n_sh]
-                loc_blk = x[n_sh:]
-                m_a0, g_a0_ep = sh[0], sh[1]
-                m_pi1, g_pi1_e, g_pi1_ep = sh[2], sh[3], sh[4]
-                m_a2_1, g_a2_1_e, g_a2_1_ep = sh[5], sh[6], sh[7]
-                m_a2_2, g_a2_2_e, g_a2_2_ep = sh[8], sh[9], sh[10]
-
-                g_s = jnp.stack([g_a0_ep, jnp.asarray(0.892, jnp.float64) * g_a0_ep, g_fix_j])
-                denom_s = m_a0 * m_a0 - s_c
-                K_s = (g_s[None, :, None] * g_s[None, None, :]) / denom_s[:, None, None]
-                M_s_inv0 = jnp.linalg.inv(I3[None] - K_s * sig_s[:, None, :])[:, oi, :]
-
-                g_p = jnp.stack([g_pi1_e, g_pi1_ep])[None, :] * B_p
-                denom_p = m_pi1 * m_pi1 - s_c
-                K_p = (g_p[:, :, None] * g_p[:, None, :]) / denom_p[:, None, None]
-                M_p_inv0 = jnp.linalg.inv(I2[None] - 1j * K_p * rho_p[:, None, :])[:, pi_, :]
-
-                g_d1 = jnp.stack([g_a2_1_e, jnp.asarray(0.724, jnp.float64) * g_a2_1_e, g_a2_1_ep])[None, :] * B_d
-                g_d2 = jnp.stack([g_a2_2_e, jnp.asarray(0.724, jnp.float64) * g_a2_2_e, g_a2_2_ep])[None, :] * B_d
-                d_d1, d_d2 = m_a2_1 * m_a2_1 - s_c, m_a2_2 * m_a2_2 - s_c
-                K_d = (g_d1[:, :, None] * g_d1[:, None, :]) / d_d1[:, None, None] + (g_d2[:, :, None] * g_d2[:, None, :]) / d_d2[:, None, None]
-                M_d_inv0 = jnp.linalg.inv(I3[None] - 1j * K_d * rho_d[:, None, :])[:, oi, :]
-
-                n_s_per_r = 1 + 2 * (pvec_s + 1) + 1
-                s_loc = loc_blk[: 2 * n_s_per_r].reshape(2, n_s_per_r)
-                p_loc = loc_blk[2 * n_s_per_r : 2 * n_s_per_r + 8].reshape(2, 4)
-                d_loc = loc_blk[2 * n_s_per_r + 8 :].reshape(2, 21)
-
-                P_s = (s_loc[:, 0:1, None] * g_s[None, None, :]) / denom_s[None, :, None]
-                bg_s = s_loc[:, 1:2] + 1j * s_loc[:, 2:3]
-                if pvec_s >= 1:
-                    bg_s = bg_s + (s_loc[:, 3:4] + 1j * s_loc[:, 4:5]) * z_s[None, :]
-                if pvec_s >= 2:
-                    bg_s = bg_s + (s_loc[:, 5:6] + 1j * s_loc[:, 6:7]) * z_s2[None, :]
-                P_s = P_s.at[:, :, oi].add(bg_s)
-                A_s = ps_sqrt[None, :] * jnp.einsum("mj,rmj->rm", M_s_inv0, P_s) * jnp.exp(1j * s_loc[:, -1:])
-
-                F_p0_u = jnp.einsum("mj,mj->m", M_p_inv0, g_p / denom_p[:, None])
-                A_p = ps_sqrt[None, None, :] * p_loc[:, :3, None] * F_p0_u[None, None, :] * jnp.exp(1j * p_loc[:, 3:4, None])
-
-                d_m = d_loc[:, :20].reshape(2, 5, 4)
-                F_d_b1 = jnp.einsum("mj,mj->m", M_d_inv0, g_d1 / d_d1[:, None])
-                F_d_b2 = jnp.einsum("mj,mj->m", M_d_inv0, g_d2 / d_d2[:, None])
-                F_d_bg = M_d_inv0[:, oi] * B_d[:, oi]
-                F_d0 = (
-                    d_m[:, :, 0:1] * F_d_b1[None, None, :]
-                    + (d_m[:, :, 1:2] * jnp.exp(1j * d_loc[:, 20:21, None])) * F_d_b2[None, None, :]
-                    + (d_m[:, :, 2:3] + 1j * d_m[:, :, 3:4]) * F_d_bg[None, None, :]
-                )
-                A_d = ps_sqrt[None, None, :] * F_d0
-
-                A = jnp.concatenate([
-                    jnp.concatenate([A_s[0:1], A_p[0], A_d[0]], axis=0),
-                    jnp.concatenate([A_s[1:2], A_p[1], A_d[1]], axis=0),
-                ], axis=0).T
+                A = eval_block_amplitudes(wspec, blk_waves, x[:n_sh], x[n_sh:], ch_kin_blk, jnp.float64)
                 RR = A.real[:, :, None] * A.real[:, None, :] + A.imag[:, :, None] * A.imag[:, None, :]
                 H_mod = jnp.einsum("kij,mij->mk", C_f64, RR)
                 return A, H_mod
@@ -1025,7 +888,8 @@ def run_gpu_coupled_propagate(
                 return mom, pen
 
             entry_ids, weights, H_draws = _load_mcmc_draws_for_channel_tbin(
-                ch_mcmc_meta[cn], tb, moment_names, target_entries, burn_in=burn_in
+                ch_mcmc_meta[cn], tb, moment_names, target_entries,
+                burn_in=burn_in, burn_in_percent=burn_in_percent,
             )
             N = len(entry_ids)
             sh_t = np.clip((x_free_nom[:n_sh] - sh_lo) / (sh_hi - sh_lo), 1e-6, 1 - 1e-6)

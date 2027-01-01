@@ -490,21 +490,42 @@ class GPUStageProgress:
         self._tasks: Dict[str, int] = {}
 
     def __enter__(self) -> "GPUStageProgress":
+        self._saved_stderr_fd: Optional[int] = None
         if self.enabled:
+            import os
+
             _CONSOLE.print()
+            try:
+                self._saved_stderr_fd = os.dup(2)
+                devnull_fd = os.open(os.devnull, os.O_WRONLY)
+                try:
+                    os.dup2(devnull_fd, 2)
+                finally:
+                    os.close(devnull_fd)
+            except OSError:
+                if self._saved_stderr_fd is not None:
+                    try:
+                        os.close(self._saved_stderr_fd)
+                    except OSError:
+                        pass
+                    self._saved_stderr_fd = None
+
             self._progress = Progress(
                 SpinnerColumn(style="cyan"),
                 TextColumn("[bold cyan]{task.description:<22}[/bold cyan]", table_column=Column(no_wrap=True)),
                 BarColumn(bar_width=22, complete_style="green", finished_style="bold green"),
                 MofNCompleteColumn(table_column=Column(justify="right", no_wrap=True)),
-                TextColumn("{task.fields[info]}", table_column=Column(no_wrap=True, overflow="ellipsis")),
+                TextColumn(
+                    "{task.fields[info]:<22}",
+                    table_column=Column(width=22, no_wrap=True, overflow="ellipsis"),
+                ),
                 TimeElapsedColumn(),
                 TimeRemainingColumn(),
                 console=_CONSOLE,
                 refresh_per_second=4,
                 transient=False,
                 redirect_stdout=True,
-                redirect_stderr=True,
+                redirect_stderr=False,
             )
             self._progress.__enter__()
             for name, total in self._stages:
@@ -515,6 +536,15 @@ class GPUStageProgress:
         if self._progress is not None:
             self._progress.__exit__(exc_type, exc_val, exc_tb)
             self._progress = None
+        if getattr(self, "_saved_stderr_fd", None) is not None:
+            import os
+
+            try:
+                os.dup2(self._saved_stderr_fd, 2)
+                os.close(self._saved_stderr_fd)
+            except OSError:
+                pass
+            self._saved_stderr_fd = None
 
     def update(self, name: str, *, advance: int = 0, completed: Optional[int] = None, info: str = "") -> None:
         if self.enabled and self._progress is not None and name in self._tasks:

@@ -565,6 +565,7 @@ class MCMCPropagationConfig:
     enabled: bool = False
     mcmc_tree_path: str = ""
     burn_in: int = 0
+    burn_in_percent: float = 10.0
     target_entries: int = 200
     stride: Optional[int] = None
     n_workers: int = field(default_factory=get_default_max_workers)

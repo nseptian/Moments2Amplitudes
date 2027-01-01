@@ -37,7 +37,49 @@ from .jax_joint import (
 )
 
 
+def _parse_formula_kv(formula: str) -> Dict[str, str]:
+    import re
+    return {m.group(1): m.group(2).strip() for m in re.finditer(r"([A-Za-z_]\w*)\s*=\s*([^,)\s]+)", formula or "")}
+
+
+def _build_tbin_spec_from_yaml(config_path: str | Path) -> Dict[str, Any]:
+    """
+    Build the exact single-t-bin K-matrix/P-vector parameter spec from YAML
+    via the general ``mom2amp.jax_model`` builder (supports arbitrary pole counts,
+    ``pvec_order``, ``cm=true/false``, ratios, limits, fixed flags, and priors).
+    """
+    from .jax_model import build_block_local_layout, parse_waves_spec_from_yaml
+
+    wspec = parse_waves_spec_from_yaml(config_path)
+    loc_names, loc_scales, fixed_zeros, blk_waves = build_block_local_layout(wspec)
+    sh_names = wspec["shared_names"]
+    s_wave = next(w for w in wspec["waves"] if w["l"] == 0)
+    return {
+        "wave_spec": wspec,
+        "blk_waves": blk_waves,
+        "has_a0_1450": len(s_wave["poles"]) > 1,
+        "s_tag": s_wave["tag"],
+        "s_label": "+".join(p["name"] for p in s_wave["poles"]),
+        "s_pvec": s_wave["pvec_order"],
+        "p_pvec": next((w["pvec_order"] for w in wspec["waves"] if w["l"] == 1), -1),
+        "d_pvec": next((w["pvec_order"] for w in wspec["waves"] if w["l"] == 2), -1),
+        "shared_names": sh_names,
+        "shared_lo": wspec["shared_lo"],
+        "shared_hi": wspec["shared_hi"],
+        "local_names": loc_names,
+        "par_names": sh_names + loc_names,
+        "fixed_zero_names": fixed_zeros,
+        "fixed_shared": wspec["fixed_shared"],
+        "scales": np.concatenate([wspec["shared_scales"], loc_scales]),
+        "n_shared": len(sh_names),
+        "priors_idx": wspec["priors_idx"],
+        "priors_mu": wspec["priors_mu"],
+        "priors_inv_sig2": wspec["priors_inv_sig2"],
+    }
+
+
 def _tbin_local_names_and_scales() -> Tuple[List[str], np.ndarray]:
+    """Legacy 1-pole a0(980) helper kept for backwards compatibility."""
     names: List[str] = []
     scales: List[float] = []
     for refl in ("a", "b"):
@@ -65,9 +107,52 @@ def _tbin_local_names_and_scales() -> Tuple[List[str], np.ndarray]:
     return names, np.asarray(scales, dtype=np.float64)
 
 
-def _make_single_tbin_free_chi2(data: Dict[str, np.ndarray], ti: int, dtype, eps_imag: float):
-    """Exact 74-param (8 shared + 66 local) single-t-bin chi2 + amp/moment evaluator in JAX."""
+def _make_single_tbin_free_chi2(
+    data: Dict[str, np.ndarray],
+    ti: int,
+    dtype,
+    eps_imag: float,
+    spec: Optional[Dict[str, Any]] = None,
+):
+    """Exact single-t-bin chi2 + amp/moment evaluator in JAX (1-pole a0(980) or 2-pole a0(980)+a0(1450))."""
     import jax.numpy as jnp
+
+    if spec is not None and "wave_spec" in spec:
+        from .jax_model import build_channel_kinematics, eval_block_amplitudes
+
+        wspec = spec["wave_spec"]
+        blk_waves = spec["blk_waves"]
+        n_sh = int(spec["n_shared"])
+        ch_kin = build_channel_kinematics(data["masses"], "etapi", MASS_ETA, MASS_PI0, wspec, dtype, eps_imag)
+        C = jnp.asarray(data["C"], dtype=dtype)
+        H_t = jnp.asarray(data["H_data"][ti], dtype=dtype)
+        W_t = jnp.asarray(data["W_inv"][ti], dtype=dtype)
+        p_idx = jnp.asarray(spec["priors_idx"])
+        p_mu = jnp.asarray(spec["priors_mu"], dtype=dtype)
+        p_is2 = jnp.asarray(spec["priors_inv_sig2"], dtype=dtype)
+
+        def eval_amps_and_moms(x):
+            A = eval_block_amplitudes(wspec, blk_waves, x[:n_sh], x[n_sh:], ch_kin, dtype)
+            RR = A.real[:, :, None] * A.real[:, None, :] + A.imag[:, :, None] * A.imag[:, None, :]
+            H_mod = jnp.einsum("kij,mij->mk", C, RR)
+            return A, H_mod
+
+        def chi2_with_data(x, H_obs):
+            _, H_mod = eval_amps_and_moms(x)
+            delta = H_mod - H_obs
+            mom = jnp.einsum("mi,mij,mj->", delta, W_t, delta)
+            d_pr = x[:n_sh][p_idx] - p_mu
+            pen = jnp.sum(d_pr * d_pr * p_is2)
+            return mom, pen
+
+        def chi2_fn(x):
+            mom, pen = chi2_with_data(x, H_t)
+            return mom + pen
+
+        return chi2_fn, chi2_with_data, eval_amps_and_moms
+
+    has_a0_1450 = bool(spec["has_a0_1450"]) if spec is not None else False
+    n_sh = int(spec["n_shared"]) if spec is not None else 8
 
     cdtype = jnp.complex128 if dtype == jnp.float64 else jnp.complex64
     masses_np = data["masses"].astype(np.float64)
@@ -93,19 +178,50 @@ def _make_single_tbin_free_chi2(data: Dict[str, np.ndarray], ti: int, dtype, eps
     H_t = jnp.asarray(data["H_data"][ti], dtype=dtype)
     W_t = jnp.asarray(data["W_inv"][ti], dtype=dtype)
     I3, I2 = jnp.eye(3, dtype=cdtype), jnp.eye(2, dtype=cdtype)
-    r_s = jnp.asarray([1.0, 0.892, 0.587], dtype=dtype)
-    r_p = jnp.asarray([1.0, 1.60], dtype=dtype)
-    r_d = jnp.asarray([1.0, 0.724, 0.444], dtype=dtype)
-    p_idx = jnp.asarray(PRIORS_IDX_S2)
-    p_mu = jnp.asarray(PRIORS_MU_S2, dtype=dtype)
-    p_is2 = jnp.asarray(PRIORS_INV_SIG2_S2, dtype=dtype)
+    r_s = jnp.asarray(spec["r_s"] if spec is not None else [1.0, 0.892, 0.587], dtype=dtype)
+    r_p = jnp.asarray(spec["r_p"] if spec is not None else [1.0, 1.60], dtype=dtype)
+    r_d = jnp.asarray(spec["r_d"] if spec is not None else [1.0, 0.724, 0.444], dtype=dtype)
+    p_idx = jnp.asarray(spec["priors_idx"] if spec is not None else PRIORS_IDX_S2)
+    p_mu = jnp.asarray(spec["priors_mu"] if spec is not None else PRIORS_MU_S2, dtype=dtype)
+    p_is2 = jnp.asarray(spec["priors_inv_sig2"] if spec is not None else PRIORS_INV_SIG2_S2, dtype=dtype)
 
     def eval_amps_and_moms(x):
-        sh, loc = x[:8], x[8:]
-        m_a0, g_a0, m_pi1, g_pi1, m_a2_1, g_a2_1, m_a2_2, g_a2_2 = sh
-        g_s = g_a0 * r_s
-        denom_s = m_a0 * m_a0 - s_c
-        M_s_inv0 = jnp.linalg.inv(I3[None] - ((g_s[None, :, None] * g_s[None, None, :]) / denom_s[:, None, None]) * sig_s[:, None, :])[:, 0, :]
+        sh, loc = x[:n_sh], x[n_sh:]
+        if has_a0_1450:
+            m_a0, g_a0, m_a0_2, g_a0_2, m_pi1, g_pi1, m_a2_1, g_a2_1, m_a2_2, g_a2_2 = sh
+            g_s1, g_s2 = g_a0 * r_s, g_a0_2 * r_s
+            d_s1, d_s2 = m_a0 * m_a0 - s_c, m_a0_2 * m_a0_2 - s_c
+            K_s = (g_s1[None, :, None] * g_s1[None, None, :]) / d_s1[:, None, None] + (g_s2[None, :, None] * g_s2[None, None, :]) / d_s2[:, None, None]
+            M_s_inv0 = jnp.linalg.inv(I3[None] - K_s * sig_s[:, None, :])[:, 0, :]
+            s_loc, p_loc, d_loc = loc[:18].reshape(2, 9), loc[18:26].reshape(2, 4), loc[26:68].reshape(2, 21)
+            F_s_b1 = jnp.einsum("mj,mj->m", M_s_inv0, g_s1[None, :] / d_s1[:, None])
+            F_s_b2 = jnp.einsum("mj,mj->m", M_s_inv0, g_s2[None, :] / d_s2[:, None])
+            bg_s = (
+                (s_loc[:, 2:3] + 1j * s_loc[:, 3:4])
+                + (s_loc[:, 4:5] + 1j * s_loc[:, 5:6]) * z_s[None, :]
+                + (s_loc[:, 6:7] + 1j * s_loc[:, 7:8]) * z_s2[None, :]
+            )
+            # Matches FitInternalUtils.h: globalphase rotates the second pole (a0_1450) only
+            A_s = ps_sqrt[None, :] * (
+                s_loc[:, 0:1] * F_s_b1[None, :]
+                + (s_loc[:, 1:2] * jnp.exp(1j * s_loc[:, 8:9])) * F_s_b2[None, :]
+                + bg_s * M_s_inv0[None, :, 0]
+            )
+        else:
+            m_a0, g_a0, m_pi1, g_pi1, m_a2_1, g_a2_1, m_a2_2, g_a2_2 = sh
+            g_s = g_a0 * r_s
+            denom_s = m_a0 * m_a0 - s_c
+            M_s_inv0 = jnp.linalg.inv(I3[None] - ((g_s[None, :, None] * g_s[None, None, :]) / denom_s[:, None, None]) * sig_s[:, None, :])[:, 0, :]
+            s_loc, p_loc, d_loc = loc[:16].reshape(2, 8), loc[16:24].reshape(2, 4), loc[24:66].reshape(2, 21)
+            P_s = (s_loc[:, 0:1, None] * g_s[None, None, :]) / denom_s[None, :, None]
+            bg_s = (
+                (s_loc[:, 1:2] + 1j * s_loc[:, 2:3])
+                + (s_loc[:, 3:4] + 1j * s_loc[:, 4:5]) * z_s[None, :]
+                + (s_loc[:, 5:6] + 1j * s_loc[:, 6:7]) * z_s2[None, :]
+            )
+            P_s = P_s.at[:, :, 0].add(bg_s)
+            A_s = ps_sqrt[None, :] * jnp.einsum("mj,rmj->rm", M_s_inv0, P_s) * jnp.exp(1j * s_loc[:, 7:8])
+
         g_p = (g_pi1 * r_p)[None, :] * B_p
         denom_p = m_pi1 * m_pi1 - s_c
         M_p_inv0 = jnp.linalg.inv(I2[None] - 1j * ((g_p[:, :, None] * g_p[:, None, :]) / denom_p[:, None, None]) * rho_p[:, None, :])[:, 0, :]
@@ -114,15 +230,6 @@ def _make_single_tbin_free_chi2(data: Dict[str, np.ndarray], ti: int, dtype, eps
         K_d = (g_d1[:, :, None] * g_d1[:, None, :]) / d_d1[:, None, None] + (g_d2[:, :, None] * g_d2[:, None, :]) / d_d2[:, None, None]
         M_d_inv0 = jnp.linalg.inv(I3[None] - 1j * K_d * rho_d[:, None, :])[:, 0, :]
 
-        s_loc, p_loc, d_loc = loc[:16].reshape(2, 8), loc[16:24].reshape(2, 4), loc[24:66].reshape(2, 21)
-        P_s = (s_loc[:, 0:1, None] * g_s[None, None, :]) / denom_s[None, :, None]
-        bg_s = (
-            (s_loc[:, 1:2] + 1j * s_loc[:, 2:3])
-            + (s_loc[:, 3:4] + 1j * s_loc[:, 4:5]) * z_s[None, :]
-            + (s_loc[:, 5:6] + 1j * s_loc[:, 6:7]) * z_s2[None, :]
-        )
-        P_s = P_s.at[:, :, 0].add(bg_s)
-        A_s = ps_sqrt[None, :] * jnp.einsum("mj,rmj->rm", M_s_inv0, P_s) * jnp.exp(1j * s_loc[:, 7:8])
         F_p0_u = jnp.einsum("mj,mj->m", M_p_inv0, g_p / denom_p[:, None])
         A_p = ps_sqrt[None, None, :] * p_loc[:, :3, None] * F_p0_u[None, None, :] * jnp.exp(1j * p_loc[:, 3:4, None])
         d_m = d_loc[:, :20].reshape(2, 5, 4)
@@ -144,7 +251,7 @@ def _make_single_tbin_free_chi2(data: Dict[str, np.ndarray], ti: int, dtype, eps
         _, H_mod = eval_amps_and_moms(x)
         delta = H_mod - H_obs
         mom = jnp.einsum("mi,mij,mj->", delta, W_t, delta)
-        d_pr = x[:8][p_idx] - p_mu
+        d_pr = x[:n_sh][p_idx] - p_mu
         pen = jnp.sum(d_pr * d_pr * p_is2)
         return mom, pen
 
@@ -168,6 +275,7 @@ def _write_nominal_root(
     is_valid: bool,
     at_limit: bool,
     status: int,
+    fixed_zero_names: Optional[Sequence[str]] = None,
 ) -> Path:
     import uproot
 
@@ -176,6 +284,10 @@ def _write_nominal_root(
     for n, v, e in zip(par_names, vals, errs):
         all_p[n] = np.array([float(v)], dtype=np.float64)
         all_p[f"{n}_error"] = np.array([float(e)], dtype=np.float64)
+    for fn in (fixed_zero_names or ()):
+        if fn not in all_p:
+            all_p[fn] = np.array([0.0], dtype=np.float64)
+            all_p[f"{fn}_error"] = np.array([0.0], dtype=np.float64)
 
     res_d: Dict[str, np.ndarray] = {"mass_bin": np.asarray(masses, dtype=np.float64)}
     for (r, l_v, m_v), ai in AMP_INDEX.items():
@@ -229,10 +341,14 @@ def run_gpu_independent_fit(
     all_tbins = [str(t) for t in data["tbins"]]
     target_tbins = list(tbins) if tbins else all_tbins
     moment_names = [str(m) for m in data["moment_names"]]
-    loc_names, loc_scales = _tbin_local_names_and_scales()
-    par_names = list(SHARED_NAMES_S2) + loc_names
-    scales = np.concatenate([np.array([0.05, 0.1, 0.05, 0.1, 0.05, 0.1, 0.05, 0.1]), loc_scales])
+    spec = _build_tbin_spec_from_yaml(config_path)
+    par_names = spec["par_names"]
+    sh_lo = spec["shared_lo"]
+    sh_hi = spec["shared_hi"]
+    scales = spec["scales"]
+    n_sh = int(spec["n_shared"])
     D = len(par_names)
+    s_label = "a0(980)+a0(1450)" if spec["has_a0_1450"] else "a0(980)"
     devices = jax.devices()
     n_dev = len(devices)
     per_dev_adam = max(1, (int(n_starts) + n_dev - 1) // n_dev)
@@ -250,7 +366,8 @@ def run_gpu_independent_fit(
             f"Output Dir:    {out_root}",
             f"Devices ({n_dev}):   {', '.join(d.device_kind + ':' + str(d.id) for d in devices)}",
             f"t-Bins ({len(target_tbins)}):    {', '.join(target_tbins)}",
-            f"Params/t-bin:  {D} free (8 resonance + 66 local)",
+            f"Model:         S({spec['s_pvec']}):{spec['s_label']}  P({spec['p_pvec']})  D({spec['d_pvec']})",
+            f"Params/t-bin:  {D} free ({n_sh} resonance + {D - n_sh} local)",
             f"Execution:     {total_starts} ({n_dev}x{per_dev_adam}) Adam f32 ({n_adam} steps) -> top {total_lbfgs} ({n_dev}x{per_dev_lbfgs}) L-BFGS f64 -> Newton",
         ]),
         style="blue",
@@ -262,9 +379,9 @@ def run_gpu_independent_fit(
             ti = all_tbins.index(tb)
             t0 = time.perf_counter()
             gprog.update(tb, completed=0, info=f"Adam {total_starts}x{n_dev}g")
-            lo32, hi32, sc32 = jnp.asarray(SHARED_LO_S2, jnp.float32), jnp.asarray(SHARED_HI_S2, jnp.float32), jnp.asarray(scales[8:], jnp.float32)
-            fn32, _, _ = _make_single_tbin_free_chi2(data, ti, jnp.float32, 1e-5)
-            l32 = lambda u: fn32(jnp.concatenate([lo32 + (hi32 - lo32) * jax.nn.sigmoid(u[:8]), u[8:] * sc32]))
+            lo32, hi32, sc32 = jnp.asarray(sh_lo, jnp.float32), jnp.asarray(sh_hi, jnp.float32), jnp.asarray(scales[n_sh:], jnp.float32)
+            fn32, _, _ = _make_single_tbin_free_chi2(data, ti, jnp.float32, 1e-5, spec=spec)
+            l32 = lambda u: fn32(jnp.concatenate([lo32 + (hi32 - lo32) * jax.nn.sigmoid(u[:n_sh]), u[n_sh:] * sc32]))
             vg32 = jax.vmap(jax.value_and_grad(l32))
             sched_adam = optax.cosine_decay_schedule(0.15, n_adam, 0.01)
             opt = optax.chain(optax.clip_by_global_norm(1e4), optax.adam(sched_adam))
@@ -297,7 +414,7 @@ def run_gpu_independent_fit(
                 return uf, stf, jnp.where(jnp.isfinite(h[-1]), h[-1], 1e18)
 
             u0 = jax.random.normal(jax.random.PRNGKey(rng_seed + ti * 31), (n_dev, per_dev_adam, D), jnp.float32)
-            u0 = u0.at[:, :, 8:].multiply(1.2)
+            u0 = u0.at[:, :, n_sh:].multiply(1.2)
             u_sh = u0
             st_sh = adam_init(u_sh)
 
@@ -320,9 +437,9 @@ def run_gpu_independent_fit(
             top_u0 = jnp.asarray(uf_np[ord_t[:total_lbfgs]], jnp.float64)
             gprog.update(tb, completed=n_adam, info=f"LBFGS {total_lbfgs}x{n_dev}g")
 
-            lo64, hi64, sc64 = jnp.asarray(SHARED_LO_S2, jnp.float64), jnp.asarray(SHARED_HI_S2, jnp.float64), jnp.asarray(scales[8:], jnp.float64)
-            fn64, _, eval64 = _make_single_tbin_free_chi2(data, ti, jnp.float64, 1e-12)
-            unpack64 = lambda u: jnp.concatenate([lo64 + (hi64 - lo64) * jax.nn.sigmoid(u[:8]), u[8:] * sc64])
+            lo64, hi64, sc64 = jnp.asarray(sh_lo, jnp.float64), jnp.asarray(sh_hi, jnp.float64), jnp.asarray(scales[n_sh:], jnp.float64)
+            fn64, _, eval64 = _make_single_tbin_free_chi2(data, ti, jnp.float64, 1e-12, spec=spec)
+            unpack64 = lambda u: jnp.concatenate([lo64 + (hi64 - lo64) * jax.nn.sigmoid(u[:n_sh]), u[n_sh:] * sc64])
             l64 = lambda u: fn64(unpack64(u))
             vg64 = jax.value_and_grad(l64)
             lbfgs = optax.lbfgs()
@@ -422,9 +539,9 @@ def run_gpu_independent_fit(
             chi2_b = float(fn64(x_best))
             x_np = np.asarray(x_best)
             at_lim = any(
-                abs(x_np[i] - SHARED_LO_S2[i]) <= max(1e-5, 1e-4 * (SHARED_HI_S2[i] - SHARED_LO_S2[i]))
-                or abs(SHARED_HI_S2[i] - x_np[i]) <= max(1e-5, 1e-4 * (SHARED_HI_S2[i] - SHARED_LO_S2[i]))
-                for i in range(8)
+                abs(x_np[i] - sh_lo[i]) <= max(1e-5, 1e-4 * (sh_hi[i] - sh_lo[i]))
+                or abs(sh_hi[i] - x_np[i]) <= max(1e-5, 1e-4 * (sh_hi[i] - sh_lo[i]))
+                for i in range(n_sh)
             )
             valid = posdef and (not at_lim) and (edm < 1e-3)
             nom_path = out_root / tb / "fit" / "nominal_best.root"
@@ -432,6 +549,7 @@ def run_gpu_independent_fit(
                 nom_path, par_names, x_np, errs, data["masses"],
                 np.asarray(A_b), np.asarray(H_b), moment_names,
                 chi2_b, valid, at_lim, 0 if valid else 1,
+                fixed_zero_names=spec["fixed_zero_names"],
             )
             n_rep = int(np.sum(vp_np <= vp_np[bi] + 1.0))
             dt = time.perf_counter() - t0
@@ -519,6 +637,9 @@ def _load_mcmc_draws_for_tbin(config: Any, tb: str, moment_names: Sequence[str],
             n = uf["MCMCTree"].num_entries
             min_entries = n if min_entries is None else min(min_entries, n)
     burn_in = int(getattr(config.mcmc_propagation, "burn_in", 0) or 0)
+    burn_in_pct = float(getattr(config.mcmc_propagation, "burn_in_percent", 10.0))
+    if burn_in <= 0:
+        burn_in = int((burn_in_pct / 100.0) * (min_entries or 0))
     avail = max(1, (min_entries or 1) - burn_in)
     stride = max(1, avail // max(1, target_entries))
     entry_ids = np.arange(burn_in, burn_in + avail, stride, dtype=np.int64)[:target_entries]
@@ -578,12 +699,15 @@ def run_gpu_propagate(
     all_tbins = [str(t) for t in data["tbins"]]
     target_tbins = list(tbins) if tbins else all_tbins
     moment_names = [str(m) for m in data["moment_names"]]
-    loc_names, loc_scales = _tbin_local_names_and_scales()
-    par_names = list(SHARED_NAMES_S2) + loc_names
-    scales = np.concatenate([np.array([0.05, 0.1, 0.05, 0.1, 0.05, 0.1, 0.05, 0.1]), loc_scales])
+    spec = _build_tbin_spec_from_yaml(config_path)
+    par_names = spec["par_names"]
+    sh_lo = spec["shared_lo"]
+    sh_hi = spec["shared_hi"]
+    scales = spec["scales"]
+    n_sh = int(spec["n_shared"])
     D = len(par_names)
-    lo64, hi64, sc64 = jnp.asarray(SHARED_LO_S2, jnp.float64), jnp.asarray(SHARED_HI_S2, jnp.float64), jnp.asarray(scales[8:], jnp.float64)
-    unpack64 = lambda u: jnp.concatenate([lo64 + (hi64 - lo64) * jax.nn.sigmoid(u[:8]), u[8:] * sc64])
+    lo64, hi64, sc64 = jnp.asarray(sh_lo, jnp.float64), jnp.asarray(sh_hi, jnp.float64), jnp.asarray(scales[n_sh:], jnp.float64)
+    unpack64 = lambda u: jnp.concatenate([lo64 + (hi64 - lo64) * jax.nn.sigmoid(u[:n_sh]), u[n_sh:] * sc64])
 
     print_header(
         "Independent t-Bin MCMC Propagation (JAX GPU)",
@@ -617,9 +741,9 @@ def run_gpu_propagate(
         N = len(entry_ids)
         gprog.update(tb, completed=0, info=f"{N} draws {n_dev}g")
 
-        fn64, fn_data64, eval64 = _make_single_tbin_free_chi2(data, ti, jnp.float64, 1e-12)
-        sh_t = np.clip((x_nom[:8] - SHARED_LO_S2) / (SHARED_HI_S2 - SHARED_LO_S2), 1e-6, 1 - 1e-6)
-        u_nom = jnp.asarray(np.concatenate([np.log(sh_t / (1.0 - sh_t)), x_nom[8:] / scales[8:]]), jnp.float64)
+        fn64, fn_data64, eval64 = _make_single_tbin_free_chi2(data, ti, jnp.float64, 1e-12, spec=spec)
+        sh_t = np.clip((x_nom[:n_sh] - sh_lo) / (sh_hi - sh_lo), 1e-6, 1 - 1e-6)
+        u_nom = jnp.asarray(np.concatenate([np.log(sh_t / (1.0 - sh_t)), x_nom[n_sh:] / scales[n_sh:]]), jnp.float64)
         lbfgs = optax.lbfgs()
 
         def fit_draw(H_obs):
@@ -679,6 +803,9 @@ def run_gpu_propagate(
 
         cp = {n: np.array([float(v)], np.float64) for n, v in zip(par_names, x_nom)}
         cp.update({f"{n}_error": np.array([float(e)], np.float64) for n, e in zip(par_names, e_nom)})
+        for fn in spec["fixed_zero_names"]:
+            cp[fn] = np.array([0.0], np.float64)
+            cp[f"{fn}_error"] = np.array([0.0], np.float64)
         cr = {"mass_bin": masses_np}
         for (r, l_v, m_v), ai in AMP_INDEX.items():
             cr[f"{r}_{l_v}_{m_v}"] = np.abs(A_nom_np[:, ai]).astype(np.float64)
@@ -689,6 +816,8 @@ def run_gpu_propagate(
         mp = {"mcmc_entry": entry_ids, "weight": weights}
         for i, n in enumerate(par_names):
             mp[n] = xs_np[:, i]
+        for fn in spec["fixed_zero_names"]:
+            mp[fn] = np.zeros(N, dtype=np.float64)
         mp.update({
             "chi2": tot_np, "moments_chi2": moms_np, "constraint_penalty": pens_np,
             "Status": np.where(valid_np, 0, 1).astype(np.int32),

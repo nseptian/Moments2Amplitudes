@@ -718,10 +718,11 @@ All available GPUs are used automatically via `jax.pmap` across all modes (`inde
 ### Modules & Verified Outputs
 | Mode | Module | Output ROOT |
 | :--- | :--- | :--- |
-| **Individual $t$-bin** | [`python/mom2amp/jax_tbin.py`](../python/mom2amp/jax_tbin.py) | `<run_dir>/<tbin>/fit/nominal_best.root` |
+| **General YAML model** | [`python/mom2amp/jax_model.py`](../python/mom2amp/jax_model.py) | Shared K-matrix/P-vector builder (arbitrary poles, `pvec_order`, `cm`, ratios, limits, priors) |
+| **Individual $t$-bin** | [`python/mom2amp/jax_tbin.py`](../python/mom2amp/jax_tbin.py) | `<run_dir>/<tbin>/fit/nominal_best.root` (YAML-driven via `jax_model.py`) |
 | **GPU `propagate`** | [`python/mom2amp/jax_tbin.py`](../python/mom2amp/jax_tbin.py) | `<run_dir>/<tbin>/mcmc/mcmc_propagated.root` |
-| **Joint multi-$t$-bin** | [`python/mom2amp/jax_joint.py`](../python/mom2amp/jax_joint.py) | `<run_dir>/fit/starts/JointResults_jax_best.root` |
-| **Coupled-channel** | [`python/mom2amp/jax_coupled.py`](../python/mom2amp/jax_coupled.py) | `<run_dir>/fit/starts/CoupledResults_jax_best.root` |
+| **Joint multi-$t$-bin** | [`python/mom2amp/jax_joint.py`](../python/mom2amp/jax_joint.py) | `<run_dir>/fit/starts/JointResults_jax_best.root` (strict guard for `S2_PnoBG_D0 a0_980`) |
+| **Coupled-channel** | [`python/mom2amp/jax_coupled.py`](../python/mom2amp/jax_coupled.py) | `<run_dir>/fit/starts/CoupledResults_jax_best.root` (YAML-driven via `jax_model.py`) |
 | **Coupled `propagate`** | [`python/mom2amp/jax_coupled.py`](../python/mom2amp/jax_coupled.py) | `<run_dir>/<ch>/<tbin>/mcmc/mcmc_propagated.root` |
 
 ### Verified Benchmark (`Joint S2`, `338` Free Parameters)
@@ -739,4 +740,5 @@ All available GPUs are used automatically via `jax.pmap` across all modes (`inde
 - **Forward-only throughput (`1 × T4`):** `223,512` full 5-$t$-bin evals/s (`~1.12M` $t$-bin evals/s) in `float32`; `26,302` evals/s in `float64`.
 - **Scientific benefit:** At this speed, coupled-channel ($\eta\pi^0 + \eta'\pi^0$) fits can be **cold-started directly on GPU**, eliminating initialization bias from single-channel joint fits.
 - **Note on plotting:** [`plotter.py`](../python/mom2amp/plotter.py) remains CPU-bound (Matplotlib/`mplhep`) and reads all exported GPU ROOT files seamlessly via `mom2amp plot`.
-- **Note on `propagate` convergence:** Default `n_lbfgs_steps=120` in GPU propagation can leave a small high-$\chi^2$ tail on noisy MCMC draws (notably in `etaprimepi`); check the `Max chi2` column in the propagation summary table and increase `n_lbfgs_steps` / add gradient-based validity checks if needed.
+- **Note on `propagate` burn-in:** `mcmc_propagation.burn_in_percent` defaults to `10.0` (dynamically dropping the first 10% of `MCMCTree` entries when `burn_in <= 0` in both GPU JAX propagators and `src/MCMCFitter.cpp`) to exclude un-thermalized initial BruFit MCMC samples. Set `burn_in_percent` (or explicit `burn_in: <N>`) in YAML to override.
+- **Note on general YAML parity (`jax_model.py`, `float64` `t010020`):** `S2 a0_980` (`74` free, `diff=-8.94e-10`), `S2 a0_980+a0_1450` (`78` free, `diff=+2.32e-10`), `S1 a0_980+a0_1450` (`74` free, `diff=-6.01e-10`), `DirectBG a0_980+a0_1450` (`122` free, `diff=-1.02e-9`), and coupled-channel `S2_PnoBG_D0` (`diff=-3.64e-12`).

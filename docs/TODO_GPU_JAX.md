@@ -25,7 +25,11 @@ Accelerate **joint multi-$t$-bin** and **coupled-channel ($\eta\pi^0 + \eta'\pi^
   - `python/mom2amp/jax_tbin.py` — Multi-GPU (`jax.pmap`) individual $t$-bin fit + GPU MCMC `propagate` with chunked progress bars and compact Rich summary tables. All 5 individual $t$-bins matched CPU Minuit2 to **`-1.2e-6` to `-3.0e-5`** (`isValid = True`).
   - Bundled default BruFit moment equation table at `python/mom2amp/data/brufit_moments_L2_M2_R2.txt`, added `--backend jax` / YAML `backend: "jax"` to `mom2amp fit` and `mom2amp propagate`, and added auto-reexec into `.pixi/envs/gpu/bin/python`.
   - Added Rich `GPUStageProgress` bars and compact summary tables in `python/common/ui.py` matching Minuit2 UI, plus diverse top-5 multi-basin recombination and admissibility-aware winner selection.
-- [ ] Optional follow-up: tighten MCMC `propagate` convergence (`n_lbfgs_steps` > 120, fallback polish, and gradient/EDM-based `isValid` check) to eliminate high-$\chi^2$ tails (especially in `etaprimepi_t000100`).
+  - `python/mom2amp/jax_model.py` — General YAML-driven K-matrix/P-vector builder (arbitrary poles, `pvec_order`, `cm=true/false`, ratios, limits, fixed flags, Gaussian priors). Wired into `jax_tbin.py` and `jax_coupled.py`; verified `float64` parity across `S2_a0980` (`-8.94e-10`), `S2_a0980_a01450` (`+2.32e-10`), `S1_a0980_a01450` (`-6.01e-10`), `DirectBG_a0980_a01450` (`-1.02e-9`), and coupled-channel (`-3.64e-12`).
+  - `python/mom2amp/schema.py`, `config.py`, `src/MCMCFitter.cpp`, `jax_tbin.py`, `jax_coupled.py` — Added `mcmc_propagation.burn_in_percent: 10.0` default (dynamic 10% burn-in eliminates un-thermalized initial BruFit MCMC samples).
+  - `python/common/ui.py` — Fixed-width `info` column and OS `fd 2` redirect inside `GPUStageProgress` so C++ XLA/CUDA warnings never corrupt live progress redraws while Python tracebacks remain visible.
+  - Added strict `ValueError` guard to `jax_joint.py` for non-`S2_PnoBG_D0` configs.
+- [ ] Optional follow-up: wire `jax_model.py` into `jax_joint.py` as well.
 - [ ] Optional follow-up: compare coupled-channel moments/poles with `mom2amp plot` and rebuild `docs/moments2amplitudes_technical_notes.pdf` on a host with `pdflatex`.
 
 ---
