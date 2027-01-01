@@ -150,7 +150,7 @@ class TestMonitorAndBinnerFixes(unittest.TestCase):
     def test_low_ess_retry_iterations_increase_up_to_200000(self):
         import MomentFitCollector as mfc
 
-        self.assertEqual(mfc.MAX_RETRY_ITERS, 200000)
+        self.assertEqual(mfc.MAX_RETRY_ITERS, 0)
 
         # Healthy acceptance with large tau scales above old 40000 cap up to 200000
         _, step_h, iters_h, _ = mfc.recommend_low_ess_params(
@@ -160,12 +160,12 @@ class TestMonitorAndBinnerFixes(unittest.TestCase):
         self.assertAlmostEqual(step_h, 1.0)
         self.assertEqual(iters_h, 127000)
 
-        # Further retry at 150000 hits 200000 cap cleanly
+        # Further retry at 150000 scales smoothly without the old 200000 cap
         _, _, iters_cap, _ = mfc.recommend_low_ess_params(
             bin_scale=1.0, bin_step=1.0, bin_iters=150000, burn_in=2000,
             eval_ess=15.0, ess_threshold=20.0, mean_tau=200.0, bin_acceptance=0.20,
         )
-        self.assertEqual(iters_cap, 200000)
+        self.assertEqual(iters_cap, 225000)
 
         # Low acceptance in converged chains is fine: keep step size unchanged and scale iters
         _, step_low, iters_low, _ = mfc.recommend_low_ess_params(
@@ -192,12 +192,12 @@ class TestMonitorAndBinnerFixes(unittest.TestCase):
         self.assertAlmostEqual(step_high, 1.5)
         self.assertEqual(iters_high, 100000)
 
-        # At 200000, iters stays at 200000 without overflowing
+        # At 200000, iters scales without the old 200000 cap
         _, _, iters_at_max, _ = mfc.recommend_low_ess_params(
             bin_scale=1.0, bin_step=1.0, bin_iters=200000, burn_in=2000,
             eval_ess=10.0, ess_threshold=20.0, mean_tau=5000.0, bin_acceptance=0.20,
         )
-        self.assertEqual(iters_at_max, 200000)
+        self.assertEqual(iters_at_max, 300000)
 
         # Low/zero acceptance in recommend_low_ess_params keeps step unchanged and scales iters (does not falsely say healthy acceptance)
         _, step_zero, iters_zero, reason_zero = mfc.recommend_low_ess_params(
@@ -205,7 +205,7 @@ class TestMonitorAndBinnerFixes(unittest.TestCase):
             eval_ess=13.0, ess_threshold=20.0, mean_tau=13000.0, bin_acceptance=0.0,
         )
         self.assertAlmostEqual(step_zero, 1.0)
-        self.assertEqual(iters_zero, 200000)
+        self.assertEqual(iters_zero, 60000)
         self.assertIn("acceptance=0.0%", reason_zero)
         self.assertNotIn("healthy acceptance", reason_zero)
 

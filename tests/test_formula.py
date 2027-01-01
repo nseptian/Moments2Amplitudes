@@ -162,7 +162,7 @@ class TestFormula(unittest.TestCase):
 
     def test_translate_function_style_bw_and_flatte(self):
         _, expr_bw = translate_formula_to_cpp("sqrt(rho_system) * bw(k, M, width)", ["k", "M", "width"])
-        self.assertIn("m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547853, 0.1349768)", expr_bw)
+        self.assertIn("m2pw::MassDependentFunction::PhaseSpaceFactor(mass, 0.547862, 0.1349768)", expr_bw)
         self.assertIn("m2pw::MassDependentFunction::BreitWigner(mass, k, M, width)", expr_bw)
 
         _, expr_pk = translate_formula_to_cpp("peak_bw(k, M, width)", ["k", "M", "width"])

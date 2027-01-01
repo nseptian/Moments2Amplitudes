@@ -4668,6 +4668,7 @@ def plot_moments_across_tbins(
     style: Optional[str] = None,
     draw_best_fits: Optional[bool] = None,
     sharey: bool = False,
+    allow_single_tbin: bool = False,
 ) -> List[Path]:
     """
     Plot each moment as a function of mass across all t-bins side-by-side (N_tbins x 1 subplots).
