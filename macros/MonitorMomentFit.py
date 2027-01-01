@@ -366,8 +366,8 @@ def run_calculate_acceptance(
         if m and 0 <= int(m.group(0)) <= 4:
             tbin_idx = int(m.group(0))
         else:
-            print(f"Warning: Could not determine tbin index for '{tbin_name}'. Skipping acceptance calculation.")
-            return False
+            # CalculateAcceptance.C uses MOM2AMP_TBIN_NAME when set, so arbitrary t-bin names (e.g. t000100) are valid.
+            tbin_idx = 0
 
     brufit_load = None
     for cand in [

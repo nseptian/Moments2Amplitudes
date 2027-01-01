@@ -217,6 +217,14 @@ def apply_subsystem_env(env: dict, cfg: Optional[PipelineConfig]) -> None:
             env["MOM2AMP_WEIGHT_SPECIES"] = str(data_cfg.weight_species)
         if data_cfg.weight_name:
             env["MOM2AMP_WEIGHT_NAME"] = str(data_cfg.weight_name)
+        if getattr(data_cfg, "data", ""):
+            env["MOM2AMP_DATA_FILE"] = str(data_cfg.data)
+        if getattr(data_cfg, "mcrecon", ""):
+            env["MOM2AMP_MCRECON_FILE"] = str(data_cfg.mcrecon)
+        if getattr(data_cfg, "mcgen", ""):
+            env["MOM2AMP_MCGEN_FILE"] = str(data_cfg.mcgen)
+        if getattr(data_cfg, "weight", ""):
+            env["MOM2AMP_WEIGHT_FILE"] = str(data_cfg.weight)
         env["MOM2AMP_USE_GENERATED_MC"] = "true" if data_cfg.use_generated_mc else "false"
 
 

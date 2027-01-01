@@ -56,6 +56,12 @@ inline TString EnsureTrailingSlash(const TString& dir_path) {
     return dir_path + "/";
 }
 
+inline TString ResolveInputPath(const TString& dir_path, const TString& file_path) {
+    if (file_path.IsNull()) return file_path;
+    if (file_path.BeginsWith("/") || file_path.Contains(":/")) return file_path;
+    return EnsureTrailingSlash(dir_path) + file_path;
+}
+
 inline bool IsBinsConfigValid(const TString& bins_file, const CrossSectionConfig& config) {
     if (gSystem->AccessPathName(bins_file)) return false;
     std::unique_ptr<TFile> f(TFile::Open(bins_file, "READ"));
@@ -125,7 +131,7 @@ void CalculateCrossSection(const CrossSectionConfig& config) {
         RF.Bins().LoadBinVar(config.bin_variables[i], config.n_bins[i], config.bin_min[i], config.bin_max[i]);
     }
 
-    RF.Data().LoadWeights(config.weight_species, in_dir + config.weights_file, config.weight_name);
+    RF.Data().LoadWeights(config.weight_species, ResolveInputPath(in_dir, config.weights_file), config.weight_name);
 
     const TString amp_name = amp_config.GetName();
     const TString data_bins_cfg = out_dir + "DataBinsConfig.root";
@@ -139,9 +145,9 @@ void CalculateCrossSection(const CrossSectionConfig& config) {
 
     if ((config.force_rebin || !bins_valid) && has_binner_inputs) {
         std::cout << " -> Restoring full BinsConfig files via BruFit binner (without running MCMC fits)..." << std::endl;
-        RF.LoadGenerated(config.tree_name, in_dir + config.generated_file, amp_name);
-        RF.LoadSimulated(config.tree_name, in_dir + config.simulated_file, amp_name);
-        RF.LoadData(config.tree_name, in_dir + config.data_file);
+        RF.LoadGenerated(config.tree_name, ResolveInputPath(in_dir, config.generated_file), amp_name);
+        RF.LoadSimulated(config.tree_name, ResolveInputPath(in_dir, config.simulated_file), amp_name);
+        RF.LoadData(config.tree_name, ResolveInputPath(in_dir, config.data_file));
     } else {
         if (!bins_valid) {
             std::cerr << "Warning: BinsConfig mismatch detected in " << out_dir
